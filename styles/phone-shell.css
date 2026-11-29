@@ -1153,6 +1153,13 @@
     background: var(--c-page-body-bg);
   }
 
+  /* 移动端输入防自动缩放：任何输入框字号小于 16px 会被移动端浏览器自动强制放大页面视口 */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+
   .app-root {
     width: 100vw;
     height: 100dvh;
