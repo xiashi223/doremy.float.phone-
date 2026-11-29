@@ -1124,15 +1124,10 @@ function useAndroidCaretKeyboardLift() {
     let raf = 0;
     let currentLift = 0;
 
-    const applyLift = (nextLift: number) => {
-      const rounded = Math.max(0, Math.round(nextLift));
-      if (Math.abs(rounded - currentLift) < 2) return;
-      currentLift = rounded;
-      if (rounded > 0) {
-        root.style.setProperty("--mobile-keyboard-lift", `${rounded}px`);
-      } else {
-        root.style.removeProperty("--mobile-keyboard-lift");
-      }
+    const applyLift = (_nextLift: number) => {
+      // Edge 与 Android WebView 自身已具备原生视口贴合能力，禁止使用 CSS translate 向上抬升整屏
+      currentLift = 0;
+      root.style.removeProperty("--mobile-keyboard-lift");
     };
 
     const update = () => {
