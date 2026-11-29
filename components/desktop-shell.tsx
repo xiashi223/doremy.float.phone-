@@ -1244,26 +1244,12 @@ function useAndroidNativeKeyboardViewport() {
       if (!mobileMq.matches) {
         return;
       }
-      // innerHeight 明显小于历史最大值 = 键盘已让浏览器原生压缩布局视口。
-      // 打上标记，供 useAndroidCaretKeyboardLift 关闭手动抬升，避免双重补偿产生中间空白。
+      // 标记键盘原生压缩状态供按需参考，但绝不动态重写 --phone-screen-height
       maxInnerHeight = Math.max(maxInnerHeight, window.innerHeight);
       if (window.innerHeight < maxInnerHeight - 80) {
         root.dataset.nativeKbResize = "1";
       } else {
         delete root.dataset.nativeKbResize;
-      }
-      // 手机壳有 -status-bar-drop 的负 margin-top，高度补上这段才能让底栏贴住视口底/键盘顶
-      const wrap = document.querySelector<HTMLElement>(".phone-shell-wrap");
-      const drop = wrap ? (parseFloat(getComputedStyle(wrap).getPropertyValue("--status-bar-drop")) || 0) : 0;
-      const compatibilityScale = Math.max(0.5, Number.parseFloat(root.style.getPropertyValue("--compat-layout-scale")) || 1);
-      const compatibility = loadDeviceCompatibilitySettings();
-      const keyboardResized = window.innerHeight < maxInnerHeight - 80;
-      if (!keyboardResized && compatibility.layoutMode === "manual" && compatibility.screenHeight >= 200) {
-        const dpr = Math.max(1, window.devicePixelRatio || 1);
-        const referenceHeight = compatibility.screenUnit === "physical" ? compatibility.screenHeight / dpr : compatibility.screenHeight;
-        root.style.setProperty("--phone-screen-height", `${Math.round(referenceHeight / Math.max(0.75, compatibility.uiScale || 1) + drop / compatibilityScale)}px`);
-      } else {
-        root.style.setProperty("--phone-screen-height", `${Math.round((window.innerHeight + drop) / compatibilityScale)}px`);
       }
     };
 

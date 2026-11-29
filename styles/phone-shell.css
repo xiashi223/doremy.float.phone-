@@ -1178,8 +1178,8 @@
     --phone-screen-radius: 0px;
     --phone-frame-radius: 0px;
     --phone-case-radius: 0px;
-    width: var(--phone-screen-width);
-    height: var(--phone-screen-height);
+    width: 100vw;
+    height: 100dvh;
     margin-inline: 0;
     gap: 0;
     transform-origin: top left;
