@@ -51,7 +51,7 @@ export function useListeningPresence() {
             list.push({
                 id: "self",
                 name: identity?.name || "我",
-                avatar: userAvatar,
+                avatar: userAvatar ?? undefined,
                 isUser: true,
                 status: "joined",
             });
@@ -63,7 +63,7 @@ export function useListeningPresence() {
                 list.push({
                     id: member.characterId,
                     name: c?.name || "群成员",
-                    avatar: c?.avatar,
+                    avatar: c?.avatar ?? undefined,
                     status: member.status,
                 });
             }
@@ -72,7 +72,7 @@ export function useListeningPresence() {
             list.push({
                 id: room.characterId,
                 name: session?.alias || c?.name || "TA",
-                avatar: c?.avatar,
+                avatar: c?.avatar ?? undefined,
                 status: room.status,
             });
         }
