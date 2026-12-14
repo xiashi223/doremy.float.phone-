@@ -107,12 +107,12 @@ export function applyDeviceCompatibilitySettings(
     // reference screen into the actual display. This keeps the shell within bounds at 75–125%.
     const layoutWidth = referenceWidth / userScale;
     const layoutHeight = referenceHeight / userScale;
-    const fitScale = Math.min(screenWidth / layoutWidth, screenHeight / layoutHeight);
+    const fitScale = Math.min(viewportWidth / layoutWidth, viewportHeight / layoutHeight);
     const scale = clamp(fitScale, 0.5, 1.25);
     root.style.setProperty("--phone-screen-width", Math.round(layoutWidth) + "px");
     root.style.setProperty("--phone-screen-height", Math.round(layoutHeight) + "px");
     root.style.setProperty("--compat-layout-scale", String(scale));
-  } else if (((window.matchMedia("(hover: none) and (pointer: coarse)").matches
+  } else if (!window.matchMedia("(max-width: 9999px)").matches && ((window.matchMedia("(hover: none) and (pointer: coarse)").matches
     || (window.matchMedia("(hover: none)").matches && navigator.maxTouchPoints > 0))
     && Math.min(screenWidth, screenHeight) >= 520
     && viewportWidth / 390 > 1.05)) {

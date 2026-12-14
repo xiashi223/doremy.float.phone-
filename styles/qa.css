@@ -763,7 +763,7 @@
   resize: none;
   background: transparent;
   color: var(--qa-text-primary);
-  font-size: 15.5px;
+  font-size: 16px;
   line-height: 1.5;
   font-family: inherit;
 }

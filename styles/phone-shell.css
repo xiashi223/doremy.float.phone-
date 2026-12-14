@@ -162,7 +162,6 @@
   background-repeat: no-repeat;
   background-position: center;
   background-size: cover;
-  transition: opacity 220ms ease;
 }
 
 /* ── Status bar ── */
@@ -258,8 +257,13 @@
   --phone-case-padding: 0px;
   --phone-case-border-size: 0px;
   --phone-frame-size: 0px;
-  --phone-frame-radius: var(--phone-screen-radius);
-  --phone-case-radius: var(--phone-screen-radius);
+  --phone-frame-radius: 0px;
+  --phone-case-radius: 0px;
+  --phone-screen-radius: 0px;
+  width: 100vw;
+  height: 100dvh;
+  margin-inline: 0;
+  margin-top: 0;
 }
 
 .phone-shell-wrap[data-hide-case="1"] .phone-case {
@@ -310,6 +314,55 @@
   -webkit-user-drag: none;
   user-drag: none;
   pointer-events: none;
+}
+
+.phone-desktop-layer {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.phone-desktop-layer[data-hidden="true"],
+.dock[data-hidden="true"] {
+  display: none !important;
+}
+
+@keyframes phone-returning-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.phone-returning-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.18);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  opacity: 0;
+  will-change: opacity;
+  animation: phone-returning-fade-in 120ms ease 220ms forwards;
+  pointer-events: auto;
+}
+
+.phone-returning-pill {
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  color: rgba(255, 255, 255, 0.94);
+  font-size: calc(13px * var(--app-text-scale, 1));
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
 }
 
 /* Swipe layer wraps the icon grid to allow drag-to-switch pages */
@@ -1072,7 +1125,7 @@
 
 /* ── Mobile responsive ── */
 
-@media (hover: none) {
+@media (max-width: 9999px) {
 
   /* 用户在设置里显式开启「显示系统状态栏」且运行时不在全屏时，控制器才会挂
      data-pwa-display-mode 标记（见 pwa-manifest-injector）：此时所有 App 共用系统
@@ -1112,9 +1165,16 @@
     background: var(--c-page-body-bg);
   }
 
+  /* 移动端输入防自动缩放：任何输入框字号小于 16px 会被移动端浏览器自动强制放大页面视口 */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+
   .app-root {
     width: 100vw;
-    height: 100lvh;
+    height: 100dvh;
     padding: 0;
     display: flex;
     justify-content: flex-start;
@@ -1130,7 +1190,8 @@
     --phone-screen-radius: 0px;
     --phone-frame-radius: 0px;
     --phone-case-radius: 0px;
-    width: var(--phone-screen-width);
+    width: 100vw;
+    height: 100dvh;
     margin-inline: 0;
     gap: 0;
     transform-origin: top left;
@@ -1140,7 +1201,7 @@
        .app-root 被裁掉，底部栏随之顶回可视区。上移量可在「状态栏」弹窗里按设备调节，
        让它约等于真实状态栏高度即可铺满。0 = 不上移（iOS 等能全屏的浏览器保持 0）。 */
     margin-top: calc(-1 * var(--status-bar-drop, 0px));
-    transform: translate3d(0, calc(-1 * var(--mobile-keyboard-lift, 0px)), 0) scale(var(--compat-layout-scale, 1));
+    transform: none;
     /* 移除 transform 过渡动画：Android 键盘弹出后该过渡会让 .phone-shell-wrap 在
        点击交互期间持续移动（pointerdown→pointerup 间按钮被顶走数十像素），导致
        Chrome 判断 pointerdown 与 pointerup 命中不同元素、click 落到 app-root 而
@@ -1173,7 +1234,7 @@
 
   .app-root.splash-root {
     width: 100vw;
-    height: 100lvh;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     display: flex;
