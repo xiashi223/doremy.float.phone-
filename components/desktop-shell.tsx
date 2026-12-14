@@ -57,6 +57,14 @@ import { CheckPhoneApp } from "@/components/checkphone/checkphone-app";
 import { ShoppingApp } from "@/components/shopping/shopping-app";
 import { GameHubApp } from "@/components/game/game-hub-app";
 import { MixologyApp } from "@/components/mixology/mixology-app";
+import {
+  MIX_CABINET_UPDATED_EVENT,
+  MIX_SESSION_DELETED_EVENT,
+  getMixMaterial,
+  loadMixSessionIds,
+  loadMixSessions,
+} from "@/lib/mixology/storage";
+import { mixSlotFirstId, type MixSession } from "@/lib/mixology/types";
 import InterviewMagazineApp from "@/components/interview/interview-magazine-app";
 import { CoCreateApp } from "@/components/cocreate/cocreate-app";
 import { AppMarketApp } from "@/components/app-market/app-market-app";
@@ -79,6 +87,8 @@ import {
   PAGE_4_DEFAULT,
   createFolderIconId,
   isFolderIconId,
+  mixSessionIdFromIconId,
+  toMixSessionIconId,
   type DesktopIconId,
   type IconId,
   type IconPosition
@@ -470,6 +480,14 @@ function getInstalledCustomIconIds(): Set<string> {
     .map(app => toCustomAppIconId(app.id)));
 }
 
+function getMixSessionIconIds(): Set<string> {
+  return new Set(loadMixSessionIds().map(toMixSessionIconId));
+}
+
+function getExtraDesktopIconIds(): Set<string> {
+  return new Set([...getInstalledCustomIconIds(), ...getMixSessionIconIds()]);
+}
+
 
 function migrateNewLifestyleAppsToPageFour(
   layout: DesktopLayout,
@@ -602,11 +620,13 @@ function migrateQuestionnaireIcon(layout: DesktopLayout, widgets: WidgetInstance
   return next;
 }
 
-function migrateLegacyDesktopIconId(id: string, customIconIds = getInstalledCustomIconIds()): DesktopIconId | null {
+function migrateLegacyDesktopIconId(id: string, extraIconIds = getExtraDesktopIconIds()): DesktopIconId | null {
   if (id === "weibo") return "game";
   if (id === "fortune") return "interview_magazine";
   if (id === "forum") return "cocreate";
-  if (isCustomAppIconId(id) && customIconIds.has(id)) return id;
+  if ((isCustomAppIconId(id) || Boolean(mixSessionIdFromIconId(id))) && extraIconIds.has(id)) {
+    return id as DesktopIconId;
+  }
   return id in ICONS ? id as IconId : null;
 }
 
@@ -615,7 +635,7 @@ function normalizePageV2(raw: unknown, pageWidgets: WidgetInstance[], folderIds:
   if (!Array.isArray(raw)) return [];
 
   const allKnown = new Set<string>(Object.keys(ICONS));
-  const customIconIds = getInstalledCustomIconIds();
+  const extraIconIds = getExtraDesktopIconIds();
   const seenIds = new Set<DesktopIconId>();
   const seenCells = new Set<string>();
   const widgetOcc = buildWidgetOccupancy(pageWidgets);
@@ -628,8 +648,8 @@ function normalizePageV2(raw: unknown, pageWidgets: WidgetInstance[], folderIds:
     // 文件夹 tile：只认内容表里真实存在的文件夹，防止幽灵 tile
     const iconId = isFolderIconId(id)
       ? (folderIds.has(id) ? id : null)
-      : migrateLegacyDesktopIconId(id, customIconIds);
-    if (!iconId || (!isFolderIconId(iconId) && !allKnown.has(iconId) && !customIconIds.has(iconId))) continue;
+      : migrateLegacyDesktopIconId(id, extraIconIds);
+    if (!iconId || (!isFolderIconId(iconId) && !allKnown.has(iconId) && !extraIconIds.has(iconId))) continue;
     if (seenIds.has(iconId)) continue;
     if (row < 1 || row > GRID_ROWS || col < 1 || col > GRID_COLS) continue;
     const cellKey = `${row},${col}`;
@@ -745,7 +765,7 @@ function sanitizeDesktopFolders(
     ...getDesktopIconLayoutItems(layout).map(ic => ic.id),
     ...dock,
   ]);
-  const customIconIds = getInstalledCustomIconIds();
+  const extraIconIds = getExtraDesktopIconIds();
   let changed = false;
   const nextFolders: DesktopFolderMap = {};
   let nextLayout = layout;
@@ -765,7 +785,7 @@ function sanitizeDesktopFolders(
     const members = folder.icons.filter(id =>
       !placedOutside.has(id)
       && !isFolderIconId(id)
-      && (id in ICONS || customIconIds.has(id)));
+      && (id in ICONS || extraIconIds.has(id)));
     if (members.length !== folder.icons.length) changed = true;
     if (members.length <= 1) {
       // 解散：tile 换成剩下的那个图标（若有）
@@ -1374,6 +1394,8 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     return () => { cancelled = true; };
   }, []);
   const [lifeFocusCharacterId, setLifeFocusCharacterId] = useState<string | null>(null);
+  const [mixSessions, setMixSessions] = useState<MixSession[]>([]);
+  const [mixologyInitSessionId, setMixologyInitSessionId] = useState<string | null>(null);
   const [customApps, setCustomApps] = useState<InstalledCustomApp[]>([]);
   // 自定义 APP 桌面图标样式偏好（global = 忽略上传图标走全局效果）
   const [customAppIconStyles, setCustomAppIconStyles] = useState<Record<string, CustomAppIconStyle>>({});
@@ -1790,6 +1812,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       setSavedTheme(stored);
       setDraftTheme(stored);
       setCustomApps(loadInstalledCustomApps().filter(app => !isLegacyHeartcraftMarketApp(app) && !isFocusCompanionMarketOverride(app)));
+      setMixSessions(loadMixSessions());
 
       // Reload widgets + layout after hydration
       const hydratedWidgets = loadWidgets();
@@ -1870,6 +1893,42 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     };
     window.addEventListener(CUSTOM_APPS_UPDATED_EVENT, refreshCustomApps);
     return () => window.removeEventListener(CUSTOM_APPS_UPDATED_EVENT, refreshCustomApps);
+  }, []);
+
+  useEffect(() => {
+    const syncMixSessions = () => {
+      setMixSessions(loadMixSessions());
+    };
+    const handleMixSessionDeleted = (event: Event) => {
+      const deletedId = (event as CustomEvent<string>).detail;
+      setMixSessions(loadMixSessions());
+      const nextDock = normalizeDock(dockRef.current);
+      if (nextDock.length !== dockRef.current.length || nextDock.some((id, i) => id !== dockRef.current[i])) {
+        dockRef.current = nextDock;
+        setDock(nextDock);
+        writeDockLayout(nextDock);
+      }
+      const dockIds = new Set<DesktopIconId>(nextDock);
+      setLayout(prev => {
+        const normalized = normalizeLayout(prev, widgetsRef.current, dockIds, foldersRef.current);
+        const sane = sanitizeDesktopFolders(foldersRef.current, normalized, nextDock, widgetsRef.current);
+        if (sane.changed) {
+          setFolders(sane.folders);
+          writeDesktopFolders(sane.folders);
+        }
+        kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(sane.layout));
+        return sane.layout;
+      });
+      if (typeof deletedId === "string" && deletedId) {
+        setMixologyInitSessionId(prev => (prev === deletedId ? null : prev));
+      }
+    };
+    window.addEventListener(MIX_CABINET_UPDATED_EVENT, syncMixSessions);
+    window.addEventListener(MIX_SESSION_DELETED_EVENT, handleMixSessionDeleted);
+    return () => {
+      window.removeEventListener(MIX_CABINET_UPDATED_EVENT, syncMixSessions);
+      window.removeEventListener(MIX_SESSION_DELETED_EVENT, handleMixSessionDeleted);
+    };
   }, []);
 
   // 私人问卷已移出项目；把旧版本装在手机上的那份自定义 APP 也卸掉，
@@ -2538,6 +2597,18 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     return appId ? customAppMap.get(appId) ?? null : null;
   }, [customAppMap]);
 
+  const mixSessionMap = useMemo(() => {
+    const map = new Map<string, { label: string; cover: string | null }>();
+    for (const session of mixSessions) {
+      const cardId = mixSlotFirstId(session.recipe.slots, "character");
+      const card = cardId ? getMixMaterial(cardId) : null;
+      const cover = card?.kind === "character" && card.cover ? card.cover : null;
+      const label = session.recipe.name?.trim() || session.charName?.trim() || "独家特调";
+      map.set(session.id, { label, cover });
+    }
+    return map;
+  }, [mixSessions]);
+
   const getDesktopIconMeta = useCallback((iconId: DesktopIconId) => {
     const customApp = getCustomAppForIcon(iconId);
     if (customApp) {
@@ -2548,14 +2619,31 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
         placeholder: false,
         iconDataUrl: customApp.iconDataUrl,
         customApp,
+        mixSessionId: null as string | null,
       };
     }
-    return iconId in ICONS ? { ...ICONS[iconId as IconId], customApp: null as InstalledCustomApp | null } : null;
-  }, [getCustomAppForIcon]);
+    const mixSessionId = mixSessionIdFromIconId(iconId);
+    if (mixSessionId) {
+      const info = mixSessionMap.get(mixSessionId);
+      if (!info) return null;
+      return {
+        id: iconId,
+        label: info.label,
+        tone: "var(--c-icon-violet)",
+        placeholder: false,
+        iconDataUrl: info.cover ?? undefined,
+        customApp: null as InstalledCustomApp | null,
+        mixSessionId,
+      };
+    }
+    return iconId in ICONS
+      ? { ...ICONS[iconId as IconId], iconDataUrl: undefined as string | undefined, customApp: null as InstalledCustomApp | null, mixSessionId: null as string | null }
+      : null;
+  }, [getCustomAppForIcon, mixSessionMap]);
 
   const activeIcon = activeApp ? getDesktopIconMeta(activeApp) : null;
 
-  // 文件夹 tile 里的迷你图标：皮肤/自定义图标优先，否则画小号 glyph。
+  // 文件夹 tile 里的迷你图标：皮肤/自定义图标/特调对局封面优先，否则画小号 glyph。
   // 底板样式全靠 CSS 变量，跟随图标材质调节。
   const renderFolderMini = (memberId: DesktopIconId) => {
     const meta = getDesktopIconMeta(memberId);
@@ -2565,7 +2653,8 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     const customUrl = meta.customApp && customAppIconStyles[meta.customApp.id] !== "global"
       ? meta.customApp.iconDataUrl ?? null
       : null;
-    const imageUrl = skinUrl || customUrl;
+    const shortcutUrl = meta.mixSessionId ? meta.iconDataUrl ?? null : null;
+    const imageUrl = skinUrl || customUrl || shortcutUrl;
     return (
       <span key={memberId} className="folder-mini" aria-hidden>
         {imageUrl ? (
@@ -2573,7 +2662,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
         ) : meta.customApp ? (
           <CustomAppGlyph seed={meta.customApp.name} className="folder-mini-glyph" />
         ) : (
-          <IconGlyph id={meta.id as IconId} className="folder-mini-glyph" />
+          <IconGlyph id={(meta.mixSessionId ? "mixology" : meta.id) as IconId} className="folder-mini-glyph" />
         )}
       </span>
     );
@@ -2757,6 +2846,17 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
       openCustomAppWithBackgroundUpdateCheck(iconId);
       return;
     }
+    const mixSessionId = mixSessionIdFromIconId(iconId);
+    if (mixSessionId) {
+      if (!loadMixSessionIds().includes(mixSessionId)) {
+        setNotice("这场酒局已被删除或不存在。");
+        return;
+      }
+      setMixSessions(loadMixSessions());
+      setMixologyInitSessionId(mixSessionId);
+      setActiveApp("mixology");
+      return;
+    }
     const builtinIconId = iconId as IconId;
     const meta = ICONS[builtinIconId];
     if (meta?.path && meta.id === "worldbuilder") {
@@ -2765,6 +2865,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     }
     if (builtinIconId === "resources") setResourcesInitialPage("main");
     if (builtinIconId === "chat") setChatInitSessionId(null);
+    if (builtinIconId === "mixology") setMixologyInitSessionId(null);
     setActiveApp(builtinIconId);
   }
 
@@ -2803,6 +2904,90 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
   }, []);
   handleInstallCustomAppToDesktopRef.current = handleInstallCustomAppToDesktop;
 
+  const mixShortcutIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of getDesktopIconLayoutItems(layout)) {
+      const sid = mixSessionIdFromIconId(item.id);
+      if (sid) ids.add(sid);
+    }
+    for (const iconId of dock) {
+      const sid = mixSessionIdFromIconId(iconId);
+      if (sid) ids.add(sid);
+    }
+    for (const folder of Object.values(folders)) {
+      for (const memberId of folder.icons) {
+        const sid = mixSessionIdFromIconId(memberId);
+        if (sid) ids.add(sid);
+      }
+    }
+    return Array.from(ids);
+  }, [layout, dock, folders]);
+
+  const handleToggleMixSessionShortcut = useCallback((sessionId: string) => {
+    const iconId = toMixSessionIconId(sessionId);
+    setMixSessions(loadMixSessions());
+    const inLayout = getDesktopIconLayoutItems(layoutRef.current).some(icon => icon.id === iconId);
+    const inDock = dockRef.current.includes(iconId);
+    const inFolders = Object.values(foldersRef.current).some(folder => folder.icons.includes(iconId));
+    if (inLayout || inDock || inFolders) {
+      let nextDock = dockRef.current;
+      if (inDock) {
+        nextDock = dockRef.current.filter(id => id !== iconId);
+        dockRef.current = nextDock;
+        setDock(nextDock);
+        writeDockLayout(nextDock);
+      }
+      let nextFolders = foldersRef.current;
+      if (inFolders) {
+        nextFolders = {};
+        for (const [folderId, folder] of Object.entries(foldersRef.current)) {
+          nextFolders[folderId] = { ...folder, icons: folder.icons.filter(id => id !== iconId) };
+        }
+      }
+      setLayout(prev => {
+        const widgets = widgetsRef.current;
+        const next = cloneDesktopLayout(prev, widgets);
+        for (const pageKey of getDesktopPageKeysForState(next, widgets)) {
+          next[pageKey] = (next[pageKey] ?? []).filter(icon => icon.id !== iconId);
+        }
+        const sane = sanitizeDesktopFolders(nextFolders, next, nextDock, widgets);
+        if (inFolders || sane.changed) {
+          foldersRef.current = sane.folders;
+          setFolders(sane.folders);
+          writeDesktopFolders(sane.folders);
+        }
+        const trimmed = trimEmptyTrailingPages(sane.layout, widgets);
+        kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(trimmed));
+        return trimmed;
+      });
+      return;
+    }
+    setLayout(prev => {
+      const widgets = widgetsRef.current;
+      const next = cloneDesktopLayout(prev, widgets);
+      if (getDesktopIconLayoutItems(next).some(icon => icon.id === iconId)
+        || dockRef.current.includes(iconId)
+        || Object.values(foldersRef.current).some(folder => folder.icons.includes(iconId))) {
+        return next;
+      }
+      const pageNumbers = getDesktopPageKeysForState(next, widgets).map(getDesktopPageNumber);
+      const maxPage = Math.max(2, ...pageNumbers);
+      for (let page = 1; page <= maxPage + 1; page += 1) {
+        const pageKey = getDesktopPageKey(page);
+        ensureDesktopPage(next, pageKey);
+        const widgetOcc = buildWidgetOccupancy(widgets.filter(w => w.page === page));
+        const usedCells = new Set(next[pageKey].map(icon => `${icon.row},${icon.col}`));
+        const free = findNearestFreeCell(1, 1, widgetOcc, usedCells);
+        if (!free) continue;
+        next[pageKey] = [...next[pageKey], { id: iconId, row: free.row, col: free.col }];
+        break;
+      }
+      const trimmed = trimEmptyTrailingPages(next, widgets);
+      kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(trimmed));
+      return trimmed;
+    });
+  }, []);
+
   // Allow other components to switch apps via custom event
   const [chatInitSessionId, setChatInitSessionId] = useState<string | null>(null);
   const [activeChatSession, setActiveChatSession] = useState<ChatSession | null>(null);
@@ -2819,6 +3004,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
         if (custom.detail) custom.detail.handled = true;
         setActiveApp(null);
         setActiveChatSession(null);
+        setMixologyInitSessionId(null);
         setOpenFolderId(null);
         return;
       }
@@ -4049,7 +4235,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     // 文件夹一致性收拾（空夹解散、成员与页面/dock 去重、无 tile 的夹补 tile）
     const sane = sanitizeDesktopFolders(nextFolders, normalizedLayout, nextDock, normalizedWidgets);
     // 损失对账：导入前拥有、导入后哪儿都不在的已知图标，就近铺回页面
-    const customIconIds = getInstalledCustomIconIds();
+    const extraIconIds = getExtraDesktopIconIds();
     const placedAfter = new Set<DesktopIconId>([
       ...getDesktopIconLayoutItems(sane.layout).map(ic => ic.id),
       ...nextDock,
@@ -4057,7 +4243,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     ]);
     for (const id of ownedBefore) {
       if (placedAfter.has(id)) continue;
-      if (!(id in ICONS) && !customIconIds.has(id)) continue;
+      if (!(id in ICONS) && !extraIconIds.has(id)) continue;
       placeIconOnAvailablePage(sane.layout, normalizedWidgets, { id, row: 1, col: 1 }, 1);
     }
     dockRef.current = nextDock;
@@ -4605,6 +4791,13 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
         });
         return;
       }
+      if (currentApp === "mixology") {
+        returnToDesktop(() => {
+          setMixologyInitSessionId(null);
+          setMixSessions(loadMixSessions());
+        });
+        return;
+      }
       returnToDesktop();
     };
     const onPointerCancel = (event: PointerEvent) => {
@@ -4947,7 +5140,19 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     }
 
     if (activeApp === "mixology") {
-      return <MixologyApp onClose={() => returnToDesktop()} />;
+      return (
+        <MixologyApp
+          onClose={() => {
+            returnToDesktop(() => {
+              setMixologyInitSessionId(null);
+              setMixSessions(loadMixSessions());
+            });
+          }}
+          initialSessionId={mixologyInitSessionId}
+          shortcutIds={mixShortcutIds}
+          onToggleSessionShortcut={handleToggleMixSessionShortcut}
+        />
+      );
     }
 
     if (activeApp === "appmarket") {
@@ -5491,13 +5696,15 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                               const icon = getDesktopIconMeta(iconId);
                               if (!icon) return null;
                               const customApp = icon.customApp;
-                              const builtinIconId = customApp ? null : icon.id as IconId;
+                              const isMixShortcut = Boolean(icon.mixSessionId);
+                              const builtinIconId = customApp ? null : (isMixShortcut ? "mixology" : icon.id) as IconId;
                               const iconSkinId = activeIconSkins[iconId];
                               const iconSkinUrl = iconSkinId ? themeAssets[iconSkinId] ?? null : null;
                               const customIconUrl = customApp && customAppIconStyles[customApp.id] !== "global"
                                 ? customApp.iconDataUrl ?? null
                                 : null;
-                              const iconImageUrl = iconSkinUrl || customIconUrl;
+                              const shortcutIconUrl = isMixShortcut ? icon.iconDataUrl ?? null : null;
+                              const iconImageUrl = iconSkinUrl || customIconUrl || shortcutIconUrl;
                               const hasImageIcon = Boolean(iconImageUrl);
                               // 聊天图标右上角不显示未读红点（用户偏好）：未读只在聊天会话列表内以红点展示
                               const badgeCount = customApp ? customAppBadges[customApp.id] ?? 0 : 0;
@@ -5526,10 +5733,10 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                                         id={builtinIconId}
                                         className={
                                           builtinIconId === "music"
-                                            ? iconSkinUrl
+                                            ? hasImageIcon
                                               ? "icon-glyph icon-glyph-music icon-glyph-hidden"
                                               : "icon-glyph icon-glyph-music"
-                                            : iconSkinUrl
+                                            : hasImageIcon
                                               ? "icon-glyph icon-glyph-hidden"
                                               : "icon-glyph"
                                         }
@@ -5651,13 +5858,15 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                     const icon = getDesktopIconMeta(iconId);
                     if (!icon) return null;
                     const customApp = icon.customApp;
-                    const builtinIconId = customApp ? null : (icon.id as IconId);
+                    const isMixShortcut = Boolean(icon.mixSessionId);
+                    const builtinIconId = customApp ? null : ((isMixShortcut ? "mixology" : icon.id) as IconId);
                     const iconSkinId = activeIconSkins[iconId];
                     const iconSkinUrl = iconSkinId ? themeAssets[iconSkinId] ?? null : null;
                     const customIconUrl = customApp && customAppIconStyles[customApp.id] !== "global"
                       ? customApp.iconDataUrl ?? null
                       : null;
-                    const iconImageUrl = iconSkinUrl || customIconUrl;
+                    const shortcutIconUrl = isMixShortcut ? icon.iconDataUrl ?? null : null;
+                    const iconImageUrl = iconSkinUrl || customIconUrl || shortcutIconUrl;
                     const hasImageIcon = Boolean(iconImageUrl);
                     const isDragging = dragItem?.type === "icon" && dragItem.id === iconId;
                     return (
@@ -5686,10 +5895,10 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                               id={builtinIconId}
                               className={
                                 builtinIconId === "music"
-                                  ? iconSkinUrl
+                                  ? hasImageIcon
                                     ? "icon-glyph icon-glyph-music icon-glyph-hidden"
                                     : "icon-glyph icon-glyph-music"
-                                  : iconSkinUrl
+                                  : hasImageIcon
                                     ? "icon-glyph icon-glyph-hidden"
                                     : "icon-glyph"
                               }
@@ -5862,13 +6071,15 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                               const meta = getDesktopIconMeta(memberId);
                               if (!meta) return null;
                               const memberCustomApp = meta.customApp;
-                              const memberBuiltinId = memberCustomApp ? null : meta.id as IconId;
+                              const memberIsMixShortcut = Boolean(meta.mixSessionId);
+                              const memberBuiltinId = memberCustomApp ? null : ((memberIsMixShortcut ? "mixology" : meta.id) as IconId);
                               const memberSkinId = activeIconSkins[memberId];
                               const memberSkinUrl = memberSkinId ? themeAssets[memberSkinId] ?? null : null;
                               const memberCustomUrl = memberCustomApp && customAppIconStyles[memberCustomApp.id] !== "global"
                                 ? memberCustomApp.iconDataUrl ?? null
                                 : null;
-                              const memberImageUrl = memberSkinUrl || memberCustomUrl;
+                              const memberShortcutUrl = memberIsMixShortcut ? meta.iconDataUrl ?? null : null;
+                              const memberImageUrl = memberSkinUrl || memberCustomUrl || memberShortcutUrl;
                               const memberBadge = memberCustomApp ? customAppBadges[memberCustomApp.id] ?? 0 : 0;
                               return (
                                 <button
@@ -5892,7 +6103,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                                     {memberBuiltinId ? (
                                       <IconGlyph
                                         id={memberBuiltinId}
-                                        className={memberSkinUrl ? "icon-glyph icon-glyph-hidden" : "icon-glyph"}
+                                        className={memberImageUrl ? "icon-glyph icon-glyph-hidden" : "icon-glyph"}
                                       />
                                     ) : memberCustomUrl ? null : (
                                       <CustomAppGlyph seed={memberCustomApp?.name || ""} className="icon-glyph" />

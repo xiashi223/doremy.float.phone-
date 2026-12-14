@@ -1,17 +1,21 @@
 "use client";
 
 import { useState } from "react";
-import { BookOpenText, ChevronLeft, StickyNote } from "lucide-react";
+import { BookOpenText, ChevronLeft, Eye, NotebookPen, Settings2, StickyNote } from "lucide-react";
+import { resolveUserIdentity } from "@/lib/settings-storage";
 
 import { DiaryEntriesApp } from "./diary-entries-app";
 import { NoteWallApp } from "./note-wall-app";
+import { PersonalNoteReactionHistory } from "./personal-note-actions";
+import { PersonalNoteTimerPanel } from "./personal-note-timer-panel";
+import { PersonalNotesPage } from "./personal-notes-page";
 
 type DiaryAppProps = {
   onClose: () => void;
   onNotice?: (message: string) => void;
 };
 
-type DiaryView = "home" | "entries" | "notewall";
+type DiaryView = "home" | "entries" | "notewall" | "diary" | "reactions" | "auto-peek";
 
 const NOTE_WALL_UI_ENABLED = false;
 
@@ -28,6 +32,19 @@ export function DiaryApp({ onClose, onNotice }: DiaryAppProps) {
 
   if (view === "entries") {
     return <DiaryEntriesApp onBack={() => setView("home")} onNotice={onNotice} />;
+  }
+
+  if (view === "auto-peek") {
+    return <PersonalNoteTimerPanel onBack={() => setView("home")} />;
+  }
+
+  if (view === "reactions") {
+    return <PersonalNoteReactionHistory identityId={resolveUserIdentity()?.id ?? null} onBack={() => setView("home")} />;
+  }
+
+  if (view === "diary") {
+    const identityId = resolveUserIdentity()?.id ?? null;
+    return <PersonalNotesPage key={`diary:${identityId ?? ""}`} identityId={identityId} onBack={() => setView("home")} onNotice={onNotice} />;
   }
 
   return (
@@ -56,7 +73,7 @@ export function DiaryApp({ onClose, onNotice }: DiaryAppProps) {
               <BookOpenText size={20} strokeWidth={1.55} />
             </span>
             <span>
-              <strong>日记</strong>
+              <strong>角色日记</strong>
               <em>角色写下的纸页和片段</em>
             </span>
           </span>
@@ -65,6 +82,18 @@ export function DiaryApp({ onClose, onNotice }: DiaryAppProps) {
             <span className="diary-feature-weather">SUNNY 24C / HUM 62%</span>
           </span>
         </button>
+
+        <div className="personal-notes-home-group">
+          <button type="button" className="note-reaction-home-link" onClick={() => setView("diary")}>
+            <NotebookPen size={19} strokeWidth={1.6} />我的日记
+          </button>
+          <button type="button" className="note-reaction-home-link" onClick={() => setView("reactions")}>
+            <Eye size={19} strokeWidth={1.65} />他的偷看观后感
+          </button>
+          <button type="button" className="note-reaction-home-link" onClick={() => setView("auto-peek")}>
+            <Settings2 size={19} strokeWidth={1.6} />主动偷看设置
+          </button>
+        </div>
 
         {NOTE_WALL_UI_ENABLED ? (
           <button type="button" className="diary-feature-card diary-feature-card-primary" onClick={() => setView("notewall")}>

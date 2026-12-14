@@ -152,6 +152,7 @@ export type ChatMessage = {
         | "payment_request" | "accept_payment_request" | "decline_payment_request"
         | "music" | "music_share" | "music_notify" | "music_not_found" | "listening_invite" | "lyric_share"
         | "xiaohongshu_note_share"
+        | "moment_share"
         | "gift"
         | "contact_card"
         | "family_card"
@@ -269,6 +270,15 @@ export type ChatMessage = {
             text: string;
             coverUrl?: string;
         };
+        momentShare?: {
+            authorName: string;
+            body: string;
+            createdAt: string;
+            location?: string;
+            photoDescription?: string;
+        };
+        personalNoteReactionId?: string;
+        momentsCoverAttempted?: boolean;
         xiaohongshuAuthor?: string;       // 小红书分享作者
         xiaohongshuTitle?: string;        // 小红书分享标题
         xiaohongshuBody?: string;         // 小红书分享正文

@@ -4,6 +4,7 @@
 // 特调不走聊天预设/正则管线——一杯特调自带全部提示词，正文协议由 App 自有解析器处理。
 // API 走全局默认接口配置（与角色绑定无关，特调对局是独立世界）。
 
+import { throwIfAborted } from "../abort-utils";
 import { ChatEngineError, sendLLMRequest, sendLLMStreamRequest } from "../chat-engine";
 import type { LLMMessage } from "../llm-prompt-assembler";
 import { loadApiConfigs, loadBindingConfig } from "../settings-storage";
@@ -318,7 +319,9 @@ async function runMechanismHooks(
     hook: MixHook,
     input: { text?: string; raw?: string; ticketRaws?: string[]; encoreRaws?: string[]; edited?: boolean; lastReply?: string },
     roster?: MixMechanismMaterial[],
+    signal?: AbortSignal,
 ): Promise<{ text?: string; raw?: string; lastReply?: string; notes: string[]; sections: MixHookSection[]; state: MixState; store: Record<string, Record<string, string>>; roster: MixMechanismMaterial[]; wrote: string[] }> {
+    throwIfAborted(signal);
     // roster：这一轮的机括名单。生效条件一轮只判一次（落杯前那次），之后
     // 由调用方原封传回来——否则小票一更新记住的值，条件在同一轮里翻脸，
     // 落杯前注入的标记行就没人回收，原样漏进正文。
@@ -333,6 +336,7 @@ async function runMechanismHooks(
     const out = { text: input.text, raw: input.raw, lastReply: input.lastReply, notes: [] as string[], sections: [] as MixHookSection[], state: {} as MixState, store, roster: mechanisms, wrote: [] as string[] };
     if (!mechanisms.length) return out;
     for (const material of mechanisms) {
+        throwIfAborted(signal);
         const script = material.script?.trim();
         if (!script) continue;
         const payload: MixHookPayload = {
@@ -359,6 +363,7 @@ async function runMechanismHooks(
         const result = material.trusted
             ? await runMixTrustedHook(session.id, material.id, hook, payload)
             : await runMixHook(session.id, material.id, script, hook, payload);
+        throwIfAborted(signal);
         if (typeof result.text === "string") out.text = result.text;
         if (typeof result.raw === "string") out.raw = result.raw;
         if (typeof result.lastReply === "string") out.lastReply = result.lastReply;
@@ -374,12 +379,14 @@ async function runMechanismHooks(
  * 落杯前：给机括一次改写玩家发言、追加临时提示、改写最近一条 assistant 消息的机会。
  * 返回本轮机括名单，出杯后照单回收。lastReply 只在有机括真改了时才返回（没改就按原样拼历史）。
  */
-async function runBeforeSendHooks(session: MixSession, text?: string): Promise<{ session: MixSession; text?: string; note?: string; sections: MixHookSection[]; roster: MixMechanismMaterial[]; lastReply?: string }> {
+async function runBeforeSendHooks(session: MixSession, text?: string, signal?: AbortSignal): Promise<{ session: MixSession; text?: string; note?: string; sections: MixHookSection[]; roster: MixMechanismMaterial[]; lastReply?: string }> {
+    throwIfAborted(signal);
     // 最近一条 assistant 将要发给模型的样子：与 buildMixMessages 同一口径（回传裁决也一样）
     const lastAssistant = [...session.turns].reverse().find((t) => t.role === "assistant");
     const feedOf = buildFeedResolver(session, sessionTickets(session).filter((t) => t.contract.trim()), sessionEncores(session).filter((e) => e.contract?.trim()));
     const lastReply = lastAssistant ? turnToHistoryContent(lastAssistant, true, feedOf) : undefined;
-    const result = await runMechanismHooks(session, "beforeSend", { text, lastReply });
+    const result = await runMechanismHooks(session, "beforeSend", { text, lastReply }, undefined, signal);
+    throwIfAborted(signal);
     const next: MixSession = {
         ...session,
         state: mergeHookState(session.state ?? {}, result.state),
@@ -487,6 +494,18 @@ function buildFeedResolver(session: MixSession, tickets: MixTicketMaterial[], en
  * 流式只影响"过程怎么看"，落库、拆块、滤网、机括都还是拿到完整正文之后才做——
  * 半个状态栏块、写了一半的标记行都不该被当成结果。
  */
+function requireUnchangedMixTurns(sessionId: string, expected: MixTurn[]): MixSession {
+    const latest = getMixSession(sessionId);
+    if (!latest) throw new ChatEngineError("对局不存在。");
+    if (
+        latest.turns.length !== expected.length
+        || latest.turns.some((turn, i) => turn.id !== expected[i].id || turn.text !== expected[i].text || turn.rawText !== expected[i].rawText)
+    ) {
+        throw new ChatEngineError("对局记录已变化，请重新生成。");
+    }
+    return latest;
+}
+
 async function runMixGeneration(
     session: MixSession,
     nudge: string | undefined,
@@ -496,68 +515,55 @@ async function runMixGeneration(
     roster?: MixMechanismMaterial[],
     sections?: MixHookSection[],
     lastReply?: string,
+    expectedTurns?: MixTurn[],
 ): Promise<MixReplyResult> {
+    throwIfAborted(signal);
     const apiConfig = resolveMixApiConfig();
     if (!apiConfig) {
         throw new ChatEngineError("还没有配置 API 接口，请先到设置里添加。");
     }
-    // 落杯前：这里覆盖继续/重说/编辑后重生成三条路径（玩家发言那条在 generateMixReply 里，
-    // 因为改写要发生在发言落库之前）；这些路径没有新发言，机括只能追加临时提示
     let working = session;
     let extraNote: string | undefined;
-    // 机括挂进系统提示词的段：与 note 一样只活这一轮，不落库
     let hookSections = sections;
-    // 机括改写过的最近一条 assistant：同样只活这一轮，不落库
     let hookLastReply = lastReply;
-    // 本轮机括名单：落杯前判一次条件，出杯后照同一份名单跑回收——
-    // 中途小票改了记住的值也不换人，注入过格式要求的机括必须自己收尾
     let turnRoster = roster;
     if (!skipBeforeSend) {
-        const before = await runBeforeSendHooks(session);
+        const before = await runBeforeSendHooks(session, undefined, signal);
         working = before.session;
         extraNote = before.note;
         hookSections = before.sections;
         hookLastReply = before.lastReply;
         turnRoster = before.roster;
-        if (working !== session) saveMixSession(working);
     }
+    throwIfAborted(signal);
     const combinedNudge = [nudge, extraNote].filter(Boolean).join("\n\n") || undefined;
     const { prompt: assembled, tickets, encores, active } = assembleFromSession(working, hookSections);
     const messages = buildMixMessages(working, assembled, combinedNudge, buildFeedResolver(working, tickets, encores), hookLastReply);
     const meta = { characterName: working.charName, userName: working.userName || "你" };
-    // skipTimestampStrip：特调是"所见即模型所写"，不走聊天那套幻觉时间戳剥离——
-    // 那个剥离器在流式时会扣住尾部 64 字等括号闭合，机括的末尾标记行会整行压在里面不出来
     const llmOptions = { appId: MIX_PROMPT_APP_ID, appTags: MIX_PROMPT_TAGS, skipOutputRegex: true, skipTimestampStrip: true, signal };
     let raw: string;
     if (onDelta) {
         let got = false;
         try {
             const streamed = await sendLLMStreamRequest(apiConfig, null, messages, [], meta, llmOptions, {
-                onDelta: (chunk) => { got = true; onDelta(chunk); },
+                onDelta: (chunk) => { if (!signal?.aborted) { got = true; onDelta(chunk); } },
             });
             raw = streamed.content;
         } catch (error) {
-            // 一个字都没来就报错：多半是这条接口不支持 SSE（或者中间有代理把它拆了），
-            // 退回一次性请求重试一遍；已经吐过字再断的话就是真出错了，照常抛出去
-            if (got || (error instanceof Error && signal?.aborted)) throw error;
+            if (got || signal?.aborted) throw error;
             raw = await sendLLMRequest(apiConfig, null, messages, [], meta, llmOptions);
         }
     } else {
         raw = await sendLLMRequest(apiConfig, null, messages, [], meta, llmOptions);
     }
-    // 块对号入座：有契约的小票/尾调才是块的候选归属（纯静态小品不收块）
+    throwIfAborted(signal);
     const contractTickets = tickets.filter((t) => t.contract.trim());
     const contractEncores = encores.filter((e) => e.contract?.trim());
-    // 滤网「进上下文」模式：拆完块后清洗正文再入库，历史发回模型的就是洗过的。
-    // 这一格是累加型，条件命中的几张滤网按顺序串联清洗。
     const filterRules = (active.filter ?? [])
         .flatMap((m) => (m.kind === "filter" ? m.rules : []));
-    // 记账前底稿：编辑这一轮原文后自动回滚重跑的基准——两道出杯后钩子都还没记账的那份
     const storeBeforeReply = working.mechanismStore ?? {};
-    // 出杯后第一道（剥块前）：机括拿到原文一个字不少，可以先把自己要模型写的伪装块剪走，
-    // 宿主随后剥块、存库、画卡看到的就是剪过的版本。存的真原文（rawText）仍是模型写的那份，
-    // 编辑/重画时从它出发再跑一遍这道钩子，结果一致。
-    const rawHook = await runMechanismHooks(working, "rawReply", { raw }, turnRoster);
+    const rawHook = await runMechanismHooks(working, "rawReply", { raw }, turnRoster, signal);
+    throwIfAborted(signal);
     working = { ...working, state: mergeHookState(working.state ?? {}, rawHook.state), mechanismStore: rawHook.store };
     const stripped = stripMixReply(typeof rawHook.raw === "string" ? rawHook.raw : raw, contractTickets, contractEncores, filterRules);
     let ticketBlocks = stripped.ticketBlocks;
@@ -567,11 +573,7 @@ async function runMixGeneration(
         throw new ChatEngineError("模型没有给出内容，请再试一次。");
     }
     ticketBlocks = orderMixBlocks(ticketBlocks, contractTickets);
-    // 记住的值：用这一轮各张小票自己的块更新，抽不到的保留上一轮；顺带把结果快照在这一轮上，
-    // 回溯/重说/编辑时直接取剩下最后一轮的快照还原。
     const stateFromTicket = advanceMixStateWithBlocks(working.state, contractTickets, ticketBlocks);
-    // 出杯后：机括能改正文、能写记住的值。放在小票抽值之后——机括是最后一道，
-    // 它写的值压得过小票抽出来的
     const afterHook = await runMechanismHooks(
         { ...working, state: stateFromTicket },
         "afterReply",
@@ -581,7 +583,10 @@ async function runMixGeneration(
             encoreRaws: encoreBlocks.length ? encoreBlocks.map((b) => b.raw) : undefined,
         },
         turnRoster,
+        signal,
     );
+    throwIfAborted(signal);
+    const latest = requireUnchangedMixTurns(session.id, expectedTurns ?? session.turns);
     const finalText = typeof afterHook.text === "string" ? afterHook.text : text;
     const nextState = mergeHookState(stateFromTicket, afterHook.state);
     const keptTickets = assembled.hasTicket ? ticketBlocks : [];
@@ -590,24 +595,20 @@ async function runMixGeneration(
         id: createMixId("mixturn"),
         role: "assistant",
         text: finalText,
-        // 真原文存档：机括改写/摘标记行之前的那份，「编辑原始输出」展示的就是它
         rawText: raw,
-        // 单块字段冗余存第一块：老读取路径与跨版本数据都还认得
         ticketRaw: keptTickets[0]?.raw,
         encoreRaw: keptEncores[0]?.raw,
         ticketRaws: keptTickets.length ? keptTickets : undefined,
         encoreRaws: keptEncores.length ? keptEncores : undefined,
         state: nextState,
-        // 这一轮结束时的机括存储：回溯/重说/撤回回到这里，不必让机括自己复位
         mechanismStore: afterHook.store,
         createdAt: Date.now(),
     };
     const updated: MixSession = {
-        ...working,
+        ...latest,
         turns: trimMixStoreSnapshots([...working.turns, turn]),
         state: nextState,
         mechanismStore: afterHook.store,
-        // 记账前底稿：编辑这一轮原文后自动回滚重跑的基准
         mechanismStorePrev: storeBeforeReply,
         mechanismStorePrevTurn: turn.id,
     };
@@ -629,7 +630,8 @@ export async function generateMixReply(
     if (!trimmed) throw new ChatEngineError("先说点什么吧。");
     // 落杯前钩子放在发言落库之前跑：机括改写的是玩家这一句本身
     //（比如把「/掷骰」换成一段带随机数的指令），落库的就是改写后的版本
-    const before = await runBeforeSendHooks(current, trimmed);
+    const before = await runBeforeSendHooks(current, trimmed, signal);
+    throwIfAborted(signal);
     const spoken = (before.text ?? trimmed).trim() || trimmed;
     const userTurn: MixTurn = {
         id: createMixId("mixturn"),
@@ -736,13 +738,11 @@ export async function rerollMixReply(sessionId: string, signal?: AbortSignal, on
         throw new ChatEngineError("现在没有可以重说的回复。");
     }
     const trimmedSession = withRolledBackState(current, current.turns.slice(0, -1));
-    saveMixSession(trimmedSession);
     const beforeLast = trimmedSession.turns[trimmedSession.turns.length - 1];
-    // 上一条也是 assistant（继续产生的），补一个不落库的推进指令避免连续 assistant 消息
     const nudge = beforeLast?.role === "assistant"
         ? "（请接着上文继续推进剧情，换一个写法，不要重复。）"
         : undefined;
-    return runMixGeneration(trimmedSession, nudge, signal, false, onDelta);
+    return runMixGeneration(trimmedSession, nudge, signal, false, onDelta, undefined, undefined, undefined, current.turns);
 }
 
 /** 继续：不发言，让角色接着写（推进指令不落库） */

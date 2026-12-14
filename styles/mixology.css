@@ -98,6 +98,10 @@
     pointer-events: none;
 }
 
+.mix-icon-btn[data-on="true"] {
+    color: var(--mix-gold);
+}
+
 /* ── 主体滚动区（iOS：底部留白用 ::after 撑） ── */
 .mix-body {
     flex: 1;
@@ -3072,7 +3076,8 @@
     color: var(--mix-dim);
 }
 
-.mix-dock-chip[data-on="true"] {
+.mix-dock-chip[data-on="true"],
+.mix-dock-chip[aria-pressed="true"] {
     border-color: transparent;
     background: rgba(141, 123, 245, 0.2);
     color: var(--mix-violet);

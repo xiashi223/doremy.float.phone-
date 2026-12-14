@@ -17,6 +17,7 @@ import { loadVnProjectionEntries } from "./vn-storage";
 import { loadMapProjectionEntries, loadMapSharedProjectionEntries } from "./map-storage";
 import { loadGameProjectionEntries } from "./game-storage";
 import { loadDiaryEntries } from "./diary-entry-storage";
+import { loadNoteReactionProjectionEntries } from "./personal-note-reaction-storage";
 import { loadVirtualLifeState } from "./life/life-storage";
 import { loadPhotoWallState } from "./photo-wall-storage";
 import { loadMemoTimelineProjectionEntries } from "./memo-archive-storage";
@@ -57,7 +58,7 @@ function formatPhotoDirectiveForPrompt(msg: ChatMessage): string {
 export type NativeTimelineEntry = {
     id: string;
     sourceApp: "chat" | "moments" | "story" | "vn" | "map" | "game" | "diary" | "xiaohongshu" | "interview_magazine" | "cocreate" | "checkphone" | "custom_app" | "photo_wall" | "memo" | "life" | "phone_widget" | "watch" | "global_watch";
-    sourceDetail?: "direct" | "group" | "system" | "story" | "chat_offline" | "game" | "diary_entry" | "notewall" | "xiaohongshu" | "black_market_theater" | "interview_issue" | "interview_shared_issue" | "cocreate_project" | "checkphone" | "custom_app_event" | "life_shared_event" | "life_scene_message" | "photo_wall_creation" | "anonymous_qa"; // chat sub-type: 1:1 vs group chat vs system note
+    sourceDetail?: "direct" | "group" | "system" | "story" | "chat_offline" | "game" | "diary_entry" | "notewall" | "xiaohongshu" | "black_market_theater" | "interview_issue" | "interview_shared_issue" | "cocreate_project" | "checkphone" | "custom_app_event" | "life_shared_event" | "life_scene_message" | "photo_wall_creation" | "anonymous_qa" | "personal_note_reaction" | "moments_signature" | "moments_cover"; // chat sub-type: 1:1 vs group chat vs system note
     authorType?: "user" | "character" | "npc"; // who authored this entry
     postAuthorType?: "user" | "character"; // for moments: who owns the parent post
     sessionId?: string;
@@ -677,6 +678,26 @@ export function loadNativeTimeline(
             authorType: "character",
             timestamp: diaryEntry.createdAt,
             content: formatDiaryEntryForTimeline(diaryEntry, timeAware, timestampOptions),
+        });
+    }
+
+    // ── Personal diary peek reactions ──
+    const noteReactionEntries = loadNoteReactionProjectionEntries(characterId, {
+        afterTimestamp: options?.afterTimestamp,
+    });
+    for (const reactionEntry of noteReactionEntries) {
+        entries.push({
+            id: reactionEntry.id,
+            sourceApp: "diary",
+            sourceDetail: "personal_note_reaction",
+            authorType: "character",
+            timestamp: reactionEntry.timestamp,
+            content: formatStoredPromptEventContent(reactionEntry.content, {
+                label: "手记",
+                timestamp: reactionEntry.timestamp,
+                timeAware,
+                timestampOptions,
+            }),
         });
     }
 
