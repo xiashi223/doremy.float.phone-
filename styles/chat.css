@@ -7415,3 +7415,119 @@
   background: currentColor;
   animation: chat-stream-cursor-blink 1s steps(2, start) infinite;
 }
+
+/* ── 一起听状态栏（聊天室顶部） ── */
+.chat-listening-bar {
+  position: relative;
+  z-index: 15;
+  margin: calc(var(--safe-area-top, 48px) + var(--page-header-content-height, 54px) + 4px) 12px 0;
+  padding: 8px 12px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: color-mix(in srgb, var(--c-card, rgba(255, 255, 255, 0.88)) 86%, #d385a4 14%);
+  border: 1px solid rgba(211, 133, 164, 0.28);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 4px 14px rgba(135, 76, 102, 0.1);
+}
+.chat-listening-bar-info { flex: 1; min-width: 0; cursor: pointer; }
+.chat-listening-bar-title {
+  font-size: calc(12.5px * var(--app-text-scale, 1));
+  font-weight: 600;
+  color: var(--c-text-title, var(--c-text));
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.chat-listening-bar-sub {
+  display: flex; align-items: center; gap: 6px; margin-top: 1px;
+  font-size: calc(10.5px * var(--app-text-scale, 1));
+  color: var(--c-icon, #7a6a66);
+}
+.chat-listening-bar-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.chat-listening-bar-btn {
+  width: 28px; height: 28px; border-radius: 999px; border: 0;
+  background: rgba(211, 133, 164, 0.16); color: var(--c-text-title, var(--c-text));
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.chat-listening-bar-join {
+  border: 0; border-radius: 999px; padding: 5px 10px; font-size: 11px; font-weight: 600;
+  background: #d385a4; color: #fff; display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
+}
+
+/* ── 一起听邀请唱片卡片 ── */
+.listening-invite-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 4px 2px;
+}
+.listening-record-stage {
+  position: relative; width: 176px; height: 118px; user-select: none;
+}
+.listening-record-slide {
+  position: absolute; top: 6px; left: 26px; width: 106px; height: 106px;
+  transform: translateX(27px); transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.listening-invite-card[data-status="joined"] .listening-record-slide,
+.listening-invite-card[data-status="accepted"] .listening-record-slide { transform: translateX(52px); }
+.listening-invite-card[data-status="declined"] .listening-record-slide { transform: translateX(6px); opacity: 0.65; }
+.listening-record-disc {
+  width: 100%; height: 100%; border-radius: 50%;
+  background: radial-gradient(circle at center, #2d262b 0 24%, #181417 25% 44%, #262025 46%, #141114 68%, #292328 70%, #120f12 100%);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  position: relative; display: flex; align-items: center; justify-content: center;
+}
+.listening-invite-card[data-status="joined"] .listening-record-disc { animation: listening-disc-spin 9s linear infinite; }
+@keyframes listening-disc-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.listening-record-label {
+  width: 38px; height: 38px; border-radius: 50%; overflow: hidden;
+  background: linear-gradient(135deg, #d385a4, #8c6988); display: flex; align-items: center; justify-content: center;
+}
+.listening-record-label img { width: 100%; height: 100%; object-fit: cover; }
+.listening-record-spindle {
+  position: absolute; width: 8px; height: 8px; border-radius: 50%; background: #f3ece8;
+}
+.listening-record-sleeve {
+  position: relative; width: 118px; height: 118px; border-radius: 12px; overflow: hidden;
+  background: linear-gradient(135deg, #3c3040, #231b26);
+  box-shadow: 0 8px 22px rgba(24, 16, 28, 0.25); z-index: 2;
+}
+.listening-record-sleeve img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.listening-record-empty {
+  width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; color: rgba(255, 240, 246, 0.85); font-size: 10px; letter-spacing: 0.16em;
+}
+.listening-record-sleeve-edge {
+  position: absolute; inset: 0; border-radius: 12px;
+  box-shadow: inset 1px 0 0 rgba(255,255,255,0.22), inset -4px 0 8px rgba(0,0,0,0.22); pointer-events: none;
+}
+.listening-invite-gesture-hint { font-size: 11px; color: var(--c-icon, #7a6a66); }
+.listening-invite-actions-wrap, .listening-invite-trigger-reply-wrap {
+  display: flex; align-items: center; gap: 8px;
+}
+.listening-invite-btn, .listening-invite-trigger-reply-btn {
+  border: 0; border-radius: 999px; padding: 6px 12px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+}
+.listening-invite-btn-accept { background: #d385a4; color: #fff; }
+.listening-invite-btn-decline { background: rgba(128, 128, 128, 0.14); color: var(--c-text, #493c34); }
+.listening-invite-trigger-reply-btn { background: rgba(211, 133, 164, 0.18); color: var(--c-text-title, var(--c-text)); }
+
+/* ── 歌词分享卡片 ── */
+.lyric-share-card {
+  width: 232px; border-radius: 16px; padding: 14px 16px 13px;
+  box-shadow: 0 8px 22px rgba(24, 16, 28, 0.14); cursor: pointer;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.lyric-share-quote { font-size: 28px; line-height: 0.7; opacity: 0.45; font-family: Georgia, serif; }
+.lyric-share-lines { display: flex; flex-direction: column; gap: 5px; }
+.lyric-share-line { margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.5; word-break: break-word; }
+.lyric-share-footer {
+  display: flex; align-items: center; gap: 9px; margin-top: 6px; padding-top: 9px;
+  border-top: 1px solid currentColor; border-top-color: color-mix(in srgb, currentColor 18%, transparent);
+}
+.lyric-share-cover {
+  width: 30px; height: 30px; border-radius: 7px; overflow: hidden; flex-shrink: 0;
+  background: rgba(0, 0, 0, 0.12); display: inline-flex; align-items: center; justify-content: center;
+}
+.lyric-share-cover img { width: 100%; height: 100%; object-fit: cover; }
+.lyric-share-meta { min-width: 0; flex: 1; }
+.lyric-share-title { font-size: 11.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lyric-share-artist { font-size: 10px; opacity: 0.72; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

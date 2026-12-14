@@ -28,12 +28,14 @@ import {
     createWorldBookFolder,
     parseWorldBookFromJson,
     loadBindingConfig,
+    saveBindingConfig,
     UNSUPPORTED_IMPORT_FORMAT,
 } from "@/lib/settings-storage";
 import { loadCharacters } from "@/lib/character-storage";
 import type { WorldBookConfig, WorldBookEntry, WorldBookFolder } from "@/lib/settings-types";
 import { SettingsContext } from "../phone-settings-app";
 import { BottomSheet, ConfirmDialog, ContentDialog, TextExpandModal } from "@/components/ui/modal";
+import { Toggle } from "@/components/ui/form";
 import { SwipeActionRow, useSwipeActions } from "@/components/ui/swipe-actions";
 import { notifyMascotPageContext } from "@/lib/mascot-events";
 
@@ -41,6 +43,7 @@ const ROOT_GROUP_ID = "__worldbook_root__";
 
 export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {}) {
     const [books, setBooks] = useState<WorldBookConfig[]>([]);
+    const [stackGlobalWorldBooks, setStackGlobalWorldBooks] = useState(() => loadBindingConfig().stackGlobalWorldBooks !== false);
     const [folders, setFolders] = useState<WorldBookFolder[]>([]);
     const [activeBookId, setActiveBookId] = useState<string>("");
     const [viewMode, setViewMode] = useState<"list" | "detail">("list");
@@ -69,6 +72,13 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
         }
         setFolders(loadedFolders);
         setIsLoaded(true);
+    }, []);
+
+    useEffect(() => {
+        const sync = () => setStackGlobalWorldBooks(loadBindingConfig().stackGlobalWorldBooks !== false);
+        sync();
+        window.addEventListener("settings-bindings-updated", sync);
+        return () => window.removeEventListener("settings-bindings-updated", sync);
     }, []);
 
     const persist = useCallback((newBooks: WorldBookConfig[]) => {
@@ -739,6 +749,24 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
                             <FolderPlus size={14} strokeWidth={1.8} />
                             <span>新建文件夹</span>
                         </button>
+                    </div>
+
+                    <div className="menu-group">
+                        <div className="menu-item">
+                            <div className="menu-label-group">
+                                <span className="menu-label">全局世界书自动叠加</span>
+                                <span className="menu-desc">开启后，角色或应用单独选择世界书时仍保留全局默认世界书</span>
+                            </div>
+                            <div className="menu-right">
+                                <Toggle
+                                    checked={stackGlobalWorldBooks}
+                                    onChange={(checked) => {
+                                        setStackGlobalWorldBooks(checked);
+                                        saveBindingConfig({ ...loadBindingConfig(), stackGlobalWorldBooks: checked });
+                                    }}
+                                />
+                            </div>
+                        </div>
                     </div>
 
                     {books.length === 0 && folders.length === 0 ? (

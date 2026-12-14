@@ -33,6 +33,8 @@ import { formatShoppingPaymentRequestHistory } from "@/lib/shopping-payment-requ
 import { toCustomAppIconId } from "@/lib/custom-app-types";
 import { ChatPluginSlot } from "@/components/chat/chat-plugin-slot";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
+import { ListeningInviteCard } from "@/components/chat/listening-invite-card";
+import { LyricShareCard } from "@/components/chat/lyric-share-card";
 import { CHAT_PLUGIN_SLOTS_CHANGED_EVENT, getChatPluginRuntime } from "@/lib/chat-plugin-runtime";
 
 interface MessageBubbleProps {
@@ -122,6 +124,10 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
             return <QuoteBubble msg={msg} displayContent={displayContent} defaultTranslationExpanded={defaultTranslationExpanded} />;
         case "music_share":
             return <MusicShareBubble msg={msg} onPlay={onMusicPlay} />;
+        case "listening_invite":
+            return <ListeningInviteCard msg={msg} />;
+        case "lyric_share":
+            return <LyricShareCard msg={msg} onPlay={onMusicPlay} />;
         case "media_file":
             return <MediaFileBubble msg={msg} onUpdate={onUpdate} characterId={characterId} />;
         case "xiaohongshu_note_share":
@@ -168,6 +174,9 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
         if (prev.msg.mediaData?.imageGenerationStatus !== next.msg.mediaData?.imageGenerationStatus) return false;
         if (prev.msg.mediaData?.imageGenerationError !== next.msg.mediaData?.imageGenerationError) return false;
         if (prev.msg.mediaData?.meetingInviteStatus !== next.msg.mediaData?.meetingInviteStatus) return false;
+        if (prev.msg.mediaData?.listeningInvite?.response !== next.msg.mediaData?.listeningInvite?.response) return false;
+        if (prev.msg.mediaData?.listeningInvite?.coverUrl !== next.msg.mediaData?.listeningInvite?.coverUrl) return false;
+        if (prev.msg.mediaData?.lyricShare?.text !== next.msg.mediaData?.lyricShare?.text) return false;
         if (prev.msg.mediaUrl !== next.msg.mediaUrl) return false;
     }
     if (prev.charName !== next.charName) return false;

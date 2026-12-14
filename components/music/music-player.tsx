@@ -17,6 +17,12 @@ import {
 import MusicCommentsPage from "./music-comments";
 import MusicArtistPage from "./music-artist";
 import { loadMusicBg, playerBgStyle, MUSIC_BG_EVENT, type MusicBgConfig } from "@/lib/music-bg";
+import { createMusicListeningContext, parseTimedLyrics, type TimedLyric } from "@/lib/music-listening";
+import { activeLyricIndex, lyricRange } from "@/lib/lyric-selection";
+import { getMusicControlBridge } from "@/lib/music-control-bridge";
+import { pushChatMessage } from "@/lib/chat-storage";
+import { leaveListeningRoom, requestListeningReply } from "@/lib/listen-together";
+import { ListeningDuet, ListeningDuration, useListeningPresence } from "./listening-presence";
 
 const PLAY_MODE_ICONS: Record<PlayMode, { svg: string; label: string }> = {
     sequence: {
@@ -71,6 +77,9 @@ export default function MusicPlayer() {
     const [palette, setPalette] = useState<CoverPalette>(DEFAULT_COVER_PALETTE);
     const [bgCfg, setBgCfg] = useState<MusicBgConfig>(() => loadMusicBg());
     const [commentTotal, setCommentTotal] = useState(0);
+    const listening = useListeningPresence();
+    const [selectingLyrics, setSelectingLyrics] = useState(false);
+    const [lyricSelection, setLyricSelection] = useState<{ anchor: number; end: number } | null>(null);
 
     useEffect(() => {
         const handleBgChange = () => setBgCfg(loadMusicBg());
@@ -225,10 +234,15 @@ export default function MusicPlayer() {
     }, [showMusicToast]);
 
     // ── Parse LRC lyrics ──
-    const parsedLyrics = useRef<{ time: number; text: string }[]>([]);
+    const parsedLyrics = useRef<TimedLyric[]>([]);
     const [lyricsVersion, setLyricsVersion] = useState(0);
     const [activeLyricIdx, setActiveLyricIdx] = useState(-1);
     const lyricsContainerRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        setSelectingLyrics(false);
+        setLyricSelection(null);
+    }, [player.currentTrack?.id, view]);
 
     useEffect(() => {
         const lrc = player.currentTrack?.lyrics || "";
@@ -237,29 +251,14 @@ export default function MusicPlayer() {
             setLyricsVersion(value => value + 1);
             return;
         }
-        const lines: { time: number; text: string }[] = [];
-        for (const line of lrc.split(/\r?\n/)) {
-            const tags = Array.from(line.matchAll(/\[(\d+):(\d+(?:[.:]\d+)?)\]/g));
-            if (tags.length) {
-                const lyricText = line.replace(/\[\d+:[^\]]+\]/g, "").trim();
-                if (!lyricText) continue;
-                for (const tag of tags) {
-                    const mins = Number(tag[1]), secs = Number(tag[2].replace(":", "."));
-                    if (Number.isFinite(mins) && Number.isFinite(secs)) lines.push({ time: mins * 60 + secs, text: lyricText });
-                }
-            }
-        }
-        lines.sort((a, b) => a.time - b.time);
-        // 原创歌曲/角色作品存的是纯歌词，没有 LRC 时间轴。以前这里直接当“没有歌词”，
-        // 播放器永远显示“暂无歌词”。没有时间轴时至少把歌词完整展示出来，不假装没有。
+        let lines: TimedLyric[] = parseTimedLyrics(lrc).filter(line => line.text.trim());
+        // 原创歌曲/角色作品存的是纯歌词，没有 LRC 时间轴。至少把歌词完整展示出来。
         if (lines.length === 0) {
             for (const raw of lrc.split("\n")) {
                 const text = raw.trim();
                 if (!text || /^\[(?:intro|verse\s*\d*|pre-chorus|chorus\s*\d*|interlude|bridge|outro)\]$/i.test(text)) continue;
                 lines.push({ time: -1, text });
             }
-            // 原创/旧作品只有纯歌词，没有真实时间轴。用歌曲时长按行均分做近似时间轴，
-            // 至少能让歌词跟随播放滚动；翻唱有 LRC 时仍走上面的精确时间。
             const duration = player.duration || player.currentTrack?.duration || 0;
             if (lines.length > 0 && duration > 0) {
                 const step = duration / lines.length;
@@ -273,15 +272,8 @@ export default function MusicPlayer() {
     useEffect(() => {
         const lyrics = parsedLyrics.current;
         if (lyrics.length === 0 || lyrics.every(line => line.time < 0)) { setActiveLyricIdx(-1); return; }
-        let idx = -1;
-        for (let i = lyrics.length - 1; i >= 0; i--) {
-            if (lyrics[i].time >= 0 && player.currentTime >= lyrics[i].time) {
-                idx = i;
-                break;
-            }
-        }
-        setActiveLyricIdx(idx);
-    }, [player.currentTime]);
+        setActiveLyricIdx(activeLyricIndex(lyrics, player.currentTime));
+    }, [player.currentTime, lyricsVersion]);
 
     // Auto-scroll lyrics
     useEffect(() => {
@@ -292,9 +284,70 @@ export default function MusicPlayer() {
 
     const handleLyricClick = useCallback((idx: number, e: React.MouseEvent) => {
         e.stopPropagation();
+        if (selectingLyrics) {
+            setLyricSelection(prev => {
+                if (!prev) return { anchor: idx, end: idx };
+                if (prev.anchor === idx && prev.end === idx) return null;
+                return { anchor: prev.anchor, end: idx };
+            });
+            return;
+        }
         const line = parsedLyrics.current[idx];
         if (line && line.time >= 0) player.seek(line.time);
-    }, [player]);
+    }, [player, selectingLyrics]);
+
+    const handleShareSelectedLyrics = useCallback((e: React.MouseEvent) => {
+        e.stopPropagation();
+        const current = player.currentTrack;
+        if (!current || !lyricSelection) return;
+        const selectedLines = lyricRange(parsedLyrics.current, lyricSelection.anchor, lyricSelection.end);
+        if (!selectedLines.length) {
+            showMusicToast("请先选择至少一句歌词");
+            return;
+        }
+        const text = selectedLines.map(line => line.text).join("\n");
+        const bridge = getMusicControlBridge();
+        const baseContext = bridge ? createMusicListeningContext(bridge.getState(), null, new Date().toISOString(), selectedLines[0]) : undefined;
+        const listeningContext = baseContext ? { ...baseContext, selectedLines } : null;
+        const activeRoom = listening.room;
+        if (activeRoom && activeRoom.status === "joined" && activeRoom.userJoined !== false) {
+            pushChatMessage({
+                sessionId: activeRoom.sessionId,
+                role: "user",
+                content: text,
+                mediaType: "lyric_share",
+                mediaData: {
+                    lyricShare: {
+                        title: current.title,
+                        artist: current.artist,
+                        text,
+                        coverUrl: current.coverUrl,
+                    },
+                },
+                ...(listeningContext ? { listeningContext } : {}),
+            });
+            window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId: activeRoom.sessionId } }));
+            requestListeningReply(activeRoom.sessionId);
+            setSelectingLyrics(false);
+            setLyricSelection(null);
+            showMusicToast("已分享歌词卡到一起听聊天");
+            return;
+        }
+        window.dispatchEvent(new CustomEvent("open-mini-chat", {
+            detail: {
+                share: {
+                    type: "lyric_share",
+                    title: current.title,
+                    artist: current.artist,
+                    text,
+                    coverUrl: current.coverUrl,
+                    listeningContext,
+                },
+            },
+        }));
+        setSelectingLyrics(false);
+        setLyricSelection(null);
+    }, [player.currentTrack, lyricSelection, listening.room, showMusicToast]);
 
     const [liked, setLiked] = useState(false);
     const [showPlaylistPicker, setShowPlaylistPicker] = useState(false);
@@ -358,6 +411,26 @@ export default function MusicPlayer() {
     const openMiniChat = useCallback(() => {
         window.dispatchEvent(new CustomEvent("open-mini-chat"));
     }, []);
+
+    const openListenTogetherViaChat = useCallback(() => {
+        if (!player.currentTrack) return;
+        const activeRoom = listening.room;
+        if (activeRoom && activeRoom.status !== "declined") {
+            leaveListeningRoom(activeRoom.sessionId);
+            showMusicToast("已退出一起听");
+            return;
+        }
+        window.dispatchEvent(new CustomEvent("open-mini-chat", {
+            detail: {
+                share: {
+                    type: "listening_invite",
+                    title: player.currentTrack.title,
+                    artist: player.currentTrack.artist,
+                    coverUrl: player.currentTrack.coverUrl,
+                },
+            },
+        }));
+    }, [player.currentTrack, listening.room, showMusicToast]);
 
     const openArtistPage = useCallback(async () => {
         if (!player.currentTrack) return;
@@ -501,19 +574,81 @@ export default function MusicPlayer() {
                 </div>
             </div>
 
+            {/* Active Listen Together bar */}
+            {listening.room && listening.room.status !== "declined" && (
+                <div className="mp-listening-strip">
+                    <ListeningDuet
+                        room={listening.room}
+                        participants={listening.participants}
+                        playing={player.isPlaying}
+                        color={listening.coverColor}
+                        size="sm"
+                        onClick={openMiniChat}
+                    />
+                    <span className="mp-listening-strip-label">
+                        {listening.room.status === "joined" ? "一起听中" : "等待回应"}
+                    </span>
+                    <ListeningDuration
+                        startedAt={listening.room.startedAt}
+                        active={listening.room.status === "joined" && listening.room.userJoined !== false}
+                    />
+                    <button
+                        type="button"
+                        className="mp-listening-strip-exit"
+                        onClick={() => {
+                            leaveListeningRoom(listening.room!.sessionId);
+                            showMusicToast("已退出一起听");
+                        }}
+                    >
+                        退出
+                    </button>
+                </div>
+            )}
+
             {/* Body — cover / vinyl / glow lyrics */}
             <div className="mp-body">
                 {view === "lyrics" ? (
-                    <div className="mp-lyrics-wrap" onClick={() => setView("cover")}>
+                    <div className="mp-lyrics-wrap" onClick={() => { if (!selectingLyrics) setView("cover"); }}>
+                        {hasLyrics && (
+                            <div className="mp-lyric-share-bar" onClick={e => e.stopPropagation()}>
+                                <button
+                                    type="button"
+                                    className="mp-lyric-share-btn"
+                                    data-active={selectingLyrics ? "" : undefined}
+                                    onClick={() => {
+                                        setSelectingLyrics(v => {
+                                            if (v) setLyricSelection(null);
+                                            return !v;
+                                        });
+                                    }}
+                                >
+                                    {selectingLyrics ? "取消选择" : "分享歌词"}
+                                </button>
+                                {selectingLyrics && (
+                                    <button
+                                        type="button"
+                                        className="mp-lyric-share-send"
+                                        disabled={!lyricSelection}
+                                        onClick={handleShareSelectedLyrics}
+                                    >
+                                        {lyricSelection ? `发送歌词卡 (${Math.abs(lyricSelection.end - lyricSelection.anchor) + 1}行)` : "点击歌词起止行"}
+                                    </button>
+                                )}
+                            </div>
+                        )}
                         {hasLyrics ? (
                             <div className="mp-lyrics" ref={lyricsContainerRef} data-lyrics-version={lyricsVersion}>
                                 {parsedLyrics.current.map((line, i) => {
                                     const dist = Math.abs(i - activeLyricIdx);
+                                    const isSelected = lyricSelection !== null
+                                        && i >= Math.min(lyricSelection.anchor, lyricSelection.end)
+                                        && i <= Math.max(lyricSelection.anchor, lyricSelection.end);
                                     return (
                                         <div
                                             key={i}
                                             className="mp-lyric-line"
                                             {...(i === activeLyricIdx ? { "data-active": "" } : dist === 1 ? { "data-near": "" } : {})}
+                                            {...(isSelected ? { "data-selected": "" } : {})}
                                             onClick={(e) => handleLyricClick(i, e)}
                                         >
                                             {line.text || " "}
@@ -663,6 +798,16 @@ export default function MusicPlayer() {
                         <path d="M21 12a8.5 8.5 0 0 1-12.4 7.6L4 21l1.5-4.3A8.5 8.5 0 1 1 21 12z" />
                     </svg>
                     <span>{commentTotal > 0 ? formatCount(commentTotal) : "评论"}</span>
+                </button>
+                <button
+                    className="mp-social-btn"
+                    {...(listening.room && listening.room.status !== "declined" ? { "data-liked": "" } : {})}
+                    onClick={openListenTogetherViaChat}
+                >
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" />
+                    </svg>
+                    <span>{listening.room && listening.room.status !== "declined" ? "退出一起听" : "一起听"}</span>
                 </button>
                 <button className="mp-social-btn" onClick={openShareViaChat}>
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">

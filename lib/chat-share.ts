@@ -17,7 +17,27 @@ export type XiaohongshuNoteChatSharePayload = {
     tone?: string;
 };
 
-export type ChatSharePayload = MusicChatSharePayload | XiaohongshuNoteChatSharePayload;
+export type LyricChatSharePayload = {
+    type: "lyric_share";
+    title: string;
+    artist: string;
+    text: string;
+    coverUrl?: string;
+    listeningContext?: import("./music-listening").MusicListeningContext | null;
+};
+
+export type ListeningInviteSharePayload = {
+    type: "listening_invite";
+    title: string;
+    artist?: string;
+    coverUrl?: string;
+};
+
+export type ChatSharePayload =
+    | MusicChatSharePayload
+    | LyricChatSharePayload
+    | ListeningInviteSharePayload
+    | XiaohongshuNoteChatSharePayload;
 
 function compactShareText(value: string | undefined, fallback: string): string {
     const text = (value || "").replace(/\s+/g, " ").trim();

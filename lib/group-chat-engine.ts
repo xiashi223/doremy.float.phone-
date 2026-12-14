@@ -83,6 +83,9 @@ import type { DebugPromptSnapshot } from "./debug-store";
 import { throwIfAborted } from "./abort-utils";
 import { buildCharacterTimeContext, buildGroupTimeContext } from "./character-time";
 import { getPromptTimestampOptionsForTimeContext } from "./prompt-time";
+import { resolveChineseThinkingPrompt, withChineseThinkingPrompt, buildChineseThinkingPrompt } from "./chinese-thinking-prompt";
+import { CHARACTER_LISTENING_INVITE_PROTOCOL, groupListeningRoomPrompt, applyListeningRoomReply } from "./listen-together";
+import { MUSIC_LISTENING_INSTRUCTION } from "./music-listening";
 
 function stripGroupFinancialActionsForMetadataRepair(text: string): string {
     return stripStateAndInnerForPrompt(text)
@@ -328,6 +331,11 @@ async function buildGroupChatPromptMessages(
         ? [...baseAppTags, "spectator"]
         : baseAppTags;
     const isOfflineMode = activeAppTags.includes("offline");
+    session = loadChatSessions().find(item => item.id === session.id) ?? session;
+    const chineseThinking = !isOfflineMode && activeAppTags.includes("group_chat")
+        ? resolveChineseThinkingPrompt(session, loadChatAppSettings())
+        : { enabled: false, length: 100 as const };
+    preset = withChineseThinkingPrompt(preset, chineseThinking.enabled);
 
     const memConfig = loadMemoryConfig();
     const allWorldBooks = loadWorldBooks();
@@ -502,6 +510,24 @@ async function buildGroupChatPromptMessages(
         llmMessages.push({
             role: "system",
             content: "本次自定义 APP AI 任务只输出严格 JSON。不要输出 Markdown 代码块、解释文字或聊天富媒体指令。",
+        });
+    }
+    if (!isOfflineMode && !session.isSpectator && activeAppTags.includes("group_chat")) {
+        const groupListenPrompt = groupListeningRoomPrompt(session.id, participantIds);
+        llmMessages.push({
+            role: "system",
+            content: [MUSIC_LISTENING_INSTRUCTION, CHARACTER_LISTENING_INVITE_PROTOCOL, groupListenPrompt].filter(Boolean).join("\n"),
+        });
+    }
+    if (chineseThinking.enabled) {
+        llmMessages.push({
+            role: "system",
+            content: buildChineseThinkingPrompt(
+                userName,
+                preset?.online_thinking_tag?.trim() || "thinking",
+                memberNames,
+                chineseThinking.length,
+            ),
         });
     }
     appendEmptyGenerateGuardMessage(llmMessages, config, history);
@@ -1064,8 +1090,9 @@ export async function generateGroupChatCompletion(
     const parsed = parseGroupChatResponse(finalRawOutput, nameToId);
 
     const finalResults: typeof parsed = [];
+    const listeningBatchId = createResponseBatchId();
     for (const r of parsed) {
-        const { cleanText, actions } = parseActionTags(r.responseText);
+        const { cleanText: afterActions, actions } = parseActionTags(r.responseText);
         if (actions.length > 0) {
             throwIfAborted(options?.signal);
             dispatchActions(actions, {
@@ -1075,6 +1102,7 @@ export async function generateGroupChatCompletion(
                 signal: options?.signal,
             }).catch(err => console.warn("[GroupChat] Action dispatch failed:", err));
         }
+        const cleanText = applyListeningRoomReply(afterActions, session.id, r.characterId, listeningBatchId);
         if (cleanText.trim()) {
             finalResults.push({ ...r, responseText: cleanText });
         }

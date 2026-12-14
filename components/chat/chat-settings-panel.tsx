@@ -58,6 +58,7 @@ import { ConfirmDialog } from "@/components/ui/modal";
 import { CHAT_SESSION_CSS_EXAMPLE } from "@/lib/css-examples";
 import { Toggle, Input } from "@/components/ui/form";
 import { PageShell } from "@/components/ui/page-shell";
+import { normalizeChineseThinkingPromptLength } from "@/lib/chinese-thinking-prompt";
 
 // 自定义状态栏预填模板：微博主页（契约=「状态栏」章节整段正文，含【逻辑】【格式】与包裹要求）
 // 预览用的默认示例数据：契约没有自带示例时兜底，字段与下面的微博模板对应
@@ -333,6 +334,8 @@ export function ChatSettingsPanel({
     const [isPinned, setIsPinned] = useState(session.isPinned || false);
     // 仿真拉黑：拉黑期间用户发出的消息会被对方拒收（仿微信红色感叹号）
     const [isBlacklisted, setIsBlacklisted] = useState(session.isBlacklisted || false);
+    const [chineseThinkingPromptEnabled, setChineseThinkingPromptEnabled] = useState(session.chineseThinkingPromptEnabled === true);
+    const [chineseThinkingPromptLength, setChineseThinkingPromptLength] = useState(() => normalizeChineseThinkingPromptLength(session.chineseThinkingPromptLength));
     // 自定义状态栏（状态区）
     const [statusRegion, setStatusRegion] = useState<StatusRegionConfig>(() => getStatusRegionConfig(session.id, !session.isGroup));
     const [statusUsesGlobal, setStatusUsesGlobal] = useState(() => !session.isGroup && !hasOwnStatusRegionConfig(session.id));
@@ -1434,6 +1437,45 @@ export function ChatSettingsPanel({
                                 />
                             </div>
                         </div>
+                        <div className="menu-item">
+                            <ChatInfoIcon icon={Sparkles} color={BINDING_ACCENTS.preset} />
+                            <div className="menu-label-group">
+                                <span className="menu-label">内置中文独白</span>
+                                <span className="menu-desc">仅当前会话：在线上回复前生成中文角色独白，不影响公共预设</span>
+                            </div>
+                            <div className="menu-right">
+                                <Toggle
+                                    checked={chineseThinkingPromptEnabled}
+                                    onChange={c => {
+                                        setChineseThinkingPromptEnabled(c);
+                                        updateSession({ chineseThinkingPromptEnabled: c });
+                                    }}
+                                />
+                            </div>
+                        </div>
+                        {chineseThinkingPromptEnabled && (
+                            <div className="menu-item">
+                                <ChatInfoIcon icon={Sparkles} color={BINDING_ACCENTS.preset} />
+                                <div className="menu-label-group">
+                                    <span className="menu-label">中文独白字数</span>
+                                    <span className="menu-desc">控制角色内心独白的目标长度</span>
+                                </div>
+                                <div className="menu-right">
+                                    <select
+                                        className="ui-input"
+                                        style={{ width: "auto", minHeight: 34, padding: "4px 8px" }}
+                                        value={chineseThinkingPromptLength}
+                                        onChange={e => {
+                                            const length = normalizeChineseThinkingPromptLength(Number(e.target.value));
+                                            setChineseThinkingPromptLength(length);
+                                            updateSession({ chineseThinkingPromptLength: length });
+                                        }}
+                                    >
+                                        {[100, 300, 500].map(length => <option key={length} value={length}>约 {length} 字</option>)}
+                                    </select>
+                                </div>
+                            </div>
+                        )}
                         <div className="menu-item">
                             <ChatInfoIcon icon={Sparkles} color={BINDING_ACCENTS.api} />
                             <div className="menu-label-group">
