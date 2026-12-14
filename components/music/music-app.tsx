@@ -27,13 +27,14 @@ import {
 import { clearMusicCloudSyncData } from "@/lib/chat-engine";
 import MusicCommentsPage from "./music-comments";
 import MusicStudio from "./music-studio";
+import ListeningLibraryPanel from "./listening-library-panel";
 import {
     loadMusicBg, saveMusicBg, clearMusicBg, fileToCompressedDataUrl, appBgStyle,
     MUSIC_BG_EVENT, type MusicBgConfig, type MusicPlayerBgMode,
 } from "@/lib/music-bg";
 
 type Props = { onClose: () => void };
-type TabId = "overview" | "recommend" | "mine" | "search" | "local" | "studio";
+type TabId = "overview" | "recommend" | "mine" | "search" | "local" | "studio" | "together";
 
 export default function MusicApp({ onClose }: Props) {
     const [tracks, setTracks] = useState<MusicTrack[]>([]);
@@ -308,7 +309,7 @@ export default function MusicApp({ onClose }: Props) {
                     </button>
                 </div>
                 <div className="music-header-title">
-                    {dailyView ? "每日推荐" : activePlaylist && tab === "recommend" ? "歌单详情" : tab === "overview" ? "音乐" : tab === "recommend" ? "发现" : tab === "search" ? "搜索" : tab === "mine" ? "我的" : tab === "studio" ? "音乐工作室" : "本地音乐"}
+                    {dailyView ? "每日推荐" : activePlaylist && tab === "recommend" ? "歌单详情" : tab === "overview" ? "音乐" : tab === "recommend" ? "发现" : tab === "search" ? "搜索" : tab === "mine" ? "我的" : tab === "studio" ? "音乐工作室" : tab === "together" ? "一起听" : "本地音乐"}
                 </div>
                 <div className="music-header-right">
                     <button className="music-header-action" onClick={() => setShowSettings(true)} title="设置">
@@ -368,6 +369,7 @@ export default function MusicApp({ onClose }: Props) {
                             <button className="mo-card" onClick={() => hasNetease ? setTab("search") : setShowSettings(true)}><span className="mo-icon">⌕</span><b>搜索音乐</b><small>{hasNetease ? "查找歌曲、歌手与专辑" : "配置在线服务后即可搜索"}</small></button>
                             <button className="mo-card" onClick={() => setTab("local")}><span className="mo-icon">▤</span><b>本地曲库</b><small>导入音频、播放和管理自己的音乐</small></button>
                             <button className="mo-card" onClick={() => hasNetease ? setTab("mine") : setShowSettings(true)}><span className="mo-icon">♡</span><b>我的收藏</b><small>歌单、收藏与个人音乐记录</small></button>
+                            <button className="mo-card" onClick={() => setTab("together")}><span className="mo-icon">🎧</span><b>一起听空间</b><small>共同歌单、一起听房间与时长榜单</small></button>
                             <button className="mo-card" onClick={() => setTab("studio")}><span className="mo-icon">♫</span><b>创作工作室</b><small>五种乐器、多轨录制与歌曲创作</small></button>
                             <button className="mo-card" onClick={() => setShowSettings(true)}><span className="mo-icon">⚙</span><b>音乐设置</b><small>在线服务、账号和视觉背景</small></button>
                         </div>
@@ -423,6 +425,8 @@ export default function MusicApp({ onClose }: Props) {
                     onOpenSettings={() => setShowSettings(true)}
                 />
             )}
+
+            {tab === "together" && <ListeningLibraryPanel onToast={showMusicToast} />}
 
             {tab === "studio" && <MusicStudio />}
 
@@ -528,6 +532,9 @@ export default function MusicApp({ onClose }: Props) {
                 {hasNetease && <button className="music-tabbar-item" {...(tab === "search" ? { "data-active": "" } : {})} onClick={() => setTab("search")}>
                     <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg><span>搜索</span>
                 </button>}
+                <button className="music-tabbar-item" {...(tab === "together" ? { "data-active": "" } : {})} onClick={() => { setTab("together"); setActivePlaylist(null); setDailyView(null); }}>
+                    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" /></svg><span>一起听</span>
+                </button>
                 <button className="music-tabbar-item" {...(tab === "studio" ? { "data-active": "" } : {})} onClick={() => { setTab("studio"); setActivePlaylist(null); setDailyView(null); }}>
                     <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M4 18V6l12-2v12" /><circle cx="7" cy="18" r="3" /><circle cx="19" cy="16" r="3" /><path d="M4 10l12-2" /></svg><span>创作</span>
                 </button>

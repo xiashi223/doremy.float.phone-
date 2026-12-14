@@ -17,6 +17,7 @@ import { formatCharacterRelationsForPrompt } from "./character-world-storage";
 import { buildCharacterTimeContext, buildGroupTimeContext, type CharacterTimeContext } from "./character-time";
 import { formatShoppingPaymentRequestHistory } from "./shopping-payment-request";
 import { buildGroupAdminBracketText } from "./group-admin";
+import { musicListeningHistoryText } from "./music-listening";
 
 export type LLMMessageRole = "system" | "user" | "assistant" | "tool";
 export type LLMToolCallPayload = { id: string; name: string; args: Record<string, unknown>; thoughtSignature?: string };
@@ -556,6 +557,7 @@ function pushChronologicalShortTermBlocks(params: {
                 body = formatRichMediaForHistory(msg, resolvedUserName, characterName);
             }
         }
+        body = musicListeningHistoryText(msg, body);
 
         if (!body.trim() && !imageUrl) return;
 
@@ -1017,6 +1019,7 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                     body = formatRichMediaForHistory(msg, resolvedUserName, character?.name || "对方");
                 }
             }
+            body = musicListeningHistoryText(msg, body);
 
             // 仿真拉黑：被用户拒收的角色消息在提示词历史里显式标注，
             // 模型每轮都能看到自己消息被拒收的直接证据，持续保持被拉黑的知情状态
@@ -1238,7 +1241,20 @@ export function formatRichMediaForHistory(msg: ChatMessage, userName: string, ch
         }
         case "music_share": {
             const mTitle = d?.musicTitle || "未知歌曲";
-            return `[音乐分享:${mTitle}]`;
+            const mArtist = d?.musicArtist?.trim();
+            return mArtist ? `[音乐分享:${mTitle}|${mArtist}]` : `[音乐分享:${mTitle}]`;
+        }
+        case "listening_invite": {
+            const inv = d?.listeningInvite;
+            const song = inv?.title ? `《${inv.title}》${inv.artist ? ` · ${inv.artist}` : ""}` : "一起听歌";
+            const state = inv?.response === "accepted" ? "（已接受）" : inv?.response === "declined" ? "（已婉拒）" : "";
+            return `[一起听邀请:${song}]${state}`;
+        }
+        case "lyric_share": {
+            const ls = d?.lyricShare;
+            const song = ls?.title ? `${ls.title}${ls.artist ? ` · ${ls.artist}` : ""}` : "歌曲";
+            if (msg.listeningContext?.reference) return msg.content?.trim() || `[分享了一张《${song}》的歌词卡片]`;
+            return `[用户分享歌词：${song}]\n${ls?.text || msg.content || ""}`.trim();
         }
         case "xiaohongshu_note_share":
             return formatXiaohongshuShareForPrompt({
@@ -1745,6 +1761,7 @@ function pushGroupChronologicalShortTermBlocks(params: {
             body = formatAnnotatedVisionBody(msg, body);
             imageUrl = visionImageUrl;
         }
+        body = musicListeningHistoryText(msg, body);
 
         const isAssistantImage = imageUrl && msg.role === "assistant" && msg.mediaType === "media_file";
         const text = isAssistantImage
@@ -2229,6 +2246,7 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
                 body = formatAnnotatedVisionBody(msg, body);
                 imageUrl = visionImageUrl;
             }
+            body = musicListeningHistoryText(msg, body);
 
             const isAssistantImage = imageUrl && msg.role === "assistant" && msg.mediaType === "media_file";
             const text = isAssistantImage

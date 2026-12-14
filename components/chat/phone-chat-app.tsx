@@ -15,6 +15,7 @@ import { loadCharacters } from "@/lib/character-storage";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
 import { kvGet } from "@/lib/kv-db";
 import { formatXiaohongshuShareForPrompt, type ChatSharePayload } from "@/lib/chat-share";
+import { sendListeningInvitation } from "@/lib/listen-together";
 import { CHAT_OPEN_SESSION_EVENT, CHAT_OPEN_ADD_CONTACT_EVENT } from "@/lib/chat-notification-events";
 import { CHAT_SESSIONS_MERGED_EVENT, type ChatSessionsMergedDetail } from "@/lib/chat-session-merge";
 import { getMascotSettingsSnapshot } from "@/lib/mascot-settings";
@@ -197,6 +198,30 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
                         label: `${sharePayload.title} - ${sharePayload.artist}`,
                     },
                 });
+            } else if (sharePayload.type === "lyric_share") {
+                pushChatMessage({
+                    sessionId: sess.id,
+                    role: "user",
+                    content: sharePayload.text,
+                    mediaType: "lyric_share",
+                    mediaData: {
+                        lyricShare: {
+                            title: sharePayload.title,
+                            artist: sharePayload.artist,
+                            text: sharePayload.text,
+                            coverUrl: sharePayload.coverUrl,
+                        },
+                    },
+                    ...(sharePayload.listeningContext ? { listeningContext: sharePayload.listeningContext } : {}),
+                });
+            } else if (sharePayload.type === "listening_invite") {
+                try {
+                    sendListeningInvitation(sess.id, {
+                        title: sharePayload.title,
+                        artist: sharePayload.artist,
+                        coverUrl: sharePayload.coverUrl,
+                    });
+                } catch { /* ignore */ }
             } else {
                 const content = formatXiaohongshuShareForPrompt({
                     author: sharePayload.authorName,

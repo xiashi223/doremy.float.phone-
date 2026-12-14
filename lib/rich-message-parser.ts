@@ -249,14 +249,21 @@ const RICH_PATTERNS: {
         },
     },
     {
-        // [音乐分享:歌名] — AI shares a song as a card
+        // [音乐分享:歌名|歌手] or [音乐分享:歌名] — AI shares a song as a card
         regex: new RegExp(`\\[音乐分享${C}([^\\]]+)\\]`),
         build: (m) => {
-            const title = m[1].trim();
+            const raw = m[1].trim();
+            const sep = raw.indexOf("|");
+            const title = sep > 0 ? raw.slice(0, sep).trim() : raw;
+            const artist = sep > 0 ? raw.slice(sep + 1).trim() : "";
             return {
                 content: "",
                 mediaType: "music_share" as const,
-                mediaData: { musicTitle: title, label: title },
+                mediaData: {
+                    musicTitle: title,
+                    ...(artist ? { musicArtist: artist } : {}),
+                    label: artist ? `${title} - ${artist}` : title,
+                },
             };
         },
     },

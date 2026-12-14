@@ -101,6 +101,9 @@ import {
 import { parseOfflineResponse, extractThinkingTag, type ParsedOfflineResponse } from "./chat-offline-storage";
 import { throwIfAborted } from "./abort-utils";
 import { armShortcutContinuation, SHORTCUT_VISION_OFF_NOTE, type ShortcutContinuationHandle, type ShortcutContinuationStyle } from "./shortcut-continuation-client";
+import { resolveChineseThinkingPrompt, withChineseThinkingPrompt, buildChineseThinkingPrompt } from "./chinese-thinking-prompt";
+import { CHARACTER_LISTENING_INVITE_PROTOCOL, listeningRoomPrompt, applyListeningRoomReply } from "./listen-together";
+import { MUSIC_LISTENING_INSTRUCTION } from "./music-listening";
 
 
 
@@ -1936,6 +1939,10 @@ export async function buildChatPromptMessages(
     const promptTimestampOptions = getPromptTimestampOptionsForTimeContext(promptTimeContext);
     const memConfig = loadMemoryConfig();
     const isOfflineMode = options?.appTags?.includes("offline") === true;
+    const chineseThinking = !isOfflineMode && resolvedAppId === "chat" && !session.isGroup
+        ? resolveChineseThinkingPrompt(session, loadChatAppSettings())
+        : { enabled: false, length: 100 as const };
+    preset = withChineseThinkingPrompt(preset, chineseThinking.enabled);
     const memoCapability = getInternalCapability("memo_archive");
     const memoPromptEnabled = resolvedAppId === "chat" && !session.isGroup && !isOfflineMode
         && memConfig.shortTermAllowedSources?.memo !== false
@@ -2147,6 +2154,12 @@ export async function buildChatPromptMessages(
                 ].join("\n"),
             });
         }
+
+        const listenPrompt = listeningRoomPrompt(character.id, session.id);
+        llmMessages.push({
+            role: "system",
+            content: [MUSIC_LISTENING_INSTRUCTION, CHARACTER_LISTENING_INVITE_PROTOCOL, listenPrompt].filter(Boolean).join("\n"),
+        });
     }
     if (avatarChangeIntent) {
         llmMessages.push({
@@ -2169,6 +2182,17 @@ export async function buildChatPromptMessages(
         llmMessages.push({
             role: "system",
             content: "本次自定义 APP AI 任务只输出严格 JSON。不要输出 Markdown 代码块、解释文字或聊天富媒体指令。",
+        });
+    }
+    if (chineseThinking.enabled) {
+        llmMessages.push({
+            role: "system",
+            content: buildChineseThinkingPrompt(
+                userIdentity?.name || "你",
+                preset?.online_thinking_tag?.trim() || "thinking",
+                undefined,
+                chineseThinking.length,
+            ),
         });
     }
     appendEmptyGenerateGuardMessage(llmMessages, config, historyForPrompt, preset);
@@ -2472,8 +2496,9 @@ async function generateNativeChatCompletion(
             // 无工具调用的最终轮：把解析到的思维链先交给回调（先于 onTextPart，与非原生路径一致）
             // 标签解析开启时已在上方用标签思维链覆盖，此处不再重复喂原生
             if (result.reasoning && !onlineThinkingEnabled) callbacks?.onReasoning?.(result.reasoning);
-            await callbacks?.onTextPart?.(afterActionStrip);
-            parts.push({ text: afterActionStrip });
+            const finalVisibleText = applyListeningRoomReply(afterActionStrip, session.id, character.id);
+            await callbacks?.onTextPart?.(finalVisibleText);
+            parts.push({ text: finalVisibleText });
             if (bailoutRef.shortcutHandles.length > 0) bailoutRef.shortcutCompleted = true;
             break;
         }
@@ -2936,8 +2961,9 @@ async function generateChatCompletionCore(
         // No tool activity — final round
         if (toolFetches.length === 0 && toolCalls.length === 0) {
             throwIfAborted(options?.signal);
-            await callbacks?.onTextPart?.(visibleText);
-            parts.push({ text: visibleText });
+            const finalVisibleText = applyListeningRoomReply(visibleText, session.id, character.id);
+            await callbacks?.onTextPart?.(finalVisibleText);
+            parts.push({ text: finalVisibleText });
             if (bailoutRef.shortcutHandles.length > 0) bailoutRef.shortcutCompleted = true;
             break;
         }
@@ -3138,6 +3164,7 @@ async function generateChatCompletionCore(
                     }
                     // 剔除预设配置的文本片段（<思考结束> 等残留标签）
                     finalOutput = stripPresetTexts(finalOutput, preset);
+                    finalOutput = applyListeningRoomReply(finalOutput, session.id, character.id);
                     await callbacks?.onTextPart?.(finalOutput);
                     parts.push({ text: finalOutput });
                     if (bailoutRef.shortcutHandles.length > 0) bailoutRef.shortcutCompleted = true;

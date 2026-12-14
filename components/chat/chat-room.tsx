@@ -63,7 +63,10 @@ import { useKeyboardDismissAutoSend } from "@/components/chat/use-keyboard-dismi
 import { cancelBailoutKey } from "@/lib/push-bailout-client";
 import { PENDING_REPLY_PREFIX } from "@/lib/friend-request-engine";
 import type { UserIdentity } from "@/components/settings/user-identity";
-import { AlertCircle, Blocks, Check, Trash2, User, ChevronLeft, ChevronRight, Clapperboard, Clock, Gift, Languages, Loader2, MoreHorizontal, X } from "lucide-react";
+import { AlertCircle, Blocks, Check, Trash2, User, ChevronLeft, ChevronRight, Clapperboard, Clock, Gift, Headphones, Languages, Loader2, MoreHorizontal, X } from "lucide-react";
+import { ChatListeningBar } from "./chat-listening-bar";
+import { resolveChineseThinkingPrompt } from "@/lib/chinese-thinking-prompt";
+import { getListeningRoom, leaveListeningRoom, sendListeningInvitation } from "@/lib/listen-together";
 import { setDebugChatState } from "@/lib/debug-store";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
 import { setChatActive } from "@/lib/music-action-queue";
@@ -214,6 +217,8 @@ const CHAT_VISUAL_MEDIA_TYPES = new Set([
     "image",
     "location",
     "music_share",
+    "listening_invite",
+    "lyric_share",
     "xiaohongshu_note_share",
     "app_card",
     "audio",
@@ -263,6 +268,8 @@ const CHAT_MEDIA_BUBBLE_TYPES = new Set([
     "image",
     "location",
     "music_share",
+    "listening_invite",
+    "lyric_share",
     "xiaohongshu_note_share",
     "app_card",
     "media_file",
@@ -709,6 +716,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     onOpenCustomPlusAction: (action: RegisteredCustomAppChatPlusAction) => void;
     onStartVideoCall: () => void;
     onStartVoiceCall: () => void;
+    onInviteListenTogether: () => void;
     onSendText: (text: string, options?: { autoReply?: boolean }) => boolean;
     onStopGeneration: () => void;
     onTriggerAIResponse: () => void;
@@ -740,6 +748,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     onOpenCustomPlusAction,
     onStartVideoCall,
     onStartVoiceCall,
+    onInviteListenTogether,
     onSendText,
     onStopGeneration,
     onTriggerAIResponse,
@@ -840,6 +849,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="5" width="20" height="14" rx="2" /><line x1="2" y1="10" x2="22" y2="10" /></svg>, label: "红包", onClick: () => onOpenRichModal("red_packet") },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><text x="12" y="16" textAnchor="middle" fontSize="12" fill="var(--c-text)" stroke="none">¥</text></svg>, label: "转账", onClick: () => onOpenRichModal(isGroup ? "transfer_target" : "transfer") },
         { icon: <Gift size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "礼物", onClick: () => onOpenRichModal("gift") },
+        { icon: <Headphones size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "一起听", onClick: onInviteListenTogether },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>, label: "位置", onClick: () => onOpenRichModal("location") },
         { icon: <MoreHorizontal size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "管理工具栏", onClick: () => { onTogglePlusMenu(); setShowToolbarSettings(true); } },
         ...customPlusActions.map(action => ({
@@ -1918,9 +1928,10 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
         const slot = resolveBinding(bindings, session.isGroup ? undefined : (resolveSessionCharacterId(session) || undefined), session.isGroup ? "group_chat" : "chat");
         const preset = loadPresets().find(item => item.id === slot.presetId) || null;
         const withThoughtCompat = (tag: string): string[] => (tag === "thinking" ? ["thinking", "thought", "think"] : [tag]);
+        const chineseThinkingEnabled = resolveChineseThinkingPrompt(session, loadChatAppSettings()).enabled;
         return {
-            online: preset?.online_thinking_enabled === true
-                ? withThoughtCompat(preset.online_thinking_tag?.trim() || "thinking")
+            online: (preset?.online_thinking_enabled === true || chineseThinkingEnabled)
+                ? withThoughtCompat(preset?.online_thinking_tag?.trim() || "thinking")
                 : [],
             offlineThinking: preset?.offline_thinking_enabled === true
                 ? withThoughtCompat(preset.thinking_tag?.trim() || "thinking")
@@ -1929,7 +1940,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
             // 预设「剔除文本」：引擎最终会删，预览阶段同步删，避免闪现（字面量删除，成本极低）
             stripTexts: (preset?.strip_texts || []).filter(Boolean),
         };
-    }, [regexRevision, session.contactId, session.isGroup]);
+    }, [regexRevision, chatAppSettingsRevision, session, session.contactId, session.isGroup]);
 
     const displayRegexMacroEngine = useMemo(() => {
         const charName = session.isGroup
@@ -3129,28 +3140,10 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
         if (!musicBridge) { showChatToast("音乐播放器未就绪"); return; }
         showPersistentChatToast("加载音乐中...");
         try {
-            const found = await findPlayableMatch(title, artist);
-            if (!found) {
-                showChatToast("没有找到该音乐哦~");
+            const result = await musicBridge.playByQuery(title, artist);
+            if (!result.ok) {
+                showChatToast(result.message || "没有找到该音乐哦~");
                 return;
-            }
-            const { result: match, playUrl } = found;
-            if (match.source === "local" && match.localTrack) {
-                await musicBridge.playTrack(match.localTrack);
-            } else if (match.source === "netease" && match.neteaseResult && playUrl) {
-                const r = match.neteaseResult;
-                const detail = await getNeteaseSongDetail(r.id);
-                const lyrics = await getNeteaseLyrics(r.id);
-                await musicBridge.playTrack({
-                    id: `netease_${r.id}`,
-                    title: detail?.name || r.name,
-                    artist: detail?.artists || r.artists,
-                    duration: r.duration / 1000,
-                    coverUrl: detail?.coverUrl,
-                    lyrics,
-                    liked: false,
-                    addedAt: new Date().toISOString(),
-                });
             }
             clearChatToast();
         } catch {
@@ -6389,6 +6382,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                     </span>
                 </div>
             </header>
+            <ChatListeningBar session={session} onNotice={showChatToast} />
             {sleepNotice && !session.isGroup && (
                 <div className="chat-room-main-pane" style={{ display: "flex", alignItems: "center", gap: 8, margin: "0 12px 8px", padding: "8px 12px", borderRadius: 12, background: "rgba(118, 83, 77, 0.10)", border: "1px solid rgba(118, 83, 77, 0.18)", fontSize: 12, color: "var(--c-text, #493c34)" }}>
                     <span style={{ flex: 1, minWidth: 0 }}>🌙 {character?.name || "TA"} 正在睡觉，已收到你 {sleepNotice.pending} 条消息。再发 {Math.max(0, sleepNotice.threshold - sleepNotice.pending)} 条左右会随机吵醒，也可以直接叫醒 TA。</span>
@@ -7344,6 +7338,32 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                 onOpenCustomPlusAction={handleOpenCustomPlusAction}
                 onStartVideoCall={() => { cancelFollowUp(session.id); setShowPlusMenu(false); startCall({ sessionId: session.id, characterId: session.isGroup ? "" : (resolveSessionCharacterId(session) || ""), kind: "video", initiator: "user" }); }}
                 onStartVoiceCall={() => { cancelFollowUp(session.id); setShowPlusMenu(false); startCall({ sessionId: session.id, characterId: session.isGroup ? "" : (resolveSessionCharacterId(session) || ""), kind: "voice", initiator: "user" }); }}
+                onInviteListenTogether={() => {
+                    setShowPlusMenu(false);
+                    const existing = getListeningRoom();
+                    if (existing?.sessionId === session.id && existing.status !== "declined") {
+                        leaveListeningRoom(session.id);
+                        showChatToast("已退出一起听");
+                        return;
+                    }
+                    const bridge = getMusicControlBridge();
+                    const track = bridge?.getState().currentTrack;
+                    if (!track) {
+                        showChatToast("请先在音乐里选择一首歌");
+                        window.dispatchEvent(new CustomEvent("open-app", { detail: { appId: "music" } }));
+                        return;
+                    }
+                    try {
+                        sendListeningInvitation(session.id, {
+                            title: track.title,
+                            artist: track.artist,
+                            coverUrl: track.coverUrl,
+                        });
+                        showChatToast("已发送一起听邀请");
+                    } catch (err) {
+                        showChatToast(err instanceof Error ? err.message : "发起一起听失败");
+                    }
+                }}
                 onSendText={handleSendText}
                 onStopGeneration={clearStuckGeneration}
                 onTriggerAIResponse={() => { kvRemove("life-sleep-pending-reply:" + session.id); void triggerAIResponse(); }}

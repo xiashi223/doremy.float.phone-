@@ -4994,3 +4994,101 @@
     font-size: calc(9px*var(--app-text-scale,1));
     color: color-mix(in srgb, var(--c-music-text) 55%, transparent);
 }
+
+/* ── 一起听全屏淡粉光晕与连笔 love 线条 ── */
+.listening-global-glow {
+    position: absolute; inset: 0; z-index: 60; pointer-events: none; overflow: hidden;
+    background: radial-gradient(circle at 50% 48%, rgba(235, 174, 198, 0.24), rgba(211, 133, 164, 0.1) 55%, transparent 82%);
+    animation: listening-glow-fade 3.518s ease-out forwards;
+}
+@keyframes listening-glow-fade {
+    0% { opacity: 0; } 14% { opacity: 1; } 78% { opacity: 0.85; } 100% { opacity: 0; }
+}
+.listening-music-motes { position: absolute; inset: 0; }
+.listening-music-motes span {
+    position: absolute; width: var(--note-size, 24px); height: var(--note-size, 24px);
+    color: rgba(235, 178, 196, 0.88); opacity: 0;
+    animation: listening-note-float 2.1s ease-out var(--note-start, 0.4s) forwards;
+}
+.listening-music-motes svg { width: 100%; height: 100%; fill: currentColor; }
+@keyframes listening-note-float {
+    0% { opacity: 0; transform: translateY(10px) scale(0.75); }
+    30% { opacity: 0.9; }
+    100% { opacity: 0; transform: translateY(-34px) scale(1.1); }
+}
+.listening-love-line {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+}
+.listening-love-line path {
+    stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;
+    stroke-dasharray: 1; stroke-dashoffset: 1;
+    animation: listening-love-draw 3.3s cubic-bezier(0.32, 0, 0.2, 1) forwards;
+}
+@keyframes listening-love-draw {
+    0% { stroke-dashoffset: 1; opacity: 0.95; }
+    55% { stroke-dashoffset: 0; opacity: 1; }
+    100% { stroke-dashoffset: -1; opacity: 0; }
+}
+
+/* ── 一起听星球头像与频谱 ── */
+.listening-avatar {
+    display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; overflow: hidden;
+    background: rgba(255, 255, 255, 0.16); border: 1.5px solid rgba(255, 255, 255, 0.72);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); flex-shrink: 0;
+}
+.listening-avatar[data-dimmed] { opacity: 0.55; filter: grayscale(0.35); }
+.listening-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.listening-avatar-fallback { display: inline-flex; align-items: center; justify-content: center; color: inherit; }
+.listening-duration { font-variant-numeric: tabular-nums; font-size: 11px; opacity: 0.78; }
+.listening-duet { display: inline-flex; align-items: center; gap: 6px; position: relative; }
+.listening-duet-planets { display: inline-flex; align-items: center; position: relative; }
+.listening-duet-orbit { display: inline-flex; transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
+.listening-duet-orbit + .listening-duet-orbit { margin-left: -8px; }
+.listening-duet[data-joined] .listening-duet-orbit + .listening-duet-orbit { margin-left: -10px; }
+.listening-duet-overflow {
+    margin-left: -8px; border-radius: 50%; background: rgba(211, 133, 164, 0.85); color: #fff;
+    font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
+    border: 1.5px solid rgba(255, 255, 255, 0.72);
+}
+.listening-duet-spectrum {
+    display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; margin-left: 6px;
+}
+.listening-duet-spectrum i {
+    display: block; width: 2px; height: 4px; border-radius: 999px;
+    background: var(--listening-accent, rgb(211, 133, 164));
+}
+.listening-duet[data-playing] .listening-duet-spectrum i { animation: listening-spec 0.9s ease-in-out infinite alternate; }
+.listening-duet-spectrum i:nth-child(2) { animation-delay: 0.15s; }
+.listening-duet-spectrum i:nth-child(3) { animation-delay: 0.3s; }
+.listening-duet-spectrum i:nth-child(4) { animation-delay: 0.45s; }
+.listening-duet-spectrum i:nth-child(5) { animation-delay: 0.6s; }
+@keyframes listening-spec { from { height: 3px; } to { height: 12px; } }
+.listening-duet-badge { display: none; }
+.listening-duet-meta { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
+
+/* ── 播放器一起听状态条与歌词分享栏 ── */
+.mp-listening-strip {
+    margin: 2px 20px 6px; padding: 6px 12px; border-radius: 999px;
+    display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: #fff;
+    background: rgba(255, 255, 255, 0.12); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    position: relative; z-index: 4;
+}
+.mp-listening-strip-label { font-weight: 600; }
+.mp-listening-strip-exit {
+    margin-left: auto; border: 0; border-radius: 999px; padding: 3px 9px;
+    font-size: 11px; background: rgba(255, 255, 255, 0.18); color: #fff; cursor: pointer;
+}
+.mp-lyric-share-bar {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    margin-bottom: 10px; position: relative; z-index: 4;
+}
+.mp-lyric-share-btn, .mp-lyric-share-send {
+    border: 0; border-radius: 999px; padding: 5px 12px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+    background: rgba(255, 255, 255, 0.16); color: #fff;
+}
+.mp-lyric-share-btn[data-active] { background: rgba(255, 255, 255, 0.28); }
+.mp-lyric-share-send { background: #d385a4; color: #fff; }
+.mp-lyric-share-send:disabled { opacity: 0.45; cursor: default; }
+.mp-lyric-line[data-selected] {
+    background: rgba(211, 133, 164, 0.28); border-radius: 8px; padding: 4px 10px; color: #fff; opacity: 1 !important;
+}
