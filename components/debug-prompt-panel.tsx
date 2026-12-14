@@ -1,5 +1,6 @@
 "use client";
 
+import { OPEN_FLOATING_TOOL } from "@/lib/roleplay-discussion";
 import { useState, useEffect, useRef, useSyncExternalStore, useMemo, useCallback, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type CSSProperties } from "react";
 import { getDebugChatState, getDebugPromptSnapshot, getDebugPromptSnapshotByApp, subscribeDebugChatState, subscribeDebugPromptSnapshot, type DebugPromptSnapshot } from "@/lib/debug-store";
 import { previewPromptRequestSnapshot, previewPromptPayload, readCompressedImageDataUrl, ChatEngineError } from "@/lib/chat-engine";
@@ -138,7 +139,7 @@ function createPromptPreviewMessage(sessionId: string, content: string, prefix: 
     };
 }
 
-export function DebugPromptPanel() {
+export function DebugPromptPanel({ combined = false }: { combined?: boolean } = {}) {
     const chatState = useSyncExternalStore(subscribeDebugChatState, getDebugChatState, () => null);
     const promptSnapshot = useSyncExternalStore(subscribeDebugPromptSnapshot, getDebugPromptSnapshot, () => null);
     const [collapsed, setCollapsed] = useState(true);
@@ -1148,10 +1149,20 @@ export function DebugPromptPanel() {
         setAdventureWorldId(adventureWorldOptions[0].id);
     }, [adventureWorldId, adventureWorldOptions]);
 
+    useEffect(() => {
+        const onOpenTool = (event: Event) => {
+            if ((event as CustomEvent).detail !== "prompt-viewer") return;
+            if (!enabled) return;
+            setCollapsed(false);
+        };
+        window.addEventListener(OPEN_FLOATING_TOOL, onOpenTool);
+        return () => window.removeEventListener(OPEN_FLOATING_TOOL, onOpenTool);
+    }, [enabled]);
+
     if (!enabled) return null;
 
     const isPanelOpen = !collapsed;
-    const showFloatingButton = collapsed || floatingDockEnabled;
+    const showFloatingButton = !combined && (collapsed || floatingDockEnabled);
     const isDual = floatingDockEnabled && quickActionEnabled && enabled;
     const isPromptPrimary = !isDual || dockState.primaryTool === "prompt-viewer";
 

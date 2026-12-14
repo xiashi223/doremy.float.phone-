@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type CSSProperties } from "react";
 import { BookOpen, Check, ChevronDown, Code2, SlidersHorizontal, UserRound, X } from "lucide-react";
+import { OPEN_FLOATING_TOOL } from "@/lib/roleplay-discussion";
 import { CHAT_APP_SETTINGS_UPDATED_EVENT, loadChatAppSettings } from "@/lib/chat-storage";
 import {
     getFloatingDockState,
@@ -17,6 +18,7 @@ import {
     loadApiConfigs,
     loadBindingConfig,
     loadWorldBooks,
+    mergeGlobalWorldBookIds,
     saveBindingConfig,
     setCharacterBinding,
 } from "@/lib/settings-storage";
@@ -55,7 +57,7 @@ function getStatusSafeTop(element: HTMLElement): number {
     return Math.max(72, (Number.isFinite(safeAreaTop) ? safeAreaTop : 48) + 18);
 }
 
-export function QuickActionFloat() {
+export function QuickActionFloat({ combined = false }: { combined?: boolean } = {}) {
     const [enabled, setEnabled] = useState(false);
     const [open, setOpen] = useState(false);
     const [scope, setScope] = useState<QuickScope>("global");
@@ -110,6 +112,17 @@ export function QuickActionFloat() {
         window.addEventListener(CHAT_APP_SETTINGS_UPDATED_EVENT, syncEnabled);
         return () => window.removeEventListener(CHAT_APP_SETTINGS_UPDATED_EVENT, syncEnabled);
     }, []);
+
+    useEffect(() => {
+        const onOpenTool = (event: Event) => {
+            if ((event as CustomEvent).detail !== "quick-action") return;
+            if (!enabled) return;
+            reloadData();
+            setOpen(true);
+        };
+        window.addEventListener(OPEN_FLOATING_TOOL, onOpenTool);
+        return () => window.removeEventListener(OPEN_FLOATING_TOOL, onOpenTool);
+    }, [enabled, reloadData]);
 
     useEffect(() => {
         if (!enabled) return;
@@ -206,7 +219,8 @@ export function QuickActionFloat() {
         [characters, selectedCharId]
     );
     const selectedWorldBookIds = currentSlot.worldBookIds || [];
-    const selectedWorldBookNames = selectedWorldBookIds.map(id => itemName(worldBooks, id)).filter(Boolean);
+    const activeWorldBookNames = mergeGlobalWorldBookIds(config, selectedWorldBookIds).map(id => itemName(worldBooks, id)).filter(Boolean);
+    const selectedWorldBookNames = activeWorldBookNames;
     const inheritedApiName = scope === "character" ? itemName(apiConfigs, config.globalDefaults.apiConfigId) : "";
     const inheritedWorldBookNames = scope === "character"
         ? (config.globalDefaults.worldBookIds || []).map(id => itemName(worldBooks, id)).filter(Boolean)
@@ -434,7 +448,7 @@ export function QuickActionFloat() {
 
     return (
         <div className="quick-action-layer" ref={layerRef}>
-            <button
+            {!combined && <button
                 ref={floatingButtonRef}
                 type="button"
                 className={buttonClass}
@@ -450,7 +464,7 @@ export function QuickActionFloat() {
                 style={buttonStyle}
             >
                 <SlidersHorizontal size={24} strokeWidth={1.9} />
-            </button>
+            </button>}
 
             {open ? (
                 <div

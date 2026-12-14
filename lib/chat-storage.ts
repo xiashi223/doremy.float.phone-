@@ -82,6 +82,9 @@ export type ChatSession = {
     streamOnline?: boolean;
     /** 流式生成（线下）：开启后该会话的线下 AI 回复边生成边显示（默认关，保持原整段请求行为） */
     streamOffline?: boolean;
+    /** 内置中文思考展示提示词（仅当前会话，默认关） */
+    chineseThinkingPromptEnabled?: boolean;
+    chineseThinkingPromptLength?: 100 | 300 | 500;
     /**
      * 线下摘要自动补提：模型没写 <summary> 时再发一次小请求让它补。默认开；
      * 关掉就只调一次 API，那一轮没摘要（不进短期记忆的事件流）。按次计费的接口想省一半调用时关它。
@@ -147,7 +150,7 @@ export type ChatMessage = {
         | "meeting_invite"
         | "accept_red_packet" | "decline_red_packet" | "accept_transfer" | "decline_transfer"
         | "payment_request" | "accept_payment_request" | "decline_payment_request"
-        | "music" | "music_share" | "music_notify" | "music_not_found"
+        | "music" | "music_share" | "music_notify" | "music_not_found" | "listening_invite" | "lyric_share"
         | "xiaohongshu_note_share"
         | "gift"
         | "contact_card"
@@ -252,6 +255,20 @@ export type ChatMessage = {
         blacklistUserName?: string;      // 拉黑事件发生时的用户名（用于事件详情与上下文）
         musicTitle?: string;      // 音乐标题
         musicArtist?: string;     // 音乐歌手
+        listeningInvite?: {
+            roomId: string;
+            initiator: "user" | "character";
+            title?: string;
+            artist?: string;
+            coverUrl?: string;
+            response?: "accepted" | "declined";
+        };
+        lyricShare?: {
+            title: string;
+            artist: string;
+            text: string;
+            coverUrl?: string;
+        };
         xiaohongshuAuthor?: string;       // 小红书分享作者
         xiaohongshuTitle?: string;        // 小红书分享标题
         xiaohongshuBody?: string;         // 小红书分享正文
@@ -369,6 +386,7 @@ export type ChatMessage = {
         /** 云端主动回复对应的本地触发消息，用于跨时钟因果排序。 */
         replyAfterLocalMessageId?: string;
     };
+    listeningContext?: import("./music-listening").MusicListeningContext | null;
     // Group chat fields
     senderCharacterId?: string; // which character sent this assistant message in a group chat
     senderName?: string; // cached display name to avoid repeated lookups
@@ -436,6 +454,10 @@ export type ChatAppSettings = {
     timeAware?: boolean; // When true, inject timestamps into prompt so AI knows message timing (default: true)
     promptViewerEnabled?: boolean; // When true, show the floating prompt viewer entry
     quickActionEnabled?: boolean; // When true, show the floating quick action entry
+    roleplayDiscussionEnabled?: boolean; // When true, show the roleplay discussion entry
+    combinedFloatingTools?: boolean; // When true, merge floating tool launchers into one radial ball
+    globalChineseThinkingPromptEnabled?: boolean;
+    globalChineseThinkingPromptLength?: 100 | 300 | 500;
     browserNotificationsEnabled?: boolean; // When true, send browser Notification API alerts when page is hidden
     enterToSendEnabled?: boolean; // When true, Enter sends chat input and Shift+Enter inserts a newline
     callVibrationEnabled?: boolean; // 语音/视频来电等待接听时循环振动（默认开；iOS 网页不支持振动则无效果）

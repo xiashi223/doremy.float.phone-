@@ -51,6 +51,7 @@ import {
     loadBindingConfig,
     saveBindingConfig,
     getCharacterBinding,
+    mergeGlobalWorldBookIds,
     setCharacterBinding,
     loadApiConfigs,
     loadImageGenerationSettings,
@@ -435,6 +436,10 @@ export function BindingManager() {
 
     const currentSlot = getCurrentSlot();
     const inheritedSlot = getInheritedSlot();
+    const stackGlobalWorldBooks = config.stackGlobalWorldBooks !== false;
+    if (level !== "global" && stackGlobalWorldBooks) {
+        inheritedSlot.worldBookIds = mergeGlobalWorldBookIds(config, inheritedSlot.worldBookIds);
+    }
     const inheritLabel = getInheritLabel();
     const appOverrideEntries = [
         ...CONTENT_APP_IDS

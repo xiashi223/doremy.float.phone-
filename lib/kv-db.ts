@@ -252,6 +252,12 @@ export function kvKeysWithPrefix(prefix: string): string[] {
     return result;
 }
 
+export async function kvUpdatePersisted(key: string, updater: (current: string | null) => string): Promise<string> {
+    const next = updater(kvGet(key));
+    await kvSetAsync(key, next);
+    return next;
+}
+
 export function kvEntries(): Array<{ key: string; value: string }> {
     return Array.from(_cache.entries()).map(([key, value]) => ({ key, value }));
 }
