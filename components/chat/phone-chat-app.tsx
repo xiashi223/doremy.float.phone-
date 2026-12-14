@@ -294,6 +294,7 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
                         onCloseApp={onClose}
                         onSelectSession={handleSelectContact}
                         onSelectMascot={handleSelectMascot}
+                        selectForShare={Boolean(sharePayload)}
                         pendingAddContactId={pendingAddContactId}
                         onPendingAddContactConsumed={() => setPendingAddContactId(null)}
                         onPendingAddContactBack={() => {

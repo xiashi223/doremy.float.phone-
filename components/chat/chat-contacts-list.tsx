@@ -20,6 +20,8 @@ import { pinyin } from "pinyin-pro";
 import { kvSet } from "@/lib/kv-db";
 import { scrollElementWithinContainer } from "@/lib/dom-scroll";
 import { ChatFallbackAvatar } from "./chat-fallback-avatar";
+import { ContactProfilePage } from "./contact-profile-page";
+import { startCall } from "@/lib/call-session-store";
 import {
     DEFAULT_MASCOT_AVATAR,
     getMascotSettingsSnapshot,
@@ -32,6 +34,7 @@ type ChatContactsListProps = {
     onCloseApp: () => void;
     onSelectSession: (session: ChatSession | null) => void;
     onSelectMascot: () => void;
+    selectForShare?: boolean;
     /** 名片点击「加好友」：切到本 tab 后待打开添加页的角色 id */
     pendingAddContactId?: string | null;
     onPendingAddContactConsumed?: () => void;
@@ -39,7 +42,14 @@ type ChatContactsListProps = {
     onPendingAddContactBack?: () => void;
 };
 
-export function ChatContactsList({ onCloseApp, onSelectSession, onSelectMascot, pendingAddContactId, onPendingAddContactConsumed, onPendingAddContactBack }: ChatContactsListProps) {
+export function ChatContactsList({ onCloseApp, onSelectSession, onSelectMascot, selectForShare = false, pendingAddContactId, onPendingAddContactConsumed, onPendingAddContactBack }: ChatContactsListProps) {
+    const [profileCharacterId, setProfileCharacterId] = useState<string | null>(null);
+    useEffect(() => {
+        window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: Boolean(profileCharacterId) }));
+        return () => {
+            window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: false }));
+        };
+    }, [profileCharacterId]);
     const [contacts, setContacts] = useState<(ChatContact & { char?: Character })[]>([]);
     const [contactFilter, setContactFilter] = useState("");
     const [latestPost, setLatestPost] = useState<Record<string, string>>({});
@@ -181,6 +191,37 @@ export function ChatContactsList({ onCloseApp, onSelectSession, onSelectMascot, 
     const getCharForRequest = (req: FriendRequest) =>
         chars.find(c => c.id === req.characterId);
 
+    const profileCharacter = profileCharacterId
+        ? loadCharacters().find(c => c.id === profileCharacterId) ?? null
+        : null;
+
+    if (profileCharacter) {
+        return (
+            <div className="relative flex-1 h-full">
+                <ContactProfilePage
+                    character={profileCharacter}
+                    onBack={() => setProfileCharacterId(null)}
+                    onMessage={() => {
+                        const sess = createOrGetSession(profileCharacter.id);
+                        setProfileCharacterId(null);
+                        onSelectSession(sess);
+                    }}
+                    onCall={(type) => {
+                        const sess = createOrGetSession(profileCharacter.id);
+                        setProfileCharacterId(null);
+                        onSelectSession(sess);
+                        startCall({
+                            sessionId: sess.id,
+                            characterId: profileCharacter.id,
+                            kind: type,
+                            initiator: "user",
+                        });
+                    }}
+                />
+            </div>
+        );
+    }
+
     return (
         <div className="relative flex-1 h-full">
             <PageShell
@@ -277,8 +318,12 @@ export function ChatContactsList({ onCloseApp, onSelectSession, onSelectMascot, 
                                         <div
                                             key={c.id}
                                             onClick={() => {
-                                                const sess = createOrGetSession(char.id);
-                                                onSelectSession(sess);
+                                                if (selectForShare) {
+                                                    const sess = createOrGetSession(char.id);
+                                                    onSelectSession(sess);
+                                                    return;
+                                                }
+                                                setProfileCharacterId(char.id);
                                             }}
                                             className="minimal-list-item"
                                         >

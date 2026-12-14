@@ -33,6 +33,7 @@ import {
 } from "./chat-storage";
 import { extractTextToolDirectiveText, stripMalformedTextToolDirectives, stripTextToolDirectives } from "./text-tool-protocol";
 import { applyWithProtectedAvatarDecisionMarkers, findUserAvatarChangeIntent } from "./chat-avatar-intent";
+import { coverRequestPrompt, findCoverRequest, protectCoverActions } from "./chat-moments-cover-intent";
 import type { ApiConfig, PresetConfig, Prompt, PromptOrderEntry, RegexConfig } from "./settings-types";
 import type { CustomAppPromptProfile } from "./custom-app-types";
 import {
@@ -971,10 +972,10 @@ export async function sendLLMStreamRequest(
                 appTags: options?.appTags,
                 followUpCount: options?.followUpCount,
             });
-            rawOutput = applyWithProtectedAvatarDecisionMarkers(
-                rawOutput,
+            rawOutput = protectCoverActions(rawOutput, text => applyWithProtectedAvatarDecisionMarkers(
+                text,
                 protectedText => applyOutputRegex(protectedText, regexes, { macroEngine, activeTags }),
-            );
+            ));
         }
         return { content: rawOutput, rawResponse, providerKind: request.providerKind };
     } catch (error: unknown) {
@@ -1112,10 +1113,10 @@ export async function sendLLMRequest(
             appTags: options?.appTags,
             followUpCount: options?.followUpCount,
         });
-        return applyWithProtectedAvatarDecisionMarkers(
-            rawOutput,
+        return protectCoverActions(rawOutput, text => applyWithProtectedAvatarDecisionMarkers(
+            text,
             protectedText => applyOutputRegex(protectedText, regexes, { macroEngine, activeTags }),
-        );
+        ));
     } catch (error: unknown) {
         if (error instanceof DOMException && (error as DOMException).name === "AbortError") {
             throw new ChatEngineError("AI 回复超时（500秒），请重试。");
@@ -1430,10 +1431,10 @@ export async function sendLLMToolRequest(
                 appTags: options?.appTags,
                 followUpCount: options?.followUpCount,
             });
-            rawOutput = applyWithProtectedAvatarDecisionMarkers(
-                rawOutput,
+            rawOutput = protectCoverActions(rawOutput, text => applyWithProtectedAvatarDecisionMarkers(
+                text,
                 protectedText => applyOutputRegex(protectedText, regexes, { macroEngine, activeTags }),
-            );
+            ));
         }
 
         return {
@@ -2171,6 +2172,15 @@ export async function buildChatPromptMessages(
                 "如果不愿采用，必须在回复末尾输出：[拒绝头像推荐]。",
                 "控制标记不会展示给用户；不要解释标记，也不要把它写进代码块。",
             ].join("\n"),
+        });
+    }
+    const momentsCoverRequest = !session.isGroup && !isOfflineMode && resolvedAppId === "chat"
+        ? findCoverRequest(historyForPrompt, session.id)
+        : undefined;
+    if (momentsCoverRequest) {
+        llmMessages.push({
+            role: "system",
+            content: coverRequestPrompt(momentsCoverRequest),
         });
     }
     if (promptProfile?.output === "plain_text") {

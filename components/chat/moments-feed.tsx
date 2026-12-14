@@ -3,11 +3,22 @@
 import { useState, useEffect, useCallback, useLayoutEffect, useRef } from "react";
 import { getAllPosts, deleteMomentPost, getUnreadMomentsNotifications, saveMomentsLastSeen, addMomentComment } from "@/lib/moments-storage";
 import { loadChatContacts } from "@/lib/chat-storage";
+import { loadCharacters } from "@/lib/character-storage";
 import { resolveUserIdentity, USER_IDENTITIES_UPDATED_EVENT } from "@/lib/settings-storage";
 import { saveChatImageToIndexedDB, getChatImageFromIndexedDB } from "@/lib/chat-asset-storage";
 import type { MomentComment, MomentPost } from "@/lib/moments-types";
+import {
+    CHARACTER_MOMENTS_PROFILE_UPDATED,
+    getCharacterMomentPosts,
+    loadCharacterMomentsProfile,
+    saveCharacterMomentsCover,
+    saveCharacterMomentsSignature,
+} from "@/lib/character-moments-profile";
 import { MomentPostCard } from "./moment-post-card";
 import { MomentsCompose } from "./moments-compose";
+import { ChatFallbackAvatar } from "./chat-fallback-avatar";
+import { CharacterMomentsActions } from "./character-moments-actions";
+import { MomentShareDialog } from "./moment-share-dialog";
 import { ConfirmDialog } from "@/components/ui/modal";
 import { PageShell } from "@/components/ui/page-shell";
 import { AlertCircle } from "lucide-react";
@@ -39,15 +50,30 @@ type ActiveMomentComposer = {
 
 type MomentsFeedProps = {
     onCloseApp: () => void;
+    profileCharacterId?: string;
 };
 
-export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
+export function MomentsFeed({ onCloseApp, profileCharacterId }: MomentsFeedProps) {
+    const [selectedCharacterId, setSelectedCharacterId] = useState<string | null>(null);
+    const currentCharacterId = profileCharacterId ?? selectedCharacterId ?? undefined;
+    const profileCharacter = currentCharacterId
+        ? loadCharacters().find(item => item.id === currentCharacterId) ?? null
+        : null;
     const [posts, setPosts] = useState<MomentPost[]>([]);
     const [showCompose, setShowCompose] = useState(false);
     const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
     // 后台生图失败：弹一次弹窗提示，关掉即消失（同时多条失败只提示第一条）
     const [photoFailureNotice, setPhotoFailureNotice] = useState<string | null>(null);
     const [coverUrl, setCoverUrl] = useState<string | null>(null);
+    const [characterProfile, setCharacterProfile] = useState(() =>
+        currentCharacterId ? loadCharacterMomentsProfile(currentCharacterId) : {},
+    );
+    const [characterCoverUrl, setCharacterCoverUrl] = useState<string | null>(null);
+    const [characterCoverOpen, setCharacterCoverOpen] = useState(false);
+    const [uploadingCharacterCover, setUploadingCharacterCover] = useState(false);
+    const [characterCoverStatus, setCharacterCoverStatus] = useState("");
+    const [sharePostId, setSharePostId] = useState<string | null>(null);
+    const [shareNotice, setShareNotice] = useState("");
     const coverInputRef = useRef<HTMLInputElement>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
     const [userIdentity, setUserIdentity] = useState(() => resolveUserIdentity());
@@ -63,12 +89,59 @@ export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
         window.addEventListener(USER_IDENTITIES_UPDATED_EVENT, syncIdentity);
         return () => window.removeEventListener(USER_IDENTITIES_UPDATED_EVENT, syncIdentity);
     }, []);
+
+    useEffect(() => {
+        if (!shareNotice) return;
+        const timer = window.setTimeout(() => setShareNotice(""), 2400);
+        return () => window.clearTimeout(timer);
+    }, [shareNotice]);
+
+    useEffect(() => {
+        if (!currentCharacterId) {
+            setCharacterProfile({});
+            setCharacterCoverUrl(null);
+            setCharacterCoverOpen(false);
+            setCharacterCoverStatus("");
+            return;
+        }
+        let cancelled = false;
+        const syncProfile = () => {
+            const nextProfile = loadCharacterMomentsProfile(currentCharacterId);
+            setCharacterProfile(nextProfile);
+            if (!nextProfile.coverAssetId) {
+                setCharacterCoverUrl(null);
+                return;
+            }
+            getChatImageFromIndexedDB(nextProfile.coverAssetId).then(url => {
+                if (!cancelled) setCharacterCoverUrl(url || null);
+            });
+        };
+        syncProfile();
+        const onProfileUpdated = (event: Event) => {
+            const detailId = (event as CustomEvent<{ characterId?: string }>).detail?.characterId;
+            if (!detailId || detailId === currentCharacterId) {
+                syncProfile();
+            }
+        };
+        window.addEventListener(CHARACTER_MOMENTS_PROFILE_UPDATED, onProfileUpdated);
+        return () => {
+            cancelled = true;
+            window.removeEventListener(CHARACTER_MOMENTS_PROFILE_UPDATED, onProfileUpdated);
+        };
+    }, [currentCharacterId]);
+
     const [editingSignature, setEditingSignature] = useState(false);
     const sigInputRef = useRef<HTMLInputElement>(null);
     const handleSignatureSubmit = (val: string) => {
         const trimmed = val.trim() || "make every day count (●ˇ∀ˇ●)";
         setSignature(trimmed);
         kvSet("moments_signature", trimmed);
+        setEditingSignature(false);
+    };
+    const handleCharacterSignatureSubmit = (val: string) => {
+        if (!profileCharacter) return;
+        saveCharacterMomentsSignature(profileCharacter.id, profileCharacter.name, val);
+        setCharacterProfile(loadCharacterMomentsProfile(profileCharacter.id));
         setEditingSignature(false);
     };
 
@@ -105,10 +178,15 @@ export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
     useEffect(() => stopLoadMoreAnchorTracking, [stopLoadMoreAnchorTracking]);
 
     const refreshPosts = useCallback(() => {
-        const contactIds = new Set(loadChatContacts().map(c => c.characterId));
-        setPosts(getAllPosts().filter(p => p.authorType === "user" || contactIds.has(p.authorId)));
+        const allPosts = getAllPosts();
+        if (currentCharacterId) {
+            setPosts(getCharacterMomentPosts(allPosts, currentCharacterId));
+        } else {
+            const contactIds = new Set(loadChatContacts().map(c => c.characterId));
+            setPosts(allPosts.filter(p => p.authorType === "user" || contactIds.has(p.authorId)));
+        }
         setUnreadNotifs(getUnreadMomentsNotifications());
-    }, []);
+    }, [currentCharacterId]);
 
     const captureScrollAnchor = useCallback((): MomentScrollAnchorSnapshot | null => {
         const el = getScrollElement();
@@ -343,9 +421,24 @@ export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
         window.dispatchEvent(new CustomEvent("moments-updated"));
     };
 
+    const saveCharacterCoverBlob = useCallback(async (blob: Blob, description?: string) => {
+        if (!currentCharacterId) return;
+        const assetId = await saveChatImageToIndexedDB(blob);
+        await saveCharacterMomentsCover(currentCharacterId, assetId, description);
+        const url = await getChatImageFromIndexedDB(assetId);
+        setCharacterCoverUrl(url || null);
+        setCharacterCoverStatus("朋友圈封面已更新");
+    }, [currentCharacterId]);
+
     const handleCoverUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file) return;
+
+        const targetCharacterId = currentCharacterId;
+        if (targetCharacterId) {
+            setUploadingCharacterCover(true);
+            setCharacterCoverStatus("");
+        }
 
         const img = new Image();
         const objectUrl = URL.createObjectURL(file);
@@ -363,7 +456,19 @@ export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
             ctx.drawImage(img, 0, 0, w, h);
             canvas.toBlob(blob => {
                 URL.revokeObjectURL(objectUrl);
-                if (!blob) return;
+                if (!blob) {
+                    if (targetCharacterId) setUploadingCharacterCover(false);
+                    return;
+                }
+                if (targetCharacterId) {
+                    saveCharacterCoverBlob(blob)
+                        .then(() => setCharacterCoverOpen(false))
+                        .catch(reason => {
+                            setCharacterCoverStatus(reason instanceof Error ? reason.message : "封面上传失败");
+                        })
+                        .finally(() => setUploadingCharacterCover(false));
+                    return;
+                }
                 saveChatImageToIndexedDB(blob).then(assetId => {
                     kvSet(COVER_ASSET_KEY, assetId);
                     getChatImageFromIndexedDB(assetId).then(url => {
@@ -371,6 +476,13 @@ export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
                     });
                 });
             }, "image/jpeg", 0.8);
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(objectUrl);
+            if (targetCharacterId) {
+                setUploadingCharacterCover(false);
+                setCharacterCoverStatus("图片读取失败");
+            }
         };
         img.src = objectUrl;
         // Reset so same file can be re-selected
@@ -386,9 +498,13 @@ export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
             />
         )}
         <PageShell
-            title="动态"
-            onBack={onCloseApp}
-            rightAction={
+            title={profileCharacter ? `${profileCharacter.name}的朋友圈` : "动态"}
+            onBack={selectedCharacterId && !profileCharacterId ? () => {
+                setSelectedCharacterId(null);
+                setEditingSignature(false);
+                setVisiblePostCount(MOMENTS_INITIAL_POST_COUNT);
+            } : onCloseApp}
+            rightAction={!profileCharacter ? (
                 <button
                     onClick={() => setShowCompose(true)}
                     className="page-back-btn"
@@ -402,7 +518,7 @@ export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
                         <path d="M8 6l1-3h6l1 3" />
                     </svg>
                 </button>
-            }
+            ) : undefined}
             className={`moments-feed-page ${headerScrolled ? "is-scrolled" : ""} ${activeComposer ? "has-comment-modal" : ""}`}
             bodyRef={scrollRef}
             footer={showCompose ? (
@@ -464,7 +580,71 @@ export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
                 </div>
             ) : undefined}
         >
-                {/* Cover card + avatar wrapper */}
+                {profileCharacter ? (
+                    <div className="contact-moments-header">
+                        <button
+                            type="button"
+                            className="contact-moments-cover"
+                            aria-label="更换角色朋友圈封面"
+                            onClick={() => setCharacterCoverOpen(prev => !prev)}
+                        >
+                            {characterCoverUrl ? (
+                                <img src={characterCoverUrl} alt={`${profileCharacter.name}的朋友圈封面`} />
+                            ) : (
+                                <span>点击设置朋友圈封面</span>
+                            )}
+                        </button>
+                        <input
+                            ref={coverInputRef}
+                            type="file"
+                            accept="image/*"
+                            onChange={handleCoverUpload}
+                            className="hidden"
+                        />
+                        {characterCoverStatus && (
+                            <p className="moments-cover-status" role="status">{characterCoverStatus}</p>
+                        )}
+                        <div className="contact-moments-identity">
+                            <strong>{profileCharacter.name}</strong>
+                            <div className="contact-profile-avatar">
+                                {profileCharacter.avatar ? (
+                                    <img src={profileCharacter.avatar} alt={profileCharacter.name} />
+                                ) : (
+                                    <ChatFallbackAvatar />
+                                )}
+                            </div>
+                        </div>
+                        <div className="contact-moments-signature">
+                            {editingSignature ? (
+                                <input
+                                    ref={sigInputRef}
+                                    defaultValue={characterProfile.signature ?? ""}
+                                    autoFocus
+                                    aria-label="编辑角色个性签名"
+                                    onBlur={e => handleCharacterSignatureSubmit(e.target.value)}
+                                    onKeyDown={e => {
+                                        if (e.key === "Enter") handleCharacterSignatureSubmit((e.target as HTMLInputElement).value);
+                                        else if (e.key === "Escape") setEditingSignature(false);
+                                    }}
+                                />
+                            ) : (
+                                <button type="button" onClick={() => setEditingSignature(true)}>
+                                    {characterProfile.signature || "点击编辑个性签名"}
+                                </button>
+                            )}
+                        </div>
+                        <CharacterMomentsActions
+                            characterId={profileCharacter.id}
+                            characterName={profileCharacter.name}
+                            coverOpen={characterCoverOpen}
+                            uploadingCover={uploadingCharacterCover}
+                            onCoverClose={() => setCharacterCoverOpen(false)}
+                            onUpload={() => coverInputRef.current?.click()}
+                            onSaveCover={saveCharacterCoverBlob}
+                        />
+                    </div>
+                ) : (
+                /* Cover card + avatar wrapper */
                 <div className="feed-cover-shell w-full relative mb-4">
                     
                     {/* Background Absolute Cover */}
@@ -535,9 +715,10 @@ export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
                         </div>
                     </div>
                 </div>
+                )}
 
                 {/* Unread notifications banner */}
-                {unreadNotifs.length > 0 && (
+                {!profileCharacter && unreadNotifs.length > 0 && (
                     <button
                         className="feed-notif-banner"
                         onClick={() => setShowNotifModal(true)}
@@ -549,7 +730,7 @@ export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
                 {/* Posts list */}
                 {posts.length === 0 ? (
                     <div className="feed-empty-state py-10 text-center text-[var(--c-icon)] ts-14">
-                        还没有动态，发一条吧
+                        {profileCharacter ? "暂无动态" : "还没有动态，发一条吧"}
                     </div>
                 ) : (
                     visiblePosts.map(post => (
@@ -560,6 +741,12 @@ export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
                             onRequestDelete={setConfirmDeleteId}
                             onOpenCommentComposer={openCommentComposer}
                             onOpenReplyComposer={openReplyComposer}
+                            onOpenCharacterMoments={!profileCharacter ? (charId) => {
+                                setSelectedCharacterId(charId);
+                                setEditingSignature(false);
+                                setVisiblePostCount(MOMENTS_INITIAL_POST_COUNT);
+                            } : undefined}
+                            onRequestShare={(postId) => setSharePostId(postId)}
                         />
                     ))
                 )}
@@ -621,6 +808,19 @@ export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
                 </div>
             )}
 
+            {sharePostId && (
+                <MomentShareDialog
+                    postId={sharePostId}
+                    onClose={() => setSharePostId(null)}
+                    onShared={(recipientName) => {
+                        setSharePostId(null);
+                        setShareNotice(`已分享给 ${recipientName}`);
+                    }}
+                />
+            )}
+            {shareNotice && (
+                <div className="feed-share-notice" role="status">{shareNotice}</div>
+            )}
         </PageShell>
         </>
     );

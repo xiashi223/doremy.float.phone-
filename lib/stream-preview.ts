@@ -5,6 +5,7 @@
 // 已经剥掉的不会再剥，未闭合的标签残留会在下一批增量到来时随全文重算被清掉。
 
 import { stripTextToolDirectives } from "./text-tool-protocol";
+import { stripCoverActionPreview } from "./chat-moments-cover-intent";
 
 const TOOL_DIRECTIVE_START_RE = /\[[^\]\r\n]*?(?:执行动作|获取指令|获取工具|工具调用)\s*[:：]/;
 const MEDIA_DIRECTIVE_RE = /\[(?:代付请求|音乐分享|语音条|表情包|照片|红包|转账|位置|名片|音乐|礼物)\s*[:：][^\]\r\n]*\]/g;
@@ -67,11 +68,12 @@ export function cleanStreamText(raw: string, options?: { stripXmlTags?: readonly
     // 引用壳只隐藏标签，保留后面的实际回复。
     text = text.replace(/\[引用\s*[:：][^\]\r\n]*\]/g, "");
     text = text.replace(/\[引用\s*[:：][^\]\r\n]*$/g, "");
-    // 一起听协议标签不进入正文预览。
+    // 一起听协议标签与朋友圈封面控制标记不进入正文预览。
     text = text.replace(/\[一起听邀请(?::[^\]\r\n]*)?\]/g, "");
     text = text.replace(/\[一起听邀请(?::[^\]\r\n]*)?$/g, "");
     text = text.replace(/\[一起听:(?:[\w-]+:)?(?:接受|拒绝|退出)\]/g, "");
     text = text.replace(/\[一起听:[^\]\r\n]*$/g, "");
+    text = stripCoverActionPreview(text);
     // 动作标签（朋友圈/发帖/静默等）与拍一拍通知不进入正文预览。
     text = text.replace(/\[(?:发朋友圈|发微博|发帖|静默|骰子|领取红包|拒收红包|接受转账|领取转账|拒收转账|接受代付|拒绝代付)[^\]\r\n]*\]/g, "");
     text = text.replace(/\[[^\]\r\n]{0,32}拍了拍[^\]\r\n]*\]/g, "");

@@ -22,7 +22,7 @@ import { retryMomentGeneratedPhoto } from "@/lib/generated-image-retry";
 import { ImageParticipantPicker } from "./image-participant-picker";
 import { hasCharacterReferenceImage } from "@/lib/image-generation-service";
 import { GeneratedImageErrorDialog } from "./generated-image-error-dialog";
-import { Trash2, MoreHorizontal, MapPin, Heart, MessageCircle, Pencil } from "lucide-react";
+import { Trash2, MoreHorizontal, MapPin, Heart, MessageCircle, Pencil, Share2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui";
 
 type Props = {
@@ -31,6 +31,8 @@ type Props = {
     onRequestDelete?: (postId: string) => void;
     onOpenCommentComposer?: (post: MomentPost) => void;
     onOpenReplyComposer?: (post: MomentPost, comment: MomentComment, replyName: string) => void;
+    onOpenCharacterMoments?: (characterId: string) => void;
+    onRequestShare?: (postId: string) => void;
 };
 
 const DEFAULT_MOMENT_AVATAR_SRC = "/images/default-moment-avatar.png";
@@ -39,7 +41,7 @@ function MomentDefaultAvatar({ alt = "" }: { alt?: string }) {
     return <img src={DEFAULT_MOMENT_AVATAR_SRC} alt={alt} className="feed-default-avatar w-full h-full object-cover" />;
 }
 
-export function MomentPostCard({ post, onUpdate, onRequestDelete, onOpenCommentComposer, onOpenReplyComposer }: Props) {
+export function MomentPostCard({ post, onUpdate, onRequestDelete, onOpenCommentComposer, onOpenReplyComposer, onOpenCharacterMoments, onRequestShare }: Props) {
     const [comments, setComments] = useState<MomentComment[]>(() => loadMomentComments(post.id));
     const [showPhotoPromptEditor, setShowPhotoPromptEditor] = useState(false);
     const [photoParticipantDraft, setPhotoParticipantDraft] = useState<string[]>(() => {
@@ -313,7 +315,8 @@ export function MomentPostCard({ post, onUpdate, onRequestDelete, onOpenCommentC
             {/* Header row: avatar + name */}
             <div className="feed-post-header flex items-center gap-3 mb-3">
                 <div
-                    className="feed-post-author-avatar w-[40px] h-[40px] rounded-full shrink-0 bg-[var(--c-input)] overflow-hidden flex items-center justify-center"
+                    className={`feed-post-author-avatar w-[40px] h-[40px] rounded-full shrink-0 bg-[var(--c-input)] overflow-hidden flex items-center justify-center ${post.authorType === "character" && onOpenCharacterMoments ? "cursor-pointer" : ""}`}
+                    onClick={post.authorType === "character" && onOpenCharacterMoments ? () => onOpenCharacterMoments(post.authorId) : undefined}
                 >
                     {authorAvatar ? (
                         <img src={authorAvatar} alt="" className="feed-post-author-avatar-image w-full h-full object-cover" />
@@ -322,7 +325,12 @@ export function MomentPostCard({ post, onUpdate, onRequestDelete, onOpenCommentC
                     )}
                 </div>
                 <div className="feed-post-author flex-1 flex items-center gap-1">
-                    <span className="feed-post-author-name ts-16 font-medium text-[var(--c-text-title)]">{authorName}</span>
+                    <span
+                        className={`feed-post-author-name ts-16 font-medium text-[var(--c-text-title)] ${post.authorType === "character" && onOpenCharacterMoments ? "cursor-pointer" : ""}`}
+                        onClick={post.authorType === "character" && onOpenCharacterMoments ? () => onOpenCharacterMoments(post.authorId) : undefined}
+                    >
+                        {authorName}
+                    </span>
                 </div>
                 <button
                     ref={postActionsBtnRef}
@@ -339,6 +347,18 @@ export function MomentPostCard({ post, onUpdate, onRequestDelete, onOpenCommentC
                 </button>
                 {showPostActions && (
                     <div ref={postActionsRef} className="feed-post-action-menu" onClick={event => event.stopPropagation()}>
+                        {onRequestShare && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setShowPostActions(false);
+                                    onRequestShare(post.id);
+                                }}
+                            >
+                                <Share2 size={14} strokeWidth={1.75} />
+                                <span>分享动态</span>
+                            </button>
+                        )}
                         <button type="button" onClick={openPostEditor}>
                             <Pencil size={14} strokeWidth={1.75} />
                             <span>编辑动态</span>

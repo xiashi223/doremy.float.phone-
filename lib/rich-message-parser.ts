@@ -15,6 +15,7 @@ import type { StateValue } from "./chat-storage";
 import { parseStateValues, mergeStateValues } from "./state-value-parser";
 import { stripActionShells } from "./action-parser";
 import { stripTextToolDirectives } from "./text-tool-protocol";
+import { extractCoverAction, stripCoverActions, type CoverAction } from "./chat-moments-cover-intent";
 import {
     formatCustomAppDirectiveSummary,
     getCustomAppDirectiveSyntaxHead,
@@ -43,6 +44,8 @@ export interface ParsedAIResponse {
     petBubble?: string;
     /** 角色在回复中主动设置的“TA 给用户的备注”；控制标记本身不展示。 */
     characterRemarkForUser?: string;
+    /** 角色在回复中同意更换或生成的个人朋友圈封面控制动作。 */
+    momentsCoverAction?: CoverAction;
 }
 
 // ── Rich-media patterns (non-global, for single match with index) ──
@@ -745,6 +748,7 @@ export function parseAIResponse(rawText: string, previousState: StateValue[]): P
     const declinedAvatarRecommendation = /[\[【]\s*拒绝头像推荐\s*[\]】]/.test(rawText);
     const characterRemarkMatch = rawText.match(/[\[【]\s*(?:给用户备注|给你备注|用户备注)\s*[：:]\s*([^\]】\n]{1,40})\s*[\]】]/);
     const characterRemarkForUser = characterRemarkMatch?.[1]?.trim();
+    const momentsCoverAction = extractCoverAction(rawText);
     // 0. FIRST: extract ```html blocks and <style>+HTML before any processing
     const htmlBlockPlaceholders: { placeholder: string; original: string }[] = [];
     let protected_ = rawText;
@@ -782,15 +786,17 @@ export function parseAIResponse(rawText: string, previousState: StateValue[]): P
     const meetingInvite = extractMeetingInvite(parsedSV.cleanText);
 
     // 1.5. Strip AI hallucination XML/bracket action shells
-    let actionCleaned = stripActionShells(meetingInvite.cleaned)
-        .replace(/[\[【]\s*(?:接受|拒绝)头像推荐\s*[\]】]/g, "")
-        .replace(/[\[【]\s*(?:给用户备注|给你备注|用户备注)\s*[：:]\s*[^\]】\n]{1,40}\s*[\]】]/g, "")
-        .trim();
+    let actionCleaned = stripCoverActions(
+        stripActionShells(meetingInvite.cleaned)
+            .replace(/[\[【]\s*(?:接受|拒绝)头像推荐\s*[\]】]/g, "")
+            .replace(/[\[【]\s*(?:给用户备注|给你备注|用户备注)\s*[：:]\s*[^\]】\n]{1,40}\s*[\]】]/g, "")
+    ).trim();
     // 模型只返回控制标记时也保留一条自然可见的答复；否则没有消息落库，
     // 共享消息层便无法执行这次头像选择。
     if (!actionCleaned && acceptedAvatarRecommendation) actionCleaned = "我换上了你推荐的头像。";
     if (!actionCleaned && declinedAvatarRecommendation) actionCleaned = "我想继续使用现在的头像。";
     if (!actionCleaned && characterRemarkForUser) actionCleaned = `以后我给你的备注就是“${characterRemarkForUser}”。`;
+    if (!actionCleaned && momentsCoverAction) actionCleaned = "好，我换一下朋友圈封面。";
 
     // 2. Extract display-only status panel, the pet bubble, then inner monologue.
     // The bubble is a display target for the desktop pet, never chat body text.
@@ -853,5 +859,6 @@ export function parseAIResponse(rawText: string, previousState: StateValue[]): P
         innerMonologue: restore(mono.content),
         petBubble: restore(bubble.content).replace(/\s+/g, " ").trim().slice(0, 120) || undefined,
         characterRemarkForUser,
+        momentsCoverAction,
     };
 }

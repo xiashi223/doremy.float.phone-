@@ -21,8 +21,9 @@ import { createMusicListeningContext, parseTimedLyrics, type TimedLyric } from "
 import { activeLyricIndex, lyricRange } from "@/lib/lyric-selection";
 import { getMusicControlBridge } from "@/lib/music-control-bridge";
 import { pushChatMessage } from "@/lib/chat-storage";
-import { leaveListeningRoom, requestListeningReply } from "@/lib/listen-together";
-import { ListeningDuet, ListeningDuration, useListeningPresence } from "./listening-presence";
+import { getListeningRoom, leaveListeningRoom, requestListeningReply } from "@/lib/listen-together";
+import { loadListeningLibrary, editListeningPlaylist, songForListeningLibrary, LISTENING_LIBRARY_EVENT } from "@/lib/listening-library";
+import { ListeningPlayerPresence, useListeningPresence } from "./listening-presence";
 
 const PLAY_MODE_ICONS: Record<PlayMode, { svg: string; label: string }> = {
     sequence: {
@@ -350,6 +351,15 @@ export default function MusicPlayer() {
     }, [player.currentTrack, lyricSelection, listening.room, showMusicToast]);
 
     const [liked, setLiked] = useState(false);
+    const [playlistSource, setPlaylistSource] = useState<"shared" | "cloud">("shared");
+    const [, refreshLibrary] = useState(0);
+    useEffect(() => {
+        const update = () => refreshLibrary(n => n + 1);
+        window.addEventListener(LISTENING_LIBRARY_EVENT, update);
+        return () => window.removeEventListener(LISTENING_LIBRARY_EVENT, update);
+    }, []);
+    const sharedRoom = listening.room;
+    const sharedPlaylists = sharedRoom ? loadListeningLibrary().playlists.filter(p => p.sessionId === sharedRoom.sessionId) : [];
     const [showPlaylistPicker, setShowPlaylistPicker] = useState(false);
     const [playlists, setPlaylists] = useState<NeteasePlaylist[]>([]);
     const [loadingPlaylists, setLoadingPlaylists] = useState(false);
@@ -367,29 +377,42 @@ export default function MusicPlayer() {
         return () => clearTimeout(t);
     }, [addResult]);
 
-    const handleLike = useCallback(async () => {
-        if (!player.currentTrack) return;
-        const newLiked = !liked;
-        setLiked(newLiked);
-        if (newLiked) {
-            // For Netease tracks, open playlist picker to add to a playlist
-            if (isNeteaseTrack && isNeteaseConfigured()) {
-                setShowPlaylistPicker(true);
-                setLoadingPlaylists(true);
-                getUserPlaylists().then(p => { setPlaylists(p); setLoadingPlaylists(false); });
-            }
-        } else {
-            // Unlike — remove from Netease playlist if previously added
-            if (isNeteaseTrack && neteaseId) {
-                const pid = getTrackPlaylistId(neteaseId);
-                if (pid) {
-                    const result = await removeTracksFromPlaylist(pid, [neteaseId]);
-                    removeTrackPlaylistRecord(neteaseId);
-                    setAddResult(result);
-                }
-            }
+    useEffect(() => {
+        if (!showPlaylistPicker || playlistSource !== "cloud") return;
+        let cancelled = false;
+        setPlaylists([]);
+        if (!isNeteaseTrack || !isNeteaseConfigured()) {
+            setLoadingPlaylists(false);
+            return;
         }
-    }, [liked, player.currentTrack, isNeteaseTrack, neteaseId]);
+        setLoadingPlaylists(true);
+        getUserPlaylists()
+            .then(items => { if (!cancelled) setPlaylists(items); })
+            .catch(() => { if (!cancelled) setAddResult({ ok: false, message: "云音乐歌单加载失败" }); })
+            .finally(() => { if (!cancelled) setLoadingPlaylists(false); });
+        return () => { cancelled = true; };
+    }, [showPlaylistPicker, playlistSource, isNeteaseTrack]);
+
+    const handleLike = useCallback(() => {
+        if (!player.currentTrack) return;
+        setPlaylistSource(getListeningRoom() ? "shared" : "cloud");
+        setShowPlaylistPicker(true);
+    }, [player.currentTrack]);
+
+    const saveSharedSong = useCallback((playlistId: string) => {
+        try {
+            const room = getListeningRoom();
+            if (!room || room.id !== sharedRoom?.id) throw new Error("一起听会话已变化，请重新选择");
+            const list = loadListeningLibrary().playlists.find(p => p.id === playlistId && p.sessionId === room.sessionId);
+            if (!list || !player.currentTrack) throw new Error("歌单或歌曲已不可用");
+            editListeningPlaylist(room.sessionId, list.id, "self", { add: songForListeningLibrary(player.currentTrack, "self") });
+            setLiked(true);
+            setShowPlaylistPicker(false);
+            setAddResult({ ok: true, message: "已收藏到 " + list.name });
+        } catch (e) {
+            setAddResult({ ok: false, message: e instanceof Error ? e.message : "收藏失败" });
+        }
+    }, [player.currentTrack, sharedRoom?.id]);
 
     const handleAddToPlaylist = useCallback(async (playlist: NeteasePlaylist) => {
         if (!neteaseId) return;
@@ -574,36 +597,8 @@ export default function MusicPlayer() {
                 </div>
             </div>
 
-            {/* Active Listen Together bar */}
-            {listening.room && listening.room.status !== "declined" && (
-                <div className="mp-listening-strip">
-                    <ListeningDuet
-                        room={listening.room}
-                        participants={listening.participants}
-                        playing={player.isPlaying}
-                        color={listening.coverColor}
-                        size="sm"
-                        onClick={openMiniChat}
-                    />
-                    <span className="mp-listening-strip-label">
-                        {listening.room.status === "joined" ? "一起听中" : "等待回应"}
-                    </span>
-                    <ListeningDuration
-                        startedAt={listening.room.startedAt}
-                        active={listening.room.status === "joined" && listening.room.userJoined !== false}
-                    />
-                    <button
-                        type="button"
-                        className="mp-listening-strip-exit"
-                        onClick={() => {
-                            leaveListeningRoom(listening.room!.sessionId);
-                            showMusicToast("已退出一起听");
-                        }}
-                    >
-                        退出
-                    </button>
-                </div>
-            )}
+            {/* Active Listen Together presence & members modal */}
+            <ListeningPlayerPresence />
 
             {/* Body — cover / vinyl / glow lyrics */}
             <div className="mp-body">
@@ -865,23 +860,47 @@ export default function MusicPlayer() {
                 </div>
             )}
 
-            {/* Playlist picker overlay */}
+            {/* Playlist picker overlay (Shared Listening / Netease Cloud) */}
             {showPlaylistPicker && (
                 <div className="music-playlist-picker-overlay" onClick={() => setShowPlaylistPicker(false)}>
                     <div className="music-playlist-picker" onClick={e => e.stopPropagation()}>
                         <div className="music-playlist-picker-header">
                             <span>收藏到歌单</span>
+                            <div className="mp-playlist-source" role="group" aria-label="歌单来源">
+                                <button type="button" aria-pressed={playlistSource === "shared"} onClick={() => setPlaylistSource("shared")}>一起听</button>
+                                <button type="button" aria-pressed={playlistSource === "cloud"} onClick={() => setPlaylistSource("cloud")}>云音乐</button>
+                            </div>
                             <button className="music-playlist-picker-close" onClick={() => setShowPlaylistPicker(false)}>
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
                             </button>
                         </div>
                         <div className="music-playlist-picker-list">
-                            {loadingPlaylists ? (
+                            {playlistSource === "shared" ? (
+                                <>
+                                    <div className="mp-picker-caption">{sharedRoom ? `${listening.name} · 共同歌单` : "先选择一起听的对象"}</div>
+                                    {sharedPlaylists.map(pl => (
+                                        <button key={pl.id} type="button" className="music-playlist-picker-item" onClick={() => saveSharedSong(pl.id)}>
+                                            <span className="mp-shared-cover">♫</span>
+                                            <span className="music-playlist-picker-info">
+                                                <span className="music-playlist-picker-name">{pl.name}</span>
+                                                <small className="music-playlist-picker-count">{pl.songs.length} 首</small>
+                                            </span>
+                                        </button>
+                                    ))}
+                                    {sharedRoom && !sharedPlaylists.length && (
+                                        <div className="music-playlist-picker-loading">在一起听页面创建一张共同歌单吧</div>
+                                    )}
+                                </>
+                            ) : !isNeteaseTrack ? (
+                                <div className="music-playlist-picker-loading">本地歌曲可收藏到一起听歌单</div>
+                            ) : !isNeteaseConfigured() ? (
+                                <div className="music-playlist-picker-loading">请先在设置中连接云音乐账号</div>
+                            ) : loadingPlaylists ? (
                                 <div className="music-playlist-picker-loading">加载歌单...</div>
                             ) : playlists.length === 0 ? (
                                 <div className="music-playlist-picker-loading">没有找到歌单</div>
                             ) : playlists.map(pl => (
-                                <button key={pl.id} className="music-playlist-picker-item" onClick={() => handleAddToPlaylist(pl)}>
+                                <button key={pl.id} type="button" className="music-playlist-picker-item" onClick={() => handleAddToPlaylist(pl)}>
                                     <img src={pl.coverUrl} alt="" className="music-playlist-picker-cover" />
                                     <div className="music-playlist-picker-info">
                                         <div className="music-playlist-picker-name">{pl.name}</div>

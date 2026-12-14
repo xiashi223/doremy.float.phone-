@@ -1360,8 +1360,9 @@
   grid-template-rows: 1fr auto;
   align-items: start;
   gap: 10px;
-  aspect-ratio: 3 / 2;
-  min-height: 108px;
+  min-height: 118px;
+  height: 100%;
+  box-sizing: border-box;
   padding: 14px;
   border-radius: var(--ui-radius-panel);
   cursor: pointer;

@@ -65,6 +65,10 @@ import { PENDING_REPLY_PREFIX } from "@/lib/friend-request-engine";
 import type { UserIdentity } from "@/components/settings/user-identity";
 import { AlertCircle, Blocks, Check, Trash2, User, ChevronLeft, ChevronRight, Clapperboard, Clock, Gift, Headphones, Languages, Loader2, MoreHorizontal, X } from "lucide-react";
 import { ChatListeningBar } from "./chat-listening-bar";
+import ChatMusicPanel, { ListeningStatus } from "@/components/music/chat-music-panel";
+import { ContactProfilePage } from "./contact-profile-page";
+import { findCoverRequest } from "@/lib/chat-moments-cover-intent";
+import { applyChatMomentsCover } from "@/lib/chat-moments-cover";
 import { resolveChineseThinkingPrompt } from "@/lib/chinese-thinking-prompt";
 import { getListeningRoom, leaveListeningRoom, sendListeningInvitation } from "@/lib/listen-together";
 import { setDebugChatState } from "@/lib/debug-store";
@@ -220,6 +224,7 @@ const CHAT_VISUAL_MEDIA_TYPES = new Set([
     "listening_invite",
     "lyric_share",
     "xiaohongshu_note_share",
+    "moment_share",
     "app_card",
     "audio",
     "video",
@@ -271,6 +276,7 @@ const CHAT_MEDIA_BUBBLE_TYPES = new Set([
     "listening_invite",
     "lyric_share",
     "xiaohongshu_note_share",
+    "moment_share",
     "app_card",
     "media_file",
 ]);
@@ -1424,6 +1430,8 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
     const [imageGenerationFailure, setImageGenerationFailure] = useState<string | null>(null);
     const [cloudDeletePending, setCloudDeletePending] = useState<{ count: number } | null>(null);
     const [showPlusMenu, setShowPlusMenu] = useState(false);
+    const [showMusicPanel, setShowMusicPanel] = useState(false);
+    const [profileCharacter, setProfileCharacter] = useState<Character | null>(null);
     const [customPlusActions, setCustomPlusActions] = useState<RegisteredCustomAppChatPlusAction[]>(() => loadCustomAppChatPlusActions());
     const [activeCustomChatPlus, setActiveCustomChatPlus] = useState<ActiveCustomChatPlus | null>(null);
     const [showSettings, setShowSettings] = useState(false);
@@ -1468,6 +1476,8 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
 
     useEffect(() => {
         setTheaterMode(kvGet(CHAT_THEATER_MODE_PREFIX + session.id) === "1");
+        setShowMusicPanel(false);
+        setProfileCharacter(null);
     }, [session.id]);
 
     // 聊天插件：进入聊天广播 session.opened
@@ -3171,7 +3181,10 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
             ? getLatestStateValues(session.id)
             : getLatestCharacterStateValues(resolveSessionCharacterId(session) || "");
 
-        const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue, characterRemarkForUser } = parseAIResponse(aiResponseText, previousState);
+        const pendingCoverRequest = !session.isGroup
+            ? findCoverRequest(loadChatMessages(session.id), session.id)
+            : undefined;
+        const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue, characterRemarkForUser, momentsCoverAction } = parseAIResponse(aiResponseText, previousState);
         if (!session.isGroup && characterRemarkForUser) {
             const normalizedRemark = characterRemarkForUser.replace(/[\r\n]/g, " ").trim().slice(0, 20);
             if (normalizedRemark) {
@@ -3441,6 +3454,31 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                 await abortableDelay(800, options?.signal);
                 throwIfGenerationStopped(options);
                 publishVisibleMessage(messageDrafts[i]);
+            }
+        }
+        if (!session.isGroup && pendingCoverRequest) {
+            const effectiveCoverAction = pendingCoverRequest.kind === "use_image"
+                ? (momentsCoverAction?.kind === "use_image" || !/(?:不想|不要|不用|不换|算了|拒绝|还是现在这张)/.test(aiResponseText) ? { kind: "use_image" as const } : undefined)
+                : (pendingCoverRequest.kind === "generate" && momentsCoverAction?.kind === "generate" ? momentsCoverAction : undefined);
+            if (effectiveCoverAction) {
+                imageReplacementTasks.push(
+                    applyChatMomentsCover(session, pendingCoverRequest, effectiveCoverAction, options?.signal)
+                        .then(applied => {
+                            if (!applied) return;
+                            const coverMsg = pushChatMessage({
+                                sessionId: session.id,
+                                role: "system",
+                                content: `${charN}已更换朋友圈封面`,
+                            });
+                            setMessages(prev => [...prev, coverMsg]);
+                        })
+                        .catch(error => {
+                            if (!isAbortLikeError(error)) {
+                                const reason = error instanceof Error ? error.message : String(error);
+                                showChatToast(`封面更换失败：${reason}`);
+                            }
+                        }),
+                );
             }
         }
         if (imageReplacementTasks.length > 0) {
@@ -6383,6 +6421,12 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                 </div>
             </header>
             <ChatListeningBar session={session} onNotice={showChatToast} />
+            <ListeningStatus
+                sessionId={session.id}
+                name={session.isGroup ? (session.groupName || "群聊") : (session.alias || character?.name || "对方")}
+                avatar={session.isGroup ? undefined : (character?.avatar || undefined)}
+                onOpen={() => setShowMusicPanel(true)}
+            />
             {sleepNotice && !session.isGroup && (
                 <div className="chat-room-main-pane" style={{ display: "flex", alignItems: "center", gap: 8, margin: "0 12px 8px", padding: "8px 12px", borderRadius: 12, background: "rgba(118, 83, 77, 0.10)", border: "1px solid rgba(118, 83, 77, 0.18)", fontSize: 12, color: "var(--c-text, #493c34)" }}>
                     <span style={{ flex: 1, minWidth: 0 }}>🌙 {character?.name || "TA"} 正在睡觉，已收到你 {sleepNotice.pending} 条消息。再发 {Math.max(0, sleepNotice.threshold - sleepNotice.pending)} 条左右会随机吵醒，也可以直接叫醒 TA。</span>
@@ -7032,7 +7076,10 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                                                             : character;
                                                         return (
                                                             <>
-                                                    <div onDoubleClick={() => {
+                                                    <div onClick={() => {
+                                                        if (senderChar) setProfileCharacter(senderChar);
+                                                    }} onDoubleClick={(e) => {
+                                                        e.stopPropagation();
                                                         const targetChar = session.isGroup && msg.senderCharacterId
                                                             ? groupCharMap.get(msg.senderCharacterId) || character
                                                             : character;
@@ -7340,29 +7387,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                 onStartVoiceCall={() => { cancelFollowUp(session.id); setShowPlusMenu(false); startCall({ sessionId: session.id, characterId: session.isGroup ? "" : (resolveSessionCharacterId(session) || ""), kind: "voice", initiator: "user" }); }}
                 onInviteListenTogether={() => {
                     setShowPlusMenu(false);
-                    const existing = getListeningRoom();
-                    if (existing?.sessionId === session.id && existing.status !== "declined") {
-                        leaveListeningRoom(session.id);
-                        showChatToast("已退出一起听");
-                        return;
-                    }
-                    const bridge = getMusicControlBridge();
-                    const track = bridge?.getState().currentTrack;
-                    if (!track) {
-                        showChatToast("请先在音乐里选择一首歌");
-                        window.dispatchEvent(new CustomEvent("open-app", { detail: { appId: "music" } }));
-                        return;
-                    }
-                    try {
-                        sendListeningInvitation(session.id, {
-                            title: track.title,
-                            artist: track.artist,
-                            coverUrl: track.coverUrl,
-                        });
-                        showChatToast("已发送一起听邀请");
-                    } catch (err) {
-                        showChatToast(err instanceof Error ? err.message : "发起一起听失败");
-                    }
+                    setShowMusicPanel(true);
                 }}
                 onSendText={handleSendText}
                 onStopGeneration={clearStuckGeneration}
@@ -7386,6 +7411,38 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                     onConfirm={handleMultiDeleteConfirmed}
                     onCancel={() => setShowConfirmMultiDelete(false)}
                 />
+            )}
+
+            {showMusicPanel && (
+                <ChatMusicPanel
+                    sessionId={session.id}
+                    characterId={resolveSessionCharacterId(session) || undefined}
+                    name={session.isGroup ? (session.groupName || "群聊") : (session.alias || character?.name || "对方")}
+                    avatar={session.isGroup ? undefined : (character?.avatar || undefined)}
+                    onClose={() => setShowMusicPanel(false)}
+                />
+            )}
+
+            {profileCharacter && wrapperRef.current?.parentElement && createPortal(
+                <div className="chat-settings-layer absolute inset-0 z-50 bg-[var(--c-page-body-bg)]">
+                    <ContactProfilePage
+                        character={profileCharacter}
+                        onBack={() => setProfileCharacter(null)}
+                        onMessage={() => setProfileCharacter(null)}
+                        onCall={(type) => {
+                            const targetId = profileCharacter.id;
+                            setProfileCharacter(null);
+                            cancelFollowUp(session.id);
+                            startCall({
+                                sessionId: session.id,
+                                characterId: session.isGroup ? "" : targetId,
+                                kind: type,
+                                initiator: "user",
+                            });
+                        }}
+                    />
+                </div>,
+                wrapperRef.current.parentElement
             )}
 
             {/* Settings Panel — portaled outside session-scoped CSS, preserves chat room mount */}

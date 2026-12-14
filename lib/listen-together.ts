@@ -460,11 +460,20 @@ export async function respondToListeningInvitation(id: string, sessionId: string
 }
 
 export function requestListeningReply(sessionId: string): void {
+    if (typeof window === "undefined") return;
     const detail = { sessionId, handled: false, busy: false };
     window.dispatchEvent(new CustomEvent(CHAT_REQUEST_REPLY_EVENT, { detail }));
-    if (!detail.handled) void import("./follow-up-service").then(module => module.requestBackgroundChatReply(sessionId)).catch(error => {
-        pushChatMessage({ sessionId, role: "system", content: `一起听回复失败：${error instanceof Error ? error.message : "请重试"}` });
-        window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId } }));
+    if (detail.handled || detail.busy) return;
+    // 延迟一帧再次确认前台聊天室尚未接管，避免事件派发与聊天室挂载/锁释放之间的同步时序竞态
+    queueMicrotask(() => {
+        if (detail.handled || detail.busy) return;
+        void import("./follow-up-service").then(module => {
+            if (module.isBackgroundReplyGenerating(sessionId)) return;
+            return module.requestBackgroundChatReply(sessionId);
+        }).catch(error => {
+            pushChatMessage({ sessionId, role: "system", content: `一起听回复失败：${error instanceof Error ? error.message : "请重试"}` });
+            window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId } }));
+        });
     });
 }
 

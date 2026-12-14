@@ -571,9 +571,23 @@ export function PhoneSettingsApp({ onClose, onNotice }: SettingsPageProps) {
                                 <Toggle checked={keepAlive} onChange={handleKeepAliveChange} className="settings-toggle-control" />
                             </div>
                         </div>
-                        <CardGrid
-                            items={SETTINGS_MENU.filter(item => ["diagnostics"].includes(item.id)).map(makeCardItem)}
-                        />
+                        {(() => {
+                            const diagItem = SETTINGS_MENU.find(item => item.id === "diagnostics");
+                            if (!diagItem) return null;
+                            return (
+                                <FeaturedCard
+                                    item={{
+                                        id: diagItem.id,
+                                        icon: diagItem.icon,
+                                        label: diagItem.label,
+                                        desc: diagItem.desc,
+                                        iconColor: diagItem.iconColor,
+                                        glassIcon: diagItem.glass,
+                                        onClick: () => setCurrentPage("diagnostics"),
+                                    }}
+                                />
+                            );
+                        })()}
                         {isAdmin ? (
                             <div className="settings-moderation-section">
                                 <h3 className="settings-menu-section-title">Moderation</h3>

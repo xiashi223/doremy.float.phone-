@@ -6,6 +6,7 @@
 import { getSystemInstructionPromptContent, isReadingDiscussMessage, isSystemInstructionMessage, loadChatSessions, loadChatMessages, resolveSessionCharacterId, type ChatMessage } from "./chat-storage";
 import { buildGroupAdminBracketText } from "./group-admin";
 import { loadMomentPosts, loadMomentComments } from "./moments-storage";
+import { loadCharacterMomentsProfileEvents } from "./character-moments-profile";
 import { loadCharacters } from "./character-storage";
 import { resolveUserIdentity } from "./settings-storage";
 import { loadMemoryConfig } from "./memory-storage";
@@ -527,6 +528,26 @@ export function loadNativeTimeline(
                 photoUrl: post.photoUrl,
                 photoDescription: post.photoDescription,
                 comments: structuredComments,
+            },
+        });
+    }
+
+    // ── Character personal moments cover & signature events ──
+    const profileEvents = loadCharacterMomentsProfileEvents(characterId, options?.afterTimestamp);
+    for (const ev of profileEvents) {
+        entries.push({
+            id: ev.id,
+            sourceApp: "moments",
+            sourceDetail: ev.sourceDetail,
+            authorType: "character",
+            timestamp: ev.timestamp,
+            content: ev.content,
+            momentsMeta: {
+                author: ev.author,
+                content: ev.actionText,
+                photoUrl: ev.photoUrl,
+                photoDescription: ev.photoDescription,
+                comments: [],
             },
         });
     }

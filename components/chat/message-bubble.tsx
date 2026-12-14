@@ -21,7 +21,7 @@ import remarkGfm from "remark-gfm";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkBreaks from "remark-breaks";
 import { createPortal } from "react-dom";
-import { Blocks, Maximize2, ReceiptText } from "lucide-react";
+import { Aperture, Blocks, MapPin, Maximize2, ReceiptText } from "lucide-react";
 import { SharedVideoLinkCard, isShortVideoShareUrl } from "@/components/chat/shared-video-link-card";
 import { retryChatGeneratedImage } from "@/lib/generated-image-retry";
 import { hasCharacterReferenceImage } from "@/lib/image-generation-service";
@@ -132,6 +132,8 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
             return <MediaFileBubble msg={msg} onUpdate={onUpdate} characterId={characterId} />;
         case "xiaohongshu_note_share":
             return <XiaohongshuShareBubble msg={msg} />;
+        case "moment_share":
+            return <MomentShareBubble msg={msg} />;
         case "audio":
             return <VoiceMessageBubble msg={msg} characterId={characterId} onUpdate={onUpdate} defaultTranslationExpanded={defaultTranslationExpanded} />;
         case "meeting_invite":
@@ -177,6 +179,7 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
         if (prev.msg.mediaData?.listeningInvite?.response !== next.msg.mediaData?.listeningInvite?.response) return false;
         if (prev.msg.mediaData?.listeningInvite?.coverUrl !== next.msg.mediaData?.listeningInvite?.coverUrl) return false;
         if (prev.msg.mediaData?.lyricShare?.text !== next.msg.mediaData?.lyricShare?.text) return false;
+        if (prev.msg.mediaData?.momentShare?.body !== next.msg.mediaData?.momentShare?.body) return false;
         if (prev.msg.mediaUrl !== next.msg.mediaUrl) return false;
     }
     if (prev.charName !== next.charName) return false;
@@ -2662,6 +2665,75 @@ function XiaohongshuShareBubble({ msg }: { msg: ChatMessage }) {
                 </div>
             ) : null}
         </div>
+    );
+}
+
+// ── Moment Share Bubble ──────────────────────────
+
+function MomentShareBubble({ msg }: { msg: ChatMessage }) {
+    const share = msg.mediaData?.momentShare;
+    const [photoUrl, setPhotoUrl] = useState<string>("");
+
+    useEffect(() => {
+        let cancelled = false;
+        const raw = msg.mediaUrl || "";
+        if (!raw) {
+            setPhotoUrl("");
+            return;
+        }
+        if (raw.startsWith("asset://")) {
+            getChatImageFromIndexedDB(raw.slice(8))
+                .then(url => {
+                    if (!cancelled) setPhotoUrl(url || "");
+                })
+                .catch(() => {
+                    if (!cancelled) setPhotoUrl("");
+                });
+        } else {
+            setPhotoUrl(raw);
+        }
+        return () => {
+            cancelled = true;
+        };
+    }, [msg.mediaUrl]);
+
+    const createdLabel = useMemo(() => {
+        if (!share?.createdAt) return "";
+        const parsed = new Date(share.createdAt);
+        if (Number.isNaN(parsed.getTime())) return "";
+        return parsed.toLocaleString("zh-CN", {
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+        });
+    }, [share?.createdAt]);
+
+    return (
+        <article className="chat-moment-share-card">
+            <header>
+                <Aperture size={13} strokeWidth={1.8} />
+                <span>朋友圈</span>
+            </header>
+            <strong>{share?.authorName ? `${share.authorName}的动态` : "朋友圈动态"}</strong>
+            {share?.body && <p>{share.body}</p>}
+            {photoUrl ? (
+                <MediaImageWithPreview
+                    url={photoUrl}
+                    title=""
+                    filename={`moment-share-${msg.id}.png`}
+                />
+            ) : share?.photoDescription ? (
+                <p className="chat-moment-share-photo-description">{share.photoDescription}</p>
+            ) : null}
+            {share?.location && (
+                <small>
+                    <MapPin size={11} strokeWidth={1.8} />
+                    <span>{share.location}</span>
+                </small>
+            )}
+            {createdLabel && <time dateTime={share?.createdAt}>{createdLabel}</time>}
+        </article>
     );
 }
 

@@ -27,19 +27,19 @@ import {
 import { clearMusicCloudSyncData } from "@/lib/chat-engine";
 import MusicCommentsPage from "./music-comments";
 import MusicStudio from "./music-studio";
-import ListeningLibraryPanel from "./listening-library-panel";
+import ListeningLibrary from "./listening-library";
 import {
     loadMusicBg, saveMusicBg, clearMusicBg, fileToCompressedDataUrl, appBgStyle,
     MUSIC_BG_EVENT, type MusicBgConfig, type MusicPlayerBgMode,
 } from "@/lib/music-bg";
 
-type Props = { onClose: () => void };
+type Props = { onClose: () => void; headerAccessory?: ReactNode; initialTogether?: boolean; listeningSessionId?: string };
 type TabId = "overview" | "recommend" | "mine" | "search" | "local" | "studio" | "together";
 
-export default function MusicApp({ onClose }: Props) {
+export default function MusicApp({ onClose, headerAccessory, initialTogether = false, listeningSessionId }: Props) {
     const [tracks, setTracks] = useState<MusicTrack[]>([]);
     const [loading, setLoading] = useState(true);
-    const [tab, setTab] = useState<TabId>("overview");
+    const [tab, setTab] = useState<TabId>(initialTogether ? "together" : "overview");
     const [hasNetease, setHasNetease] = useState(false);
     const [showSettings, setShowSettings] = useState(false);
     const [showCssEditor, setShowCssEditor] = useState(false);
@@ -77,7 +77,7 @@ export default function MusicApp({ onClose }: Props) {
         loadAllTracks().then(t => { setTracks(t); setLoading(false); });
         const neteaseOk = isNeteaseConfigured();
         setHasNetease(neteaseOk);
-        if (neteaseOk) setTab("overview");
+        if (neteaseOk && !initialTogether) setTab("overview");
         setCustomCss(kvGet("music-custom-css") || "");
         // Load cached playlists immediately, then refresh from API
         if (neteaseOk) {
@@ -426,7 +426,7 @@ export default function MusicApp({ onClose }: Props) {
                 />
             )}
 
-            {tab === "together" && <ListeningLibraryPanel onToast={showMusicToast} />}
+            {tab === "together" && <ListeningLibrary heroActions={headerAccessory} heroSessionId={listeningSessionId} onToast={showMusicToast} />}
 
             {tab === "studio" && <MusicStudio />}
 
