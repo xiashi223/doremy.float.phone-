@@ -369,7 +369,7 @@ export default function ListeningLibraryPanel({ onToast }: { onToast?: (text: st
                             return (
                                 <div key={row.characterId} className={styles.rankRow}>
                                     <span className={styles.rankNum}>{row.rank}</span>
-                                    <ListeningAvatar avatar={char?.avatar} name={char?.name || row.characterId} size={34} />
+                                    <ListeningAvatar avatar={char?.avatar ?? undefined} name={char?.name || row.characterId} size={34} />
                                     <div className={styles.rankInfo}>
                                         <div className={styles.rankName}>{char?.name || "角色"}</div>
                                         <div className={styles.rankTime}>累计 {formatListeningTotal(row.milliseconds)}</div>
