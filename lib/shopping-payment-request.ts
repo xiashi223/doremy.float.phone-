@@ -1,5 +1,6 @@
+import { estimateShoppingDelivery } from "./shopping-delivery";
 import { loadShoppingState, saveShoppingState } from "./shopping-storage";
-import type { ShoppingOrder, ShoppingShippingEvent, ShoppingState } from "./shopping-types";
+import type { ShoppingAddressSnapshot, ShoppingMode, ShoppingOrder, ShoppingShippingEvent, ShoppingState } from "./shopping-types";
 
 export type ShoppingPaymentStatus =
   | "paid_by_user"
@@ -16,9 +17,6 @@ export type ShoppingPaymentRequestItem = {
 };
 
 type PaymentRequestOrderItem = Pick<ShoppingOrder["items"][number], "title" | "subtitle" | "detail" | "priceLabel" | "quantityLabel">;
-
-const DEFAULT_DELIVERY_MIN_MINUTES = 60;
-const DEFAULT_DELIVERY_MAX_MINUTES = 180;
 
 function cleanPaymentSegment(value: unknown): string {
   return String(value ?? "")
@@ -42,72 +40,24 @@ function parseShoppingQuantity(label?: string): number {
   return Number.isFinite(quantity) && quantity > 0 ? Math.round(quantity) : 1;
 }
 
-function formatShoppingDateTime(date: Date): string {
-  return date.toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function normalizeDeliveryMinutes(value: number, fallback: number): number {
-  if (!Number.isFinite(value)) return fallback;
-  return Math.min(10080, Math.max(1, Math.round(value)));
-}
-
-function normalizeDeliverySettings(settings: Pick<ShoppingState["settings"], "deliveryMinMinutes" | "deliveryMaxMinutes">) {
-  const min = normalizeDeliveryMinutes(settings.deliveryMinMinutes, DEFAULT_DELIVERY_MIN_MINUTES);
-  const max = normalizeDeliveryMinutes(settings.deliveryMaxMinutes, DEFAULT_DELIVERY_MAX_MINUTES);
-  return {
-    deliveryMinMinutes: Math.min(min, max),
-    deliveryMaxMinutes: Math.max(min, max),
-  };
-}
-
-function getStableShoppingHash(value: string): number {
-  let hash = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    hash = (hash * 31 + value.charCodeAt(index)) >>> 0;
-  }
-  return hash;
-}
-
-function pickShoppingDurationMinutes(orderId: string, minMinutes: number, maxMinutes: number): number {
-  const range = Math.max(0, maxMinutes - minMinutes);
-  if (range === 0) return minMinutes;
-  return minMinutes + (getStableShoppingHash(`${orderId}:delivery`) % (range + 1));
-}
-
-function addShoppingMinutes(date: Date, minutes: number): Date {
-  return new Date(date.getTime() + minutes * 60 * 1000);
-}
-
 export function buildShoppingShippingTimeline(
   orderId: string,
   orderedAt: Date,
   settings: ShoppingState["settings"],
+  options?: {
+    mode?: ShoppingMode;
+    mallRegionId?: string;
+    address?: ShoppingAddressSnapshot;
+  },
 ): ShoppingShippingEvent[] {
-  const deliverySettings = normalizeDeliverySettings(settings);
-  const totalMinutes = pickShoppingDurationMinutes(
+  return estimateShoppingDelivery({
     orderId,
-    deliverySettings.deliveryMinMinutes,
-    deliverySettings.deliveryMaxMinutes,
-  );
-  const shippedOffset = Math.max(1, Math.floor(totalMinutes * 0.18));
-  const deliveringOffset = Math.max(shippedOffset, Math.floor(totalMinutes * 0.55));
-  const timeline = [
-    { status: "ordered" as const, label: "已下单", date: orderedAt },
-    { status: "shipped" as const, label: "已发货", date: addShoppingMinutes(orderedAt, Math.min(shippedOffset, totalMinutes)) },
-    { status: "delivering" as const, label: "配送中", date: addShoppingMinutes(orderedAt, Math.min(deliveringOffset, totalMinutes)) },
-    { status: "delivered" as const, label: "已到货", date: addShoppingMinutes(orderedAt, totalMinutes) },
-  ];
-  return timeline.map(event => ({
-    status: event.status,
-    label: event.label,
-    timeLabel: formatShoppingDateTime(event.date),
-    timestamp: event.date.toISOString(),
-  }));
+    orderedAt,
+    settings,
+    mode: options?.mode,
+    mallRegionId: options?.mallRegionId,
+    address: options?.address,
+  }).timeline;
 }
 
 export function createShoppingPaymentRequestId(): string {
@@ -145,12 +95,14 @@ export function formatShoppingPaymentRequestHistory(input: {
   amountLabel?: string;
   items?: ShoppingPaymentRequestItem[];
   itemsText?: string;
+  note?: string;
 }): string {
   const amount = formatShoppingPaymentAmountForHistory(input.amount, input.amountLabel);
   const itemsText = input.items && input.items.length > 0
     ? formatShoppingPaymentRequestItems(input.items)
     : cleanPaymentItemsText(input.itemsText) || "商品";
-  return `[代付请求:${amount}:${itemsText}]`;
+  const notePart = input.note?.trim() ? `（留言：${cleanPaymentItemsText(input.note)}）` : "";
+  return `[代付请求:${amount}:${itemsText}]${notePart}`;
 }
 
 export function settleShoppingPaymentRequest(input: {
@@ -170,16 +122,26 @@ export function settleShoppingPaymentRequest(input: {
     if (!matches) return order;
 
     if (input.accepted) {
+      const estimate = estimateShoppingDelivery({
+        orderId: order.id,
+        orderedAt: now,
+        settings: state.settings,
+        mode: order.mode,
+        mallRegionId: order.regionId,
+        address: order.address,
+      });
       const paidOrder: ShoppingOrder = {
         ...order,
-        statusLabel: "待发货",
+        statusLabel: order.mode === "takeout" ? "等待出餐" : "待发货",
         paymentStatus: "paid_by_character",
         payerCharacterId: input.payerCharacterId || order.payerCharacterId,
         payerCharacterName: input.payerCharacterName || order.payerCharacterName,
         paymentCardLabel: input.payerCharacterName ? `${input.payerCharacterName}代付` : "TA代付",
         paidAt: now.toISOString(),
         characterPaidAt: now.toISOString(),
-        shippingTimeline: buildShoppingShippingTimeline(order.id, now, state.settings),
+        estimatedMinutes: estimate.totalMinutes,
+        isCrossBorder: estimate.isCrossBorder,
+        shippingTimeline: estimate.timeline,
       };
       updatedOrder = paidOrder;
       return paidOrder;
@@ -195,6 +157,23 @@ export function settleShoppingPaymentRequest(input: {
     return declinedOrder;
   });
 
+  if (!updatedOrder) return null;
+  saveShoppingState({ ...state, orders: nextOrders });
+  return updatedOrder;
+}
+
+export function cancelShoppingPaymentRequest(orderId: string): ShoppingOrder | null {
+  const state = loadShoppingState();
+  let updatedOrder: ShoppingOrder | null = null;
+  const nextOrders = state.orders.map(order => {
+    if (order.id !== orderId) return order;
+    updatedOrder = {
+      ...order,
+      statusLabel: "已取消代付",
+      paymentStatus: "payment_canceled",
+    };
+    return updatedOrder;
+  });
   if (!updatedOrder) return null;
   saveShoppingState({ ...state, orders: nextOrders });
   return updatedOrder;

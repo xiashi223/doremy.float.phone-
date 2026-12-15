@@ -38,6 +38,7 @@ import { renderUserNameMacro } from "./user-macro";
 import { loadChatOfflineProjectionEntries } from "./chat-offline-storage";
 import { loadCheckPhoneProjectionEntries } from "./checkphone-storage";
 import { formatShoppingPaymentRequestHistory } from "./shopping-payment-request";
+import { loadShoppingProjectionEntries } from "./shopping-delivery";
 import { loadCustomAppTimelineEntries } from "./custom-app-storage";
 import {
     canCharacterSeeMomentPost,
@@ -1002,6 +1003,18 @@ export function loadNativeTimeline(
         });
     }
 
+    // 购物/外卖惊喜送达防剧透投影：仅在包裹/外卖送达后才写入角色短期记忆。
+    for (const shopEntry of loadShoppingProjectionEntries(characterId, { afterTimestamp: options?.afterTimestamp, userName })) {
+        entries.push({
+            id: shopEntry.id,
+            sourceApp: "chat",
+            sourceDetail: "system",
+            authorType: shopEntry.authorType,
+            timestamp: shopEntry.timestamp,
+            content: shopEntry.content,
+        });
+    }
+
     // 独立 SMS 轻桥接：仅暴露角色已知号码与已观察到的短信状态，绝不剧透未识破的虚拟小号。
     for (const smsEntry of loadSmsProjectionEntries(characterId, { afterTimestamp: options?.afterTimestamp, userName, charName: characterName })) {
         entries.push({
@@ -1471,7 +1484,8 @@ export function prepareShortTermContext(
     }
 
     const unifiedRecentItems: UnifiedRecentItem[] = [];
-    for (let i = startIdx; i < pool.length; i++) {
+    for (let i = 0; i < pool.length; i++) {
+        if (droppedPoolIndices.has(i)) continue;
         const item = pool[i];
         if (item.kind === "entry") {
             const meta = entryMeta.get(item.entryId);

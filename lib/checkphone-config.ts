@@ -260,6 +260,8 @@ export type CheckPhoneShoppingStats = {
   savedCount: number;
 };
 
+export type CheckPhoneShoppingMode = "mall" | "takeout";
+
 export type CheckPhoneShoppingProduct = {
   id: string;
   title: string;
@@ -270,6 +272,10 @@ export type CheckPhoneShoppingProduct = {
   detail: string;
   previewIcon: string;
   tone: CheckPhoneShoppingTone;
+  mode?: CheckPhoneShoppingMode;
+  regionId?: string;
+  deliveryFeeLabel?: string;
+  etaLabel?: string;
 };
 
 export type CheckPhoneShoppingCartItem = CheckPhoneShoppingProduct & {
@@ -297,6 +303,29 @@ export type CheckPhoneShoppingShippingEvent = {
   timestamp: string;
 };
 
+export type CheckPhoneShoppingAddressSnapshot = {
+  id?: string;
+  label: string;
+  recipientName: string;
+  phone?: string;
+  regionId?: string;
+  regionName?: string;
+  detail: string;
+  ownerType: "user" | "character";
+  characterId?: string;
+};
+
+export type CheckPhoneShoppingSurpriseMeta = {
+  enabled: boolean;
+  targetCharacterId: string;
+  targetCharacterName: string;
+  anonymous?: boolean;
+  giftMessage?: string;
+  autoNotifyChat?: boolean;
+  deliveredNotifiedAt?: string;
+  chatMessageId?: string;
+};
+
 export type CheckPhoneShoppingOrder = {
   id: string;
   statusLabel: string;
@@ -307,12 +336,21 @@ export type CheckPhoneShoppingOrder = {
   note: string;
   items: CheckPhoneShoppingOrderItem[];
   shippingTimeline?: CheckPhoneShoppingShippingEvent[];
+  mode?: CheckPhoneShoppingMode;
+  regionId?: string;
+  regionName?: string;
+  currencySymbol?: string;
+  estimatedMinutes?: number;
+  isCrossBorder?: boolean;
+  address?: CheckPhoneShoppingAddressSnapshot;
+  surprise?: CheckPhoneShoppingSurpriseMeta;
   paymentCardId?: string;
   paymentCardLabel?: string;
   paymentTransactionId?: string;
   paidAt?: string;
   paymentStatus?: "paid_by_user" | "payment_requested" | "paid_by_character" | "payment_declined" | "payment_canceled";
   paymentRequestId?: string;
+  paymentRequestNote?: string;
   payerCharacterId?: string;
   payerCharacterName?: string;
   paymentRequestedAt?: string;

@@ -5,6 +5,7 @@ import { Component, memo, useCallback, useEffect, useInsertionEffect, useLayoutE
 import { updateStatusBarTone } from "@/lib/bg-tone";
 import { loadDeviceCompatibilitySettings } from "@/lib/device-compatibility";
 import { startDiaryEntryTimerService, stopDiaryEntryTimerService } from "@/lib/diary-entry-timer-service";
+import { startShoppingDeliveryService, stopShoppingDeliveryService } from "@/lib/shopping-delivery";
 import { startFollowUpService, stopFollowUpService } from "@/lib/follow-up-service";
 import { startJointFundScheduler } from "@/lib/economy/joint-fund-scheduler";
 import { startCharacterIncomeScheduler } from "@/lib/economy/character-income";
@@ -2267,6 +2268,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       const stopLifeScheduleScheduler = installLifeScheduleProactiveScheduler();
       cleanupLifeScheduleScheduler = stopLifeScheduleScheduler;
       startDiaryEntryTimerService();
+      startShoppingDeliveryService();
       cleanupJointFundScheduler = startJointFundScheduler();
       cleanupCharacterIncomeScheduler = startCharacterIncomeScheduler();
       const stopWeixinCloudRealtimeSync = startWeixinCloudRealtimeSync();
@@ -2293,6 +2295,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
         cleanupCharacterIncomeScheduler?.();
         cleanupCharacterIncomeScheduler = null;
         stopDiaryEntryTimerService();
+        stopShoppingDeliveryService();
       }
       bgTimerCleanup();
     };
