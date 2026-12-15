@@ -4,49 +4,81 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent }
 import {
   AlertCircle,
   Check,
-  ChevronDown,
   ChevronLeft,
+  Clock,
   CreditCard,
+  Gift,
+  Globe,
   Heart,
   HeartHandshake,
   Home,
+  MapPin,
   Minus,
   MoreHorizontal,
+  Package,
   Plus,
   RefreshCw,
   Search,
   ShoppingCart,
+  Sparkles,
   Star,
   Trash2,
   Truck,
+  UtensilsCrossed,
   WalletCards,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 
 import { CheckPhoneBilingualText, normalizeCheckPhoneText } from "@/components/checkphone/checkphone-bilingual-text";
 import { CheckPhoneDebugErrorCard } from "@/components/checkphone/checkphone-debug-error-card";
 import { BlackMarketApp } from "@/components/shopping/black-market-app";
+import { ShoppingAddressModal } from "@/components/shopping/shopping-address-modal";
+import { ShoppingSettingsModal } from "@/components/shopping/shopping-settings-modal";
 import { ConfirmDialog } from "@/components/ui";
 import { splitBilingualText } from "@/lib/bilingual-text";
 import { loadCharacters } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
 import { createOrGetSession, pushChatMessage } from "@/lib/chat-storage";
 import {
-  DEFAULT_SHOPPING_REFRESH_PROMPT,
-  DEFAULT_SHOPPING_SEARCH_PROMPT,
+  checkPendingSurpriseDeliveries,
+  estimateShoppingDelivery,
+  formatDurationLabel,
+  markShoppingOrderDeliveredNow,
+  notifySurpriseOrderNow,
+  resolveOrderShipping,
+} from "@/lib/shopping-delivery";
+import {
   generateShoppingCatalog,
+  generateShoppingCategoryItems,
   generateShoppingSearchResults,
-  SHOPPING_RECOMMENDATION_CATEGORIES,
+  resolveShoppingRegion,
+  SHOPPING_REGIONS,
 } from "@/lib/shopping-engine";
 import {
   buildShoppingPaymentRequestItems,
+  cancelShoppingPaymentRequest,
   createShoppingPaymentRequestId,
   formatShoppingPaymentAmountForHistory,
   formatShoppingPaymentRequestItems,
   type ShoppingPaymentStatus,
 } from "@/lib/shopping-payment-request";
 import { createDefaultShoppingState, loadShoppingState, saveShoppingState, SHOPPING_STATE_UPDATED_EVENT } from "@/lib/shopping-storage";
-import type { ShoppingCartItem, ShoppingCategory, ShoppingOrder, ShoppingProduct, ShoppingShippingEvent, ShoppingState } from "@/lib/shopping-types";
+import type {
+  ShoppingAddress,
+  ShoppingAddressSnapshot,
+  ShoppingCartItem,
+  ShoppingCategory,
+  ShoppingCategoryConfig,
+  ShoppingMode,
+  ShoppingOrder,
+  ShoppingProduct,
+  ShoppingRegionConfig,
+  ShoppingRegionId,
+  ShoppingSettings,
+  ShoppingState,
+  ShoppingSurpriseMeta,
+} from "@/lib/shopping-types";
 import {
   formatWalletAmount,
   getWalletBalance,
@@ -78,28 +110,9 @@ type ShoppingTranslationPreview = {
   translated: string;
 };
 
-type ShoppingPromptTab = "refresh" | "search";
-type ShoppingSettingsTab = "prompts" | "shipping";
-
-type ShoppingPromptDrafts = {
-  refreshPrompt: string;
-  searchPrompt: string;
-  deliveryMinMinutes: number;
-  deliveryMaxMinutes: number;
-};
-
 type ShoppingCartFeedback = {
   id: number;
 };
-
-type ResolvedShoppingShipping = {
-  statusLabel: string;
-  currentStage?: ShoppingShippingEvent["status"];
-  timeline: ShoppingShippingEvent[];
-};
-
-const DEFAULT_DELIVERY_MIN_MINUTES = 60;
-const DEFAULT_DELIVERY_MAX_MINUTES = 180;
 
 const SHOPPING_TABS: Array<{ id: ShoppingTabId; label: string; icon: LucideIcon }> = [
   { id: "home", label: "Home", icon: Home },
@@ -119,7 +132,7 @@ function isShoppingSectionSearchTab(tab: ShoppingTabId): tab is ShoppingSectionS
 }
 
 function parseShoppingAmount(label: string): number {
-  const match = label.replace(/[¥￥元,\s]/g, "").match(/-?\d+(?:\.\d+)?/);
+  const match = label.replace(/[¥￥$£€₩元,\s]/g, "").match(/-?\d+(?:\.\d+)?/);
   const amount = match ? Number(match[0]) : 0;
   return Number.isFinite(amount) ? amount : 0;
 }
@@ -131,9 +144,24 @@ function parseShoppingQuantity(label?: string): number {
   return Number.isFinite(quantity) && quantity >= 0 ? Math.round(quantity) : 1;
 }
 
-function formatShoppingAmount(amount: number): string {
+function formatShoppingAmount(amount: number, currencySymbol = "¥"): string {
   const safeAmount = Number.isFinite(amount) ? Math.max(0, amount) : 0;
-  return `¥${Number.isInteger(safeAmount) ? safeAmount : safeAmount.toFixed(2).replace(/\.00$/, "")}`;
+  return `${currencySymbol}${Number.isInteger(safeAmount) ? safeAmount : safeAmount.toFixed(2).replace(/\.00$/, "")}`;
+}
+
+function addressToSnapshot(addr?: ShoppingAddress | null): ShoppingAddressSnapshot | undefined {
+  if (!addr) return undefined;
+  return {
+    id: addr.id,
+    label: addr.label,
+    recipientName: addr.recipientName,
+    phone: addr.phone || undefined,
+    regionId: addr.regionId,
+    regionName: addr.regionName,
+    detail: addr.detail,
+    ownerType: addr.ownerType,
+    characterId: addr.characterId,
+  };
 }
 
 function formatShoppingDateTime(date: Date): string {
@@ -158,10 +186,7 @@ function getStableShoppingHash(value: string): number {
   return hash;
 }
 
-function normalizeDeliveryMinutes(value: number, fallback: number): number {
-  if (!Number.isFinite(value)) return fallback;
-  return Math.min(10080, Math.max(1, Math.round(value)));
-}
+// 物流与送达计算已统一迁移至 lib/shopping-delivery.ts
 
 function normalizeShoppingSearchValue(value: string): string {
   return normalizeCheckPhoneText(value).trim().toLowerCase();
@@ -221,65 +246,7 @@ function orderMatchesSearch(order: ShoppingOrder, normalizedQuery: string, nowMs
   ], normalizedQuery);
 }
 
-function normalizeDeliverySettings(settings: Pick<ShoppingState["settings"], "deliveryMinMinutes" | "deliveryMaxMinutes">) {
-  const min = normalizeDeliveryMinutes(settings.deliveryMinMinutes, DEFAULT_DELIVERY_MIN_MINUTES);
-  const max = normalizeDeliveryMinutes(settings.deliveryMaxMinutes, DEFAULT_DELIVERY_MAX_MINUTES);
-  return {
-    deliveryMinMinutes: Math.min(min, max),
-    deliveryMaxMinutes: Math.max(min, max),
-  };
-}
-
-function pickShoppingDurationMinutes(orderId: string, minMinutes: number, maxMinutes: number): number {
-  const range = Math.max(0, maxMinutes - minMinutes);
-  if (range === 0) return minMinutes;
-  return minMinutes + (getStableShoppingHash(`${orderId}:delivery`) % (range + 1));
-}
-
-function addShoppingMinutes(date: Date, minutes: number): Date {
-  return new Date(date.getTime() + minutes * 60 * 1000);
-}
-
-function buildShippingTimeline(orderId: string, orderedAt: Date, settings: ShoppingState["settings"]): ShoppingShippingEvent[] {
-  const deliverySettings = normalizeDeliverySettings(settings);
-  const totalMinutes = pickShoppingDurationMinutes(
-    orderId,
-    deliverySettings.deliveryMinMinutes,
-    deliverySettings.deliveryMaxMinutes,
-  );
-  const shippedOffset = Math.max(1, Math.floor(totalMinutes * 0.18));
-  const deliveringOffset = Math.max(shippedOffset, Math.floor(totalMinutes * 0.55));
-  const timeline = [
-    { status: "ordered" as const, label: "已下单", date: orderedAt },
-    { status: "shipped" as const, label: "已发货", date: addShoppingMinutes(orderedAt, Math.min(shippedOffset, totalMinutes)) },
-    { status: "delivering" as const, label: "配送中", date: addShoppingMinutes(orderedAt, Math.min(deliveringOffset, totalMinutes)) },
-    { status: "delivered" as const, label: "已到货", date: addShoppingMinutes(orderedAt, totalMinutes) },
-  ];
-  return timeline.map(event => ({
-    status: event.status,
-    label: event.label,
-    timeLabel: formatShoppingDateTime(event.date),
-    timestamp: event.date.toISOString(),
-  }));
-}
-
-function resolveOrderShipping(order: ShoppingOrder, nowMs: number): ResolvedShoppingShipping {
-  const timeline = Array.isArray(order.shippingTimeline) ? order.shippingTimeline : [];
-  if (timeline.length === 0) {
-    return { statusLabel: order.statusLabel, timeline: [] };
-  }
-  const reached = timeline
-    .filter(event => !Number.isNaN(new Date(event.timestamp).getTime()) && new Date(event.timestamp).getTime() <= nowMs)
-    .slice(-1)[0];
-  if (!reached || reached.status === "ordered") {
-    return { statusLabel: "待发货", currentStage: "ordered", timeline };
-  }
-  return {
-    statusLabel: reached.label,
-    currentStage: reached.status,
-    timeline,
-  };
-}
+// 统一使用 lib/shopping-delivery.ts 中的 estimateShoppingDelivery / resolveOrderShipping
 
 function getShoppingRating(product: ShoppingProductDetail): string {
   const seed = `${product.title}:${product.merchantLabel}:${product.priceLabel}`;
@@ -304,6 +271,10 @@ function toProductDetail(
     detail: item.detail,
     previewIcon: item.previewIcon,
     tone: item.tone,
+    mode: "mode" in item ? item.mode : undefined,
+    regionId: "regionId" in item ? item.regionId : undefined,
+    deliveryFeeLabel: "deliveryFeeLabel" in item ? item.deliveryFeeLabel : undefined,
+    etaLabel: "etaLabel" in item ? item.etaLabel : undefined,
     quantityLabel: "quantityLabel" in item ? item.quantityLabel : defaults?.quantityLabel,
     detailLabel: defaults?.detailLabel ?? "Description",
   };
@@ -320,6 +291,10 @@ function baseProduct(product: ShoppingProductDetail | ShoppingProduct): Shopping
     detail: product.detail,
     previewIcon: product.previewIcon,
     tone: product.tone,
+    mode: product.mode,
+    regionId: product.regionId,
+    deliveryFeeLabel: product.deliveryFeeLabel,
+    etaLabel: product.etaLabel,
   };
 }
 
@@ -350,11 +325,16 @@ function buildOrderFromCart(
   totalLabel: string,
   settings: ShoppingState["settings"],
   options: {
+    mode?: ShoppingMode;
+    region?: ShoppingRegionConfig;
+    address?: ShoppingAddressSnapshot;
+    surprise?: ShoppingSurpriseMeta;
     statusLabel?: string;
     note?: string;
     skipShipping?: boolean;
     paymentStatus?: ShoppingPaymentStatus;
     paymentRequestId?: string;
+    paymentRequestNote?: string;
     payerCharacterId?: string;
     payerCharacterName?: string;
     paymentRequestedAt?: string;
@@ -362,20 +342,41 @@ function buildOrderFromCart(
 ): ShoppingOrder {
   const now = new Date();
   const id = `shop_order_${now.getTime()}_${Math.random().toString(36).slice(2, 7)}`;
+  const mode: ShoppingMode = options.mode ?? (cartItems.every(item => item.mode === "takeout") ? "takeout" : "mall");
+  const region = options.region ?? resolveShoppingRegion(settings.activeRegionId, settings.customRegionName, settings.customCurrencySymbol);
   const summaryTitles = cartItems.slice(0, 3).map(item => normalizeCheckPhoneText(item.title));
   const summary = summaryTitles.join("、") + (cartItems.length > 3 ? ` 等 ${cartItems.length} 件商品` : "");
-  const merchantLabel = cartItems.length === 1 ? cartItems[0]?.merchantLabel ?? "SHOP" : `${cartItems.length} 件商品`;
+  const merchantLabel = cartItems.length === 1 ? cartItems[0]?.merchantLabel ?? (mode === "takeout" ? "外卖门店" : "SHOP") : `${cartItems.length} 件商品`;
+  const estimate = options.skipShipping
+    ? null
+    : estimateShoppingDelivery({
+        orderId: id,
+        orderedAt: now,
+        settings,
+        mode,
+        mallRegionId: region.id,
+        address: options.address,
+      });
   return {
     id,
-    statusLabel: options.statusLabel ?? "待发货",
+    statusLabel: options.statusLabel ?? (mode === "takeout" ? "等待出餐" : "待发货"),
     timeLabel: formatShoppingDateTime(now),
     totalLabel,
     merchantLabel,
     summary,
-    note: options.note ?? `已结算购物车中的 ${cartItems.length} 件商品。`,
-    shippingTimeline: options.skipShipping ? [] : buildShippingTimeline(id, now, settings),
+    note: options.note ?? `已结算购物车中的 ${cartItems.length} 件${mode === "takeout" ? "外卖餐品" : "商品"}。`,
+    shippingTimeline: estimate ? estimate.timeline : [],
+    mode,
+    regionId: region.id,
+    regionName: region.name,
+    currencySymbol: region.currencySymbol,
+    estimatedMinutes: estimate?.totalMinutes,
+    isCrossBorder: estimate?.isCrossBorder,
+    address: options.address,
+    surprise: options.surprise,
     paymentStatus: options.paymentStatus,
     paymentRequestId: options.paymentRequestId,
+    paymentRequestNote: options.paymentRequestNote,
     payerCharacterId: options.payerCharacterId,
     payerCharacterName: options.payerCharacterName,
     paymentRequestedAt: options.paymentRequestedAt,
@@ -396,7 +397,8 @@ function buildOrderFromCart(
 export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: ShoppingAppProps) {
   const [state, setState] = useState<ShoppingState>(() => createDefaultShoppingState());
   const [loaded, setLoaded] = useState(false);
-  const [loadingTask, setLoadingTask] = useState<"refresh" | "search" | null>(null);
+  const [loadingTask, setLoadingTask] = useState<"refresh" | "search" | "category" | null>(null);
+  const [refreshingCategoryId, setRefreshingCategoryId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [debugRawOutput, setDebugRawOutput] = useState<string | null>(null);
   const [selectedTab, setSelectedTab] = useState<ShoppingTabId>("home");
@@ -405,14 +407,17 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
   const [translationPreview, setTranslationPreview] = useState<ShoppingTranslationPreview | null>(null);
   const [promptOpen, setPromptOpen] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<ShoppingSettingsTab>("prompts");
-  const [expandedPrompts, setExpandedPrompts] = useState<Set<ShoppingPromptTab>>(new Set());
-  const [promptDrafts, setPromptDrafts] = useState<ShoppingPromptDrafts>({
-    refreshPrompt: DEFAULT_SHOPPING_REFRESH_PROMPT,
-    searchPrompt: DEFAULT_SHOPPING_SEARCH_PROMPT,
-    deliveryMinMinutes: DEFAULT_DELIVERY_MIN_MINUTES,
-    deliveryMaxMinutes: DEFAULT_DELIVERY_MAX_MINUTES,
-  });
+  const [addressBookOpen, setAddressBookOpen] = useState(false);
+  const [regionPickerOpen, setRegionPickerOpen] = useState(false);
+  const [selectedAddressId, setSelectedAddressId] = useState<string>("");
+  const [surpriseEnabled, setSurpriseEnabled] = useState(false);
+  const [surpriseAnonymous, setSurpriseAnonymous] = useState(false);
+  const [surpriseMessage, setSurpriseMessage] = useState("");
+  const [surpriseAutoNotify, setSurpriseAutoNotify] = useState(true);
+  const [paymentRequestNote, setPaymentRequestNote] = useState("");
+  const [pendingOrderForCheckout, setPendingOrderForCheckout] = useState<ShoppingOrder | null>(null);
+  const [pendingOrderForPaymentReq, setPendingOrderForPaymentReq] = useState<ShoppingOrder | null>(null);
+  const [characters, setCharacters] = useState<Character[]>(() => (typeof window !== "undefined" ? loadCharacters() : []));
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [searchInput, setSearchInput] = useState("");
   const [sectionSearchInputs, setSectionSearchInputs] = useState<Record<ShoppingSectionSearchTabId, string>>({
@@ -444,14 +449,13 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
   const wasVisibleRef = useRef(visible);
 
   useEffect(() => {
+    checkPendingSurpriseDeliveries();
     const loadedState = loadShoppingState();
     setState(loadedState);
-    setPromptDrafts({
-      refreshPrompt: loadedState.settings.refreshPrompt,
-      searchPrompt: loadedState.settings.searchPrompt,
-      deliveryMinMinutes: loadedState.settings.deliveryMinMinutes,
-      deliveryMaxMinutes: loadedState.settings.deliveryMaxMinutes,
-    });
+    const defaultAddr = loadedState.addresses.find(a => a.isDefault) ?? loadedState.addresses[0];
+    setSelectedAddressId(defaultAddr?.id ?? "");
+    setSurpriseAutoNotify(loadedState.settings.enableSurpriseAutoNotify);
+    setCharacters(loadCharacters());
     setSearchInput("");
     setLoaded(true);
   }, []);
@@ -459,6 +463,8 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
   useEffect(() => {
     if (visible && !wasVisibleRef.current) {
       setSearchInput("");
+      setCharacters(loadCharacters());
+      checkPendingSurpriseDeliveries();
     }
     wasVisibleRef.current = visible;
   }, [visible]);
@@ -509,8 +515,13 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
 
   useEffect(() => {
     if (state.orders.length === 0) return;
-    setNowTick(Date.now());
-    const timer = window.setInterval(() => setNowTick(Date.now()), 30000);
+    const tick = () => {
+      const now = Date.now();
+      setNowTick(now);
+      checkPendingSurpriseDeliveries(now);
+    };
+    tick();
+    const timer = window.setInterval(tick, 30000);
     return () => window.clearInterval(timer);
   }, [state.orders.length]);
 
@@ -575,27 +586,75 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
         })(),
     [selectedPaymentSourceId, walletState, usableFamilyCards, familyCardIssuerNames],
   );
-  const selectedPaymentSourceCanPay = Boolean(selectedPaymentSource && selectedPaymentSource.balance >= cartTotals.totalPayment);
+  const activeMode: ShoppingMode = state.settings.activeMode;
+  const activeRegion = useMemo(
+    () => resolveShoppingRegion(state.settings.activeRegionId, state.settings.customRegionName, state.settings.customCurrencySymbol),
+    [state.settings.activeRegionId, state.settings.customRegionName, state.settings.customCurrencySymbol],
+  );
+  const activeCategoryConfigs: ShoppingCategoryConfig[] = activeMode === "takeout"
+    ? state.settings.takeoutCategories
+    : state.settings.mallCategories;
+  const activeCatalog = activeMode === "takeout" ? state.takeoutCatalog : state.catalog;
+  const activeSearchResult = activeMode === "takeout" ? state.takeoutSearchResult : state.searchResult;
+
+  const selectedAddress = useMemo(() => {
+    if (state.addresses.length === 0) return null;
+    return state.addresses.find(addr => addr.id === selectedAddressId)
+      ?? state.addresses.find(addr => addr.isDefault)
+      ?? state.addresses[0]
+      ?? null;
+  }, [selectedAddressId, state.addresses]);
+
+  const cartOrderMode: ShoppingMode = useMemo(() => {
+    if (state.cartItems.length === 0) return activeMode;
+    const takeoutCount = state.cartItems.filter(item => item.mode === "takeout").length;
+    return takeoutCount > state.cartItems.length / 2 ? "takeout" : "mall";
+  }, [activeMode, state.cartItems]);
+
+  const cartDeliveryPreview = useMemo(() => {
+    return estimateShoppingDelivery({
+      orderId: `preview_${cartOrderMode}_${activeRegion.id}_${selectedAddress?.id ?? "none"}`,
+      orderedAt: new Date(nowTick),
+      settings: state.settings,
+      mode: cartOrderMode,
+      mallRegionId: activeRegion.id,
+      address: addressToSnapshot(selectedAddress),
+    });
+  }, [activeRegion.id, cartOrderMode, nowTick, selectedAddress, state.settings]);
+
+  const checkoutPayableAmount = pendingOrderForCheckout
+    ? parseShoppingAmount(pendingOrderForCheckout.totalLabel)
+    : cartTotals.totalPayment;
+  const checkoutCurrencySymbol = pendingOrderForCheckout?.currencySymbol || activeRegion.currencySymbol;
+  const selectedPaymentSourceCanPay = Boolean(selectedPaymentSource && selectedPaymentSource.balance >= checkoutPayableAmount);
 
   const savedIds = useMemo(() => new Set(state.savedItems.map(item => item.id)), [state.savedItems]);
   const cartIds = useMemo(() => new Set(state.cartItems.map(item => item.id)), [state.cartItems]);
   const loading = loadingTask !== null;
-  const loadingLabel = loadingTask === "search" ? "正在搜索新物品" : "正在刷新商品";
-  const catalogCategories: ShoppingCategory[] = state.catalog.categories.length > 0
-    ? state.catalog.categories
-    : state.catalog.recommendations.length > 0
-      ? [{ id: "featured", title: "精选推荐", subtitle: "为你推荐", items: state.catalog.recommendations }]
+  const loadingLabel = loadingTask === "search"
+    ? (activeMode === "takeout" ? "正在搜索附近外卖" : "正在搜索新物品")
+    : loadingTask === "category"
+      ? "正在局部刷新分类"
+      : (activeMode === "takeout" ? "正在刷新外卖频道" : "正在刷新商城推荐");
+  const catalogCategories: ShoppingCategory[] = activeCatalog.categories.length > 0
+    ? activeCatalog.categories
+    : activeCatalog.recommendations.length > 0
+      ? [{ id: "featured", title: "精选推荐", subtitle: "为你推荐", items: activeCatalog.recommendations }]
       : [];
   const visibleCatalogCategories = selectedCategoryId === "all"
     ? catalogCategories
     : catalogCategories.filter(category => category.id === selectedCategoryId || category.title === selectedCategoryId);
-  const searchResultProducts = state.searchResult?.items ?? [];
+  const selectedCategoryConfig = useMemo(
+    () => activeCategoryConfigs.find(category => category.id === selectedCategoryId || category.title === selectedCategoryId) ?? null,
+    [activeCategoryConfigs, selectedCategoryId],
+  );
+  const searchResultProducts = activeSearchResult?.items ?? [];
   const allCatalogProducts = mergeShoppingProducts(searchResultProducts, catalogCategories.flatMap(category => category.items));
   const normalizedHomeSearchQuery = normalizeShoppingSearchValue(searchInput);
   const filteredAllCatalogProducts = normalizedHomeSearchQuery
     ? allCatalogProducts.filter(item => productMatchesSearch(item, normalizedHomeSearchQuery))
     : allCatalogProducts;
-  const hasSearchResults = Boolean(state.searchResult?.items.length);
+  const hasSearchResults = Boolean(activeSearchResult?.items.length);
   const hasVisibleSearchResults = selectedCategoryId === "search" && hasSearchResults;
   const hasVisibleHomeProducts = selectedCategoryId === "all"
     ? filteredAllCatalogProducts.length > 0
@@ -604,22 +663,22 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
   const selectedCategoryLabel = selectedCategoryId === "all"
     ? "全部"
     : selectedCategoryId === "search"
-      ? `搜索：${state.searchResult?.query ?? ""}`
-      : SHOPPING_RECOMMENDATION_CATEGORIES.find(category => category.id === selectedCategoryId)?.title ?? "该分类";
+      ? `搜索：${activeSearchResult?.query ?? ""}`
+      : selectedCategoryConfig?.title ?? "该分类";
   const emptyHomeTitle = selectedCategoryId === "all"
     ? normalizedHomeSearchQuery
-      ? `暂无“${searchInput.trim()}”相关已有商品`
-      : "暂无商品内容"
+      ? `暂无“${searchInput.trim()}”相关已有${activeMode === "takeout" ? "外卖" : "商品"}`
+      : activeMode === "takeout" ? "暂无外卖餐品" : "暂无商品内容"
     : selectedCategoryId === "search"
-      ? `暂无“${state.searchResult?.query ?? searchInput.trim()}”相关商品`
-      : `暂无${selectedCategoryLabel}商品`;
+      ? `暂无“${activeSearchResult?.query ?? searchInput.trim()}”相关结果`
+      : `暂无「${selectedCategoryLabel}」商品`;
   const emptyHomeHint = selectedCategoryId === "search"
     ? "可换个关键词搜索，或点刷新生成分类推荐"
     : selectedCategoryId === "all"
       ? normalizedHomeSearchQuery
-        ? "可点击搜索新物品生成相关商品，或换个关键词"
-        : "可搜索商品，或点刷新生成分类推荐"
-      : "可切回全部，或点刷新生成分类推荐";
+        ? "可点击搜索生成相关商品，或换个关键词"
+        : activeMode === "takeout" ? "可搜奶茶、烧烤，或点右下角刷新外卖频道" : "可搜索商品，或点右下角刷新分类推荐"
+      : "可直接点击上方「仅刷新本分类」局部生成该分类商品";
   const activeOrderShipping = activeOrder ? resolveOrderShipping(activeOrder, nowTick) : null;
   const normalizedCartSearchQuery = normalizeShoppingSearchValue(sectionSearchInputs.cart);
   const normalizedOrderSearchQuery = normalizeShoppingSearchValue(sectionSearchInputs.orders);
@@ -669,18 +728,41 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
     setSelectedTab(tabId);
   }
 
+  function switchMode(nextMode: ShoppingMode) {
+    if (nextMode === activeMode) return;
+    persist(current => ({
+      ...current,
+      settings: { ...current.settings, activeMode: nextMode },
+    }));
+    setSelectedCategoryId("all");
+    setSearchInput("");
+    setError(null);
+  }
+
+  function switchRegion(nextRegionId: ShoppingRegionId) {
+    persist(current => ({
+      ...current,
+      settings: { ...current.settings, activeRegionId: nextRegionId },
+    }));
+    setRegionPickerOpen(false);
+  }
+
   async function handleRefresh() {
     if (loading) return;
     setLoadingTask("refresh");
     setError(null);
     setDebugRawOutput(null);
-    const result = await generateShoppingCatalog(state.settings.refreshPrompt);
+    const prompt = activeMode === "takeout" ? state.settings.takeoutRefreshPrompt : state.settings.refreshPrompt;
+    const result = await generateShoppingCatalog(prompt, {
+      mode: activeMode,
+      region: activeRegion,
+      categories: activeCategoryConfigs,
+    });
     if (result.catalog) {
-      persist(current => ({
-        ...current,
-        catalog: result.catalog!,
-        generatedAt: new Date().toISOString(),
-      }));
+      const nowIso = new Date().toISOString();
+      persist(current => activeMode === "takeout"
+        ? { ...current, takeoutCatalog: result.catalog!, takeoutGeneratedAt: nowIso }
+        : { ...current, catalog: result.catalog!, generatedAt: nowIso });
       setSelectedProduct(null);
       setSelectedOrderId(null);
       setTranslationPreview(null);
@@ -688,6 +770,40 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
     setError(result.error ?? null);
     setDebugRawOutput(result.rawOutput ?? null);
     setLoadingTask(null);
+    setLoaded(true);
+  }
+
+  async function handleRefreshSingleCategory(categoryConfig: ShoppingCategoryConfig) {
+    if (loading) return;
+    setLoadingTask("category");
+    setRefreshingCategoryId(categoryConfig.id);
+    setError(null);
+    setDebugRawOutput(null);
+    const result = await generateShoppingCategoryItems(categoryConfig, {
+      mode: activeMode,
+      region: activeRegion,
+    });
+    if (result.category) {
+      const updatedCat = result.category;
+      persist(current => {
+        const targetCatalog = activeMode === "takeout" ? current.takeoutCatalog : current.catalog;
+        const exists = targetCatalog.categories.some(c => c.id === updatedCat.id || c.title === updatedCat.title);
+        const nextCategories = exists
+          ? targetCatalog.categories.map(c => (c.id === updatedCat.id || c.title === updatedCat.title ? updatedCat : c))
+          : [...targetCatalog.categories, updatedCat];
+        const nextCatalog = {
+          categories: nextCategories,
+          recommendations: nextCategories.flatMap(c => c.items),
+        };
+        return activeMode === "takeout"
+          ? { ...current, takeoutCatalog: nextCatalog }
+          : { ...current, catalog: nextCatalog };
+      });
+    }
+    setError(result.error ?? null);
+    setDebugRawOutput(result.rawOutput ?? null);
+    setLoadingTask(null);
+    setRefreshingCategoryId(null);
     setLoaded(true);
   }
 
@@ -715,19 +831,23 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
     event?.preventDefault();
     const query = searchInput.trim();
     if (!query || loading || blackMarketTransition) return;
-    if (isBlackMarketSearchTrigger(query)) {
+    if (activeMode === "mall" && isBlackMarketSearchTrigger(query)) {
       enterBlackMarketFromSearch();
       return;
     }
     setLoadingTask("search");
     setError(null);
     setDebugRawOutput(null);
-    const result = await generateShoppingSearchResults(query, state.settings.searchPrompt);
+    const prompt = activeMode === "takeout" ? state.settings.takeoutSearchPrompt : state.settings.searchPrompt;
+    const result = await generateShoppingSearchResults(query, prompt, {
+      mode: activeMode,
+      region: activeRegion,
+      categories: activeCategoryConfigs,
+    });
     if (result.result) {
-      persist(current => ({
-        ...current,
-        searchResult: result.result!,
-      }));
+      persist(current => activeMode === "takeout"
+        ? { ...current, takeoutSearchResult: result.result! }
+        : { ...current, searchResult: result.result! });
       setSelectedCategoryId("search");
       setSelectedProduct(null);
       setSelectedOrderId(null);
@@ -739,23 +859,32 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
     setLoaded(true);
   }
 
-  function handleSavePrompt() {
-    const deliverySettings = normalizeDeliverySettings(promptDrafts);
+  function handleSaveSettings(nextSettings: ShoppingSettings) {
     persist(current => ({
       ...current,
-      settings: {
-        ...current.settings,
-        refreshPrompt: promptDrafts.refreshPrompt.trim() || DEFAULT_SHOPPING_REFRESH_PROMPT,
-        searchPrompt: promptDrafts.searchPrompt.trim() || DEFAULT_SHOPPING_SEARCH_PROMPT,
-        ...deliverySettings,
-      },
+      settings: nextSettings,
     }));
-    setPromptOpen(false);
+    setSurpriseAutoNotify(nextSettings.enableSurpriseAutoNotify);
+  }
+
+  function handleSaveAddresses(nextAddresses: ShoppingAddress[]) {
+    persist(current => ({
+      ...current,
+      addresses: nextAddresses,
+    }));
+    if (nextAddresses.length > 0 && !nextAddresses.some(a => a.id === selectedAddressId)) {
+      const def = nextAddresses.find(a => a.isDefault) ?? nextAddresses[0];
+      setSelectedAddressId(def?.id ?? "");
+    }
   }
 
   function clearAllShoppingTraces() {
-    // 保留设置（提示词/配送时间），其余全部重置：商城目录、搜索结果、收藏与喜欢、购物车、订单
-    persist(current => ({ ...createDefaultShoppingState(), settings: current.settings }));
+    // 保留设置与地址簿，其余全部重置：商城/外卖目录、搜索结果、收藏与喜欢、购物车、订单
+    persist(current => ({
+      ...createDefaultShoppingState(),
+      settings: current.settings,
+      addresses: current.addresses,
+    }));
     setSelectedProduct(null);
     setSelectedOrderId(null);
     setSelectedTab("home");
@@ -765,44 +894,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
   }
 
   function openPromptSettings() {
-    setSettingsTab("prompts");
-    setExpandedPrompts(new Set());
-    setPromptDrafts({
-      refreshPrompt: state.settings.refreshPrompt,
-      searchPrompt: state.settings.searchPrompt,
-      deliveryMinMinutes: state.settings.deliveryMinMinutes,
-      deliveryMaxMinutes: state.settings.deliveryMaxMinutes,
-    });
     setPromptOpen(true);
-  }
-
-  function updatePromptDraft(tab: ShoppingPromptTab, value: string) {
-    const key = tab === "refresh" ? "refreshPrompt" : "searchPrompt";
-    setPromptDrafts(current => ({ ...current, [key]: value }));
-  }
-
-  function resetPromptDraft() {
-    setPromptDrafts(current => ({
-      ...current,
-      refreshPrompt: DEFAULT_SHOPPING_REFRESH_PROMPT,
-      searchPrompt: DEFAULT_SHOPPING_SEARCH_PROMPT,
-    }));
-  }
-
-  function updateDeliveryDraft(key: "deliveryMinMinutes" | "deliveryMaxMinutes", value: string) {
-    const amount = Number(value);
-    setPromptDrafts(current => ({
-      ...current,
-      [key]: normalizeDeliveryMinutes(amount, key === "deliveryMinMinutes" ? DEFAULT_DELIVERY_MIN_MINUTES : DEFAULT_DELIVERY_MAX_MINUTES),
-    }));
-  }
-
-  function resetDeliveryDraft() {
-    setPromptDrafts(current => ({
-      ...current,
-      deliveryMinMinutes: DEFAULT_DELIVERY_MIN_MINUTES,
-      deliveryMaxMinutes: DEFAULT_DELIVERY_MAX_MINUTES,
-    }));
   }
 
   function toggleSave(product: ShoppingProductDetail | ShoppingProduct) {
@@ -875,26 +967,45 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
     setConfirmCartDeleteItemId(null);
   }
 
-  function openCheckoutSheet() {
-    if (state.cartItems.length === 0) return;
+  function syncSurpriseDefaultsForAddress(addr?: ShoppingAddress | null) {
+    if (addr?.ownerType === "character" && addr.characterId) {
+      setSurpriseEnabled(true);
+    } else {
+      setSurpriseEnabled(false);
+    }
+    setSurpriseAnonymous(false);
+    setSurpriseMessage("");
+    setSurpriseAutoNotify(state.settings.enableSurpriseAutoNotify);
+  }
+
+  function openCheckoutSheet(existingOrder?: ShoppingOrder) {
+    if (!existingOrder && state.cartItems.length === 0) return;
     const nextWalletState = loadWalletState();
     setWalletState(nextWalletState);
     setSelectedPaymentSourceId(WALLET_BALANCE_ACCOUNT_ID);
+    setPendingOrderForCheckout(existingOrder ?? null);
+    if (!existingOrder) {
+      syncSurpriseDefaultsForAddress(selectedAddress);
+    }
     setPaymentError(null);
     setConfirmCheckoutOpen(true);
   }
 
-  function openPaymentRequestSheet() {
-    if (state.cartItems.length === 0) return;
+  function openPaymentRequestSheet(existingOrder?: ShoppingOrder) {
+    if (!existingOrder && state.cartItems.length === 0) return;
     const targets = loadCharacters();
+    setCharacters(targets);
     setPaymentRequestTargets(targets);
     setSelectedPaymentRequestTargetId(targets[0]?.id ?? "");
+    setPendingOrderForPaymentReq(existingOrder ?? null);
+    setPaymentRequestNote(existingOrder?.paymentRequestNote ?? "");
     setPaymentRequestError(null);
     setPaymentRequestOpen(true);
   }
 
   function sendPaymentRequest() {
-    if (state.cartItems.length === 0) return;
+    const reRequestOrder = pendingOrderForPaymentReq;
+    if (!reRequestOrder && state.cartItems.length === 0) return;
     const target = paymentRequestTargets.find(item => item.id === selectedPaymentRequestTargetId);
     if (!target) {
       setPaymentRequestError("请选择代付对象。");
@@ -902,42 +1013,63 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
     }
     const paymentRequestedAt = new Date().toISOString();
     const paymentRequestId = createShoppingPaymentRequestId();
-    const order = buildOrderFromCart(
-      state.cartItems,
-      formatShoppingAmount(cartTotals.totalPayment),
-      state.settings,
-      {
-        statusLabel: "待代付",
-        note: `已向 ${target.name} 发起代付请求。`,
-        skipShipping: true,
-        paymentStatus: "payment_requested",
-        paymentRequestId,
-        payerCharacterId: target.id,
-        payerCharacterName: target.name,
-        paymentRequestedAt,
-      },
-    );
+    const trimmedNote = paymentRequestNote.trim();
+    const addressSnapshot = reRequestOrder?.address ?? addressToSnapshot(selectedAddress);
+    const orderAmount = reRequestOrder ? parseShoppingAmount(reRequestOrder.totalLabel) : cartTotals.totalPayment;
+    const order: ShoppingOrder = reRequestOrder
+      ? {
+          ...reRequestOrder,
+          statusLabel: "待代付",
+          note: trimmedNote ? `已向 ${target.name} 发起代付请求：${trimmedNote}` : `已向 ${target.name} 发起代付请求。`,
+          paymentStatus: "payment_requested",
+          paymentRequestId,
+          paymentRequestNote: trimmedNote || undefined,
+          payerCharacterId: target.id,
+          payerCharacterName: target.name,
+          paymentRequestedAt,
+          paymentDeclinedAt: undefined,
+        }
+      : buildOrderFromCart(
+          state.cartItems,
+          formatShoppingAmount(cartTotals.totalPayment, activeRegion.currencySymbol),
+          state.settings,
+          {
+            mode: cartOrderMode,
+            region: activeRegion,
+            address: addressSnapshot,
+            statusLabel: "待代付",
+            note: trimmedNote ? `已向 ${target.name} 发起代付请求：${trimmedNote}` : `已向 ${target.name} 发起代付请求。`,
+            skipShipping: true,
+            paymentStatus: "payment_requested",
+            paymentRequestId,
+            paymentRequestNote: trimmedNote || undefined,
+            payerCharacterId: target.id,
+            payerCharacterName: target.name,
+            paymentRequestedAt,
+          },
+        );
     const requestItems = buildShoppingPaymentRequestItems(order.items);
     const requestItemsText = formatShoppingPaymentRequestItems(requestItems);
-    const amountLabel = formatShoppingPaymentAmountForHistory(cartTotals.totalPayment);
+    const amountLabel = formatShoppingPaymentAmountForHistory(orderAmount);
     const chatSession = createOrGetSession(target.id);
+    const modeTag = order.mode === "takeout" ? "外卖代付" : "代付请求";
     pushChatMessage({
       sessionId: chatSession.id,
       role: "user",
-      content: "",
+      content: trimmedNote,
       mediaType: "payment_request",
       mediaData: {
-        amount: cartTotals.totalPayment,
+        amount: orderAmount,
         paymentRequestAmountLabel: amountLabel,
         paymentRequestId,
         shoppingOrderId: order.id,
         paymentRequestItems: requestItems,
         paymentRequestItemsText: requestItemsText,
-        paymentRequestSummary: order.summary,
+        paymentRequestSummary: `${order.mode === "takeout" ? "[外卖] " : ""}${order.summary}`,
         paymentPayerId: target.id,
         paymentPayerName: target.name,
         paymentRequestedAt,
-        label: "代付请求",
+        label: trimmedNote || modeTag,
         status: "pending",
       },
     });
@@ -946,33 +1078,86 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
     }
     persist(current => ({
       ...current,
-      orders: [order, ...current.orders],
-      cartItems: [],
+      orders: reRequestOrder
+        ? current.orders.map(item => (item.id === order.id ? order : item))
+        : [order, ...current.orders],
+      cartItems: reRequestOrder ? current.cartItems : [],
     }));
     setSelectedTab("orders");
     setSelectedOrderId(order.id);
+    setPendingOrderForPaymentReq(null);
     setPaymentRequestOpen(false);
     setPaymentRequestError(null);
   }
 
   function handleCheckout() {
-    if (state.cartItems.length === 0) return;
-    const order = buildOrderFromCart(state.cartItems, formatShoppingAmount(cartTotals.totalPayment), state.settings);
+    const existingOrder = pendingOrderForCheckout;
+    if (!existingOrder && state.cartItems.length === 0) return;
     const paymentSource = selectedPaymentSource;
     if (!paymentSource) {
       setPaymentError("请选择付款方式。");
       return;
     }
+    const now = new Date();
+    const addressSnapshot = existingOrder?.address ?? addressToSnapshot(selectedAddress);
+    const targetCharacter = !existingOrder && selectedAddress?.ownerType === "character" && selectedAddress.characterId
+      ? characters.find(c => c.id === selectedAddress.characterId)
+      : null;
+    const surpriseMeta: ShoppingSurpriseMeta | undefined = !existingOrder && surpriseEnabled && targetCharacter
+      ? {
+          enabled: true,
+          targetCharacterId: targetCharacter.id,
+          targetCharacterName: targetCharacter.name,
+          anonymous: surpriseAnonymous,
+          giftMessage: surpriseMessage.trim() || undefined,
+          autoNotifyChat: surpriseAutoNotify,
+        }
+      : undefined;
+
+    const baseOrder: ShoppingOrder = existingOrder
+      ? (() => {
+          const estimate = estimateShoppingDelivery({
+            orderId: existingOrder.id,
+            orderedAt: now,
+            settings: state.settings,
+            mode: existingOrder.mode,
+            mallRegionId: existingOrder.regionId,
+            address: existingOrder.address,
+          });
+          return {
+            ...existingOrder,
+            statusLabel: existingOrder.mode === "takeout" ? "等待出餐" : "待发货",
+            shippingTimeline: estimate.timeline,
+            estimatedMinutes: estimate.totalMinutes,
+            isCrossBorder: estimate.isCrossBorder,
+            paymentStatus: "paid_by_user",
+          };
+        })()
+      : buildOrderFromCart(
+          state.cartItems,
+          formatShoppingAmount(cartTotals.totalPayment, activeRegion.currencySymbol),
+          state.settings,
+          {
+            mode: cartOrderMode,
+            region: activeRegion,
+            address: addressSnapshot,
+            surprise: surpriseMeta,
+            paymentStatus: "paid_by_user",
+          },
+        );
+
+    const payable = existingOrder ? parseShoppingAmount(existingOrder.totalLabel) : cartTotals.totalPayment;
+    const payTitle = baseOrder.mode === "takeout" ? "外卖付款" : "购物付款";
     let paymentCardLabel = "";
     let paymentTransactionId = "";
     if (paymentSource.kind === "family") {
       const familyCard = paymentSource.card;
       const result = spendWithFamilyCard(
         familyCard.id,
-        cartTotals.totalPayment,
-        "购物付款",
-        `购物订单：${order.summary}`,
-        "购物",
+        payable,
+        payTitle,
+        `${baseOrder.mode === "takeout" ? "外卖" : "购物"}订单：${baseOrder.summary}`,
+        baseOrder.mode === "takeout" ? "外卖" : "购物",
       );
       if (!result.ok) {
         setWalletState(loadWalletState());
@@ -987,11 +1172,11 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
     } else {
       const paymentResult = payWithWalletAccount({
         accountId: paymentSource.id,
-        amount: cartTotals.totalPayment,
-        title: "购物付款",
-        detail: `购物订单：${order.summary}`,
-        category: "购物",
-        relatedOrderId: order.id,
+        amount: payable,
+        title: payTitle,
+        detail: `${baseOrder.mode === "takeout" ? "外卖" : "购物"}订单：${baseOrder.summary}`,
+        category: baseOrder.mode === "takeout" ? "外卖" : "购物",
+        relatedOrderId: baseOrder.id,
       });
       if (!paymentResult.ok || !paymentResult.transaction) {
         setWalletState(paymentResult.state);
@@ -1005,19 +1190,22 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
       paymentTransactionId = paymentResult.transaction.id;
     }
     const paidOrder: ShoppingOrder = {
-      ...order,
+      ...baseOrder,
       paymentCardId: paymentSource.id,
       paymentCardLabel,
       paymentTransactionId,
-      paidAt: new Date().toISOString(),
+      paidAt: now.toISOString(),
     };
     persist(current => ({
       ...current,
-      orders: [paidOrder, ...current.orders],
-      cartItems: [],
+      orders: existingOrder
+        ? current.orders.map(item => (item.id === paidOrder.id ? paidOrder : item))
+        : [paidOrder, ...current.orders],
+      cartItems: existingOrder ? current.cartItems : [],
     }));
     setSelectedTab("orders");
     setSelectedOrderId(paidOrder.id);
+    setPendingOrderForCheckout(null);
     setPaymentError(null);
     setConfirmCheckoutOpen(false);
   }
@@ -1140,7 +1328,13 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
         <strong style={{ fontSize: "calc(13px*var(--app-text-scale,1))", color: "#222", fontWeight: 600, marginBottom: "4px", display: "block", width: "100%", minWidth: 0 }}>
           {renderShoppingCardText(item.title)}
         </strong>
-        <div style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#888", marginBottom: "8px" }}>{item.merchantLabel}</div>
+        <div style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#888", marginBottom: item.etaLabel || item.deliveryFeeLabel ? "4px" : "8px" }}>{item.merchantLabel}</div>
+        {(item.etaLabel || item.deliveryFeeLabel) && (
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", fontSize: "calc(10px*var(--app-text-scale,1))", color: "#c2410c", marginBottom: "8px" }}>
+            {item.etaLabel && <span style={{ background: "#fff7ed", padding: "1px 6px", borderRadius: "6px" }}>🛵 {item.etaLabel}</span>}
+            {item.deliveryFeeLabel && <span style={{ color: "#888" }}>{item.deliveryFeeLabel}</span>}
+          </div>
+        )}
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "auto" }}>
           <span style={{ fontSize: "calc(14px*var(--app-text-scale,1))", color: "#222", fontWeight: "bold" }}>{item.priceLabel}</span>
           <button
@@ -1185,16 +1379,19 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                 <ChevronLeft size={22} strokeWidth={2.5} />
               </button>
               <div style={{ display: "flex", flexDirection: "column" }}>
-                <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#888" }}>Welcome Back</span>
-                <strong style={{ fontSize: "calc(18px*var(--app-text-scale,1))", color: "#222", lineHeight: 1.15 }}>Shopping</strong>
+                <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#888" }}>{activeRegion.flag} {activeRegion.name} · {activeRegion.currencySymbol}</span>
+                <strong style={{ fontSize: "calc(17px*var(--app-text-scale,1))", color: "#222", lineHeight: 1.15 }}>{activeMode === "takeout" ? "Takeout" : "Shopping"}</strong>
               </div>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-              <button type="button" aria-label="清空购物痕迹" onClick={() => setClearConfirmOpen(true)} style={{ width: "40px", height: "40px", borderRadius: "50%", border: "1px solid #eaeaea", background: "#fff", display: "flex", alignItems: "center", justifyContent: "center", color: "#333" }}>
-                <Trash2 size={18} strokeWidth={2.2} />
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <button type="button" aria-label="收货地址簿" onClick={() => setAddressBookOpen(true)} style={{ width: "38px", height: "38px", borderRadius: "50%", border: "1px solid #eaeaea", background: "#fff", display: "flex", alignItems: "center", justifyContent: "center", color: "#333" }}>
+                <MapPin size={17} strokeWidth={2.2} />
               </button>
-              <button type="button" aria-label="提示词设置" onClick={() => openPromptSettings()} style={{ width: "40px", height: "40px", borderRadius: "50%", border: "1px solid #eaeaea", background: "#fff", display: "flex", alignItems: "center", justifyContent: "center", color: "#333" }}>
-                <MoreHorizontal size={21} strokeWidth={2.35} />
+              <button type="button" aria-label="清空购物痕迹" onClick={() => setClearConfirmOpen(true)} style={{ width: "38px", height: "38px", borderRadius: "50%", border: "1px solid #eaeaea", background: "#fff", display: "flex", alignItems: "center", justifyContent: "center", color: "#333" }}>
+                <Trash2 size={17} strokeWidth={2.2} />
+              </button>
+              <button type="button" aria-label="购物设置" onClick={() => openPromptSettings()} style={{ width: "38px", height: "38px", borderRadius: "50%", border: "1px solid #eaeaea", background: "#fff", display: "flex", alignItems: "center", justifyContent: "center", color: "#333" }}>
+                <MoreHorizontal size={20} strokeWidth={2.35} />
               </button>
             </div>
           </>
@@ -1257,11 +1454,106 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
         {!selectedProduct && !activeOrder && (
           <>
             {selectedTab === "home" ? (
-              <div style={{ padding: "0 24px", marginTop: "-4px", marginBottom: "16px" }}>
+              <div style={{ padding: "0 24px", marginTop: "-4px", marginBottom: "14px", display: "flex", flexDirection: "column", gap: "10px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <div style={{ flex: 1, display: "grid", gridTemplateColumns: "1fr 1fr", background: "#fff", borderRadius: "18px", padding: "3px", border: "1px solid #ececec" }}>
+                    <button
+                      type="button"
+                      onClick={() => switchMode("mall")}
+                      style={{
+                        border: "none",
+                        borderRadius: "14px",
+                        height: "32px",
+                        background: activeMode === "mall" ? "#ff6b00" : "transparent",
+                        color: activeMode === "mall" ? "#fff" : "#666",
+                        fontSize: "calc(12px*var(--app-text-scale,1))",
+                        fontWeight: 700,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: "5px",
+                      }}
+                    >
+                      <Package size={14} />
+                      <span>网购商城</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchMode("takeout")}
+                      style={{
+                        border: "none",
+                        borderRadius: "14px",
+                        height: "32px",
+                        background: activeMode === "takeout" ? "#ff6b00" : "transparent",
+                        color: activeMode === "takeout" ? "#fff" : "#666",
+                        fontSize: "calc(12px*var(--app-text-scale,1))",
+                        fontWeight: 700,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: "5px",
+                      }}
+                    >
+                      <UtensilsCrossed size={14} />
+                      <span>外卖频道</span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRegionPickerOpen(true)}
+                    style={{
+                      flexShrink: 0,
+                      height: "38px",
+                      padding: "0 12px",
+                      borderRadius: "18px",
+                      border: "1px solid #ececec",
+                      background: "#fff",
+                      color: "#333",
+                      fontSize: "calc(11.5px*var(--app-text-scale,1))",
+                      fontWeight: 600,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                    }}
+                  >
+                    <Globe size={13} color="#ff6b00" />
+                    <span>{activeRegion.flag} {activeRegion.shortLabel}</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setAddressBookOpen(true)}
+                  style={{
+                    width: "100%",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                    padding: "8px 12px",
+                    borderRadius: "14px",
+                    border: "1px solid #f0ece8",
+                    background: "#fff",
+                    color: "#444",
+                    fontSize: "calc(11.5px*var(--app-text-scale,1))",
+                    textAlign: "left",
+                  }}
+                >
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0, overflow: "hidden" }}>
+                    <MapPin size={14} color={selectedAddress?.ownerType === "character" ? "#9333ea" : "#ff6b00"} style={{ flexShrink: 0 }} />
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {selectedAddress
+                        ? `送至：${selectedAddress.ownerType === "character" ? "🎁 " : ""}${selectedAddress.recipientName} · ${selectedAddress.detail}`
+                        : "点击设置收货地址（可添加角色地址发惊喜）"}
+                    </span>
+                  </span>
+                  <span style={{ flexShrink: 0, fontSize: "calc(11px*var(--app-text-scale,1))", color: "#ff6b00", fontWeight: 600 }}>切换</span>
+                </button>
+
                 <form onSubmit={handleSearch} style={{ display: "flex", alignItems: "center", background: "#fff", borderRadius: "22px", padding: "0 8px 0 14px", minHeight: "40px", color: "#999", fontSize: "calc(13px*var(--app-text-scale,1))", gap: "8px", boxShadow: "0 3px 12px rgba(0,0,0,0.018)" }}>
                   <Search size={17} />
                   <input
-                    aria-label="搜索商品"
+                    aria-label={activeMode === "takeout" ? "搜索外卖餐品或门店" : "搜索商品"}
                     value={searchInput}
                     onChange={event => {
                       const nextValue = event.target.value;
@@ -1270,12 +1562,12 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                         setSelectedCategoryId("all");
                       }
                     }}
-                    placeholder="搜索商品"
+                    placeholder={activeMode === "takeout" ? "搜奶茶、烧烤、附近门店…" : "搜索商品"}
                     disabled={loading || blackMarketTransition}
                     style={{ flex: 1, minWidth: 0, border: "none", outline: "none", background: "transparent", color: "#222", fontSize: "calc(13px*var(--app-text-scale,1))", height: "38px" }}
                   />
-                  <button type="submit" disabled={!searchInput.trim() || loading || blackMarketTransition} style={{ border: "none", background: searchInput.trim() && !loading && !blackMarketTransition ? "#ff6b00" : "#eee", color: searchInput.trim() && !loading && !blackMarketTransition ? "#fff" : "#aaa", borderRadius: "16px", height: "30px", padding: "0 12px", minWidth: "88px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 700, whiteSpace: "nowrap" }}>
-                    搜索新物品
+                  <button type="submit" disabled={!searchInput.trim() || loading || blackMarketTransition} style={{ border: "none", background: searchInput.trim() && !loading && !blackMarketTransition ? "#ff6b00" : "#eee", color: searchInput.trim() && !loading && !blackMarketTransition ? "#fff" : "#aaa", borderRadius: "16px", height: "30px", padding: "0 12px", minWidth: "84px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 700, whiteSpace: "nowrap" }}>
+                    {activeMode === "takeout" ? "搜外卖" : "搜索新物品"}
                   </button>
                 </form>
                 <div
@@ -1285,15 +1577,15 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                     display: "flex",
                     gap: "8px",
                     overflowX: "auto",
-                    margin: "12px -24px 0",
+                    margin: "2px -24px 0",
                     padding: "0 24px 2px",
                     scrollbarWidth: "none",
                   }}
                 >
                   {[
                     { id: "all", title: "全部" },
-                    ...(state.searchResult?.items.length ? [{ id: "search", title: `搜索：${state.searchResult.query}` }] : []),
-                    ...SHOPPING_RECOMMENDATION_CATEGORIES,
+                    ...(activeSearchResult?.items.length ? [{ id: "search", title: `搜索：${activeSearchResult.query}` }] : []),
+                    ...activeCategoryConfigs,
                   ].map(category => {
                     const active = selectedCategoryId === category.id;
                     return (
@@ -1305,9 +1597,9 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                         onClick={() => setSelectedCategoryId(category.id)}
                         style={{
                           flex: "0 0 auto",
-                          minHeight: "36px",
+                          minHeight: "34px",
                           border: active ? "none" : "1px solid #eee",
-                          borderRadius: "18px",
+                          borderRadius: "17px",
                           background: active ? "#ff6b00" : "#fff",
                           color: active ? "#fff" : "#555",
                           padding: "0 14px",
@@ -1326,6 +1618,43 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                     );
                   })}
                 </div>
+                {selectedCategoryConfig && (
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", padding: "8px 12px", borderRadius: "14px", background: "#fff", border: "1px solid #f0ebe6" }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        <strong style={{ fontSize: "calc(12.5px*var(--app-text-scale,1))", color: "#222" }}>{selectedCategoryConfig.title}</strong>
+                        {selectedCategoryConfig.customPrompt?.trim() && (
+                          <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", background: "#fff7ed", color: "#ea580c", padding: "1px 6px", borderRadius: "8px", fontWeight: 700 }}>自定义提示词</span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#888", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {selectedCategoryConfig.subtitle || "支持局部刷新本分类，不覆盖其他分类"}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void handleRefreshSingleCategory(selectedCategoryConfig)}
+                      style={{
+                        flexShrink: 0,
+                        border: "1px solid rgba(255,107,0,0.28)",
+                        background: "#fff7ed",
+                        color: "#c2410c",
+                        borderRadius: "14px",
+                        padding: "6px 10px",
+                        fontSize: "calc(11.5px*var(--app-text-scale,1))",
+                        fontWeight: 700,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
+                        cursor: loading ? "default" : "pointer",
+                      }}
+                    >
+                      <RefreshCw size={12} className={refreshingCategoryId === selectedCategoryConfig.id ? "cp-spin" : ""} />
+                      <span>仅刷新本分类</span>
+                    </button>
+                  </div>
+                )}
               </div>
             ) : null}
 
@@ -1344,10 +1673,10 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
             >
               {selectedTab === "home" && hasVisibleHomeContent ? (
                 <>
-                  {hasVisibleSearchResults && state.searchResult?.items.length ? (
+                  {hasVisibleSearchResults && activeSearchResult?.items.length ? (
                     <section>
                       <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "16px" }}>
-                        {state.searchResult.items.map(item => <ProductCard key={item.id} item={item} />)}
+                        {activeSearchResult.items.map(item => <ProductCard key={item.id} item={item} />)}
                       </div>
                     </section>
                   ) : null}
@@ -1448,25 +1777,59 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                     })()
                   ))}
                   {state.cartItems.length > 0 && !normalizedCartSearchQuery ? (
-                    <div style={{ marginTop: "16px", background: "#fff", borderRadius: "16px", padding: "20px", boxShadow: "0 4px 20px rgba(0,0,0,0.03)" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "calc(12px*var(--app-text-scale,1))", color: "#666", marginBottom: "12px" }}>
-                        <span>Order Amount</span>
-                        <span style={{ color: "#222", fontWeight: 500 }}>{formatShoppingAmount(cartTotals.orderAmount)}</span>
-                      </div>
-                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "calc(14px*var(--app-text-scale,1))", color: "#222", fontWeight: "bold", borderTop: "1px dashed #eee", paddingTop: "16px", marginBottom: "24px" }}>
-                        <span>Total Payment</span>
-                        <span>{formatShoppingAmount(cartTotals.totalPayment)}</span>
-                      </div>
-                      <div style={{ display: "grid", gap: "10px" }}>
-                        <button type="button" onClick={openCheckoutSheet} style={{ width: "100%", background: "#ff6b00", color: "#fff", borderRadius: "24px", padding: "14px 0", fontSize: "calc(14px*var(--app-text-scale,1))", fontWeight: "bold", border: "none" }}>Checkout</button>
-                        <button
-                          type="button"
-                          onClick={openPaymentRequestSheet}
-                          style={{ width: "100%", background: "#fff7ed", color: "#b45309", borderRadius: "24px", padding: "13px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 800, border: "1px solid rgba(255,107,0,0.18)", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px" }}
-                        >
-                          <HeartHandshake size={16} strokeWidth={2.4} />
-                          请TA代付
-                        </button>
+                    <div style={{ marginTop: "12px", display: "flex", flexDirection: "column", gap: "12px" }}>
+                      <button
+                        type="button"
+                        onClick={() => setAddressBookOpen(true)}
+                        style={{ width: "100%", background: "#fff", borderRadius: "16px", padding: "14px 16px", border: selectedAddress?.ownerType === "character" ? "1.5px solid #d8b4fe" : "1px solid #f0f0f0", textAlign: "left", display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "10px", boxShadow: "0 4px 16px rgba(0,0,0,0.025)" }}
+                      >
+                        <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: "4px" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                            <MapPin size={14} color={selectedAddress?.ownerType === "character" ? "#9333ea" : "#ff6b00"} />
+                            <strong style={{ fontSize: "calc(12.5px*var(--app-text-scale,1))", color: "#222" }}>
+                              {selectedAddress ? `${selectedAddress.recipientName}（${selectedAddress.label}）` : "选择收货地址"}
+                            </strong>
+                            {selectedAddress?.ownerType === "character" && (
+                              <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", background: "#f3e8ff", color: "#7e22ce", padding: "1px 6px", borderRadius: "8px", fontWeight: 700 }}>🎁 支持惊喜送达</span>
+                            )}
+                          </div>
+                          <span style={{ fontSize: "calc(11.5px*var(--app-text-scale,1))", color: "#666", lineHeight: 1.4 }}>
+                            {selectedAddress ? `${selectedAddress.regionName} · ${selectedAddress.detail}` : "添加或选择地址，便于精准估算物流时间与惊喜投递"}
+                          </span>
+                        </div>
+                        <span style={{ flexShrink: 0, fontSize: "calc(11.5px*var(--app-text-scale,1))", color: "#ff6b00", fontWeight: 700 }}>更换 ›</span>
+                      </button>
+
+                      <div style={{ background: "#fff", borderRadius: "16px", padding: "20px", boxShadow: "0 4px 20px rgba(0,0,0,0.03)" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "calc(12px*var(--app-text-scale,1))", color: "#666", marginBottom: "8px" }}>
+                          <span>配送方式</span>
+                          <span style={{ color: "#222", fontWeight: 600 }}>
+                            {cartOrderMode === "takeout" ? "🛵 外卖即时配送" : cartDeliveryPreview.isCrossBorder ? "✈️ 跨境快递" : "📦 常规快递"}
+                          </span>
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "calc(12px*var(--app-text-scale,1))", color: "#666", marginBottom: "10px" }}>
+                          <span>预计送达</span>
+                          <span style={{ color: "#c2410c", fontWeight: 600 }}>{cartDeliveryPreview.etaText}</span>
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "calc(12px*var(--app-text-scale,1))", color: "#666", marginBottom: "12px" }}>
+                          <span>Order Amount</span>
+                          <span style={{ color: "#222", fontWeight: 500 }}>{formatShoppingAmount(cartTotals.orderAmount, activeRegion.currencySymbol)}</span>
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "calc(14px*var(--app-text-scale,1))", color: "#222", fontWeight: "bold", borderTop: "1px dashed #eee", paddingTop: "14px", marginBottom: "20px" }}>
+                          <span>Total Payment</span>
+                          <span>{formatShoppingAmount(cartTotals.totalPayment, activeRegion.currencySymbol)}</span>
+                        </div>
+                        <div style={{ display: "grid", gap: "10px" }}>
+                          <button type="button" onClick={() => openCheckoutSheet()} style={{ width: "100%", background: "#ff6b00", color: "#fff", borderRadius: "24px", padding: "14px 0", fontSize: "calc(14px*var(--app-text-scale,1))", fontWeight: "bold", border: "none" }}>Checkout</button>
+                          <button
+                            type="button"
+                            onClick={() => openPaymentRequestSheet()}
+                            style={{ width: "100%", background: "#fff7ed", color: "#b45309", borderRadius: "24px", padding: "13px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 800, border: "1px solid rgba(255,107,0,0.18)", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px" }}
+                          >
+                            <HeartHandshake size={16} strokeWidth={2.4} />
+                            请TA代付
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ) : null}
@@ -1498,21 +1861,38 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                         }}
                         style={{ width: "100%", minWidth: 0, maxWidth: "100%", boxSizing: "border-box", background: "#fff", borderRadius: "16px", padding: "16px 20px", display: "flex", flexDirection: "column", border: "none", boxShadow: "0 4px 20px rgba(0,0,0,0.03)", textAlign: "left", gap: "8px", lineHeight: 1.25 }}
                       >
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
-                          <strong style={{ fontSize: "calc(13px*var(--app-text-scale,1))", color: "#222" }}>{order.merchantLabel}</strong>
-                          <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: shipping.statusLabel === "已到货" ? "#16a34a" : "#ff6b00", fontWeight: 500 }}>{shipping.statusLabel}</span>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", gap: "8px" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0, flexWrap: "wrap" }}>
+                            <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", padding: "2px 6px", borderRadius: "8px", background: order.mode === "takeout" ? "#fef3c7" : "#f3f4f6", color: order.mode === "takeout" ? "#b45309" : "#555", fontWeight: 700 }}>
+                              {order.mode === "takeout" ? "🛵 外卖" : "📦 网购"}
+                            </span>
+                            {order.surprise?.enabled && (
+                              <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", padding: "2px 6px", borderRadius: "8px", background: "#f3e8ff", color: "#7e22ce", fontWeight: 700 }}>
+                                🎁 惊喜·{order.surprise.targetCharacterName}
+                              </span>
+                            )}
+                            {order.isCrossBorder && (
+                              <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", padding: "2px 6px", borderRadius: "8px", background: "#eff6ff", color: "#1d4ed8", fontWeight: 700 }}>
+                                跨境
+                              </span>
+                            )}
+                            <strong style={{ fontSize: "calc(13px*var(--app-text-scale,1))", color: "#222", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{order.merchantLabel}</strong>
+                          </div>
+                          <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: shipping.delivered ? "#16a34a" : "#ff6b00", fontWeight: 600, flexShrink: 0 }}>{shipping.statusLabel}</span>
                         </div>
                         <div style={{ display: "flex", gap: "10px", width: "100%", alignItems: "stretch" }}>
                           <div style={{ width: "56px", height: "56px", background: "#f5f5f5", borderRadius: "12px", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "calc(24px*var(--app-text-scale,1))", flexShrink: 0 }}>
                             {order.items[0]?.previewIcon || "□"}
                           </div>
                           <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "space-between", minHeight: "56px" }}>
-                            <div style={{ display: "flex", flexDirection: "column", transform: "translateY(10px)" }}>
+                            <div style={{ display: "flex", flexDirection: "column" }}>
                               <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
                                 <span style={{ flex: 1, minWidth: 0, fontSize: "calc(13px*var(--app-text-scale,1))", color: "#333" }}>{renderShoppingCardText(order.summary)}</span>
                                 <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#999", whiteSpace: "nowrap" }}>{order.items.length} items</span>
                               </div>
-                              <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#888", marginTop: "4px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{order.timeLabel}</span>
+                              <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#888", marginTop: "4px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {order.timeLabel}{!shipping.delivered && shipping.remainingMinutes > 0 ? ` · 预计 ${formatDurationLabel(shipping.remainingMinutes)}后送达` : ""}
+                              </span>
                             </div>
                             <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "baseline", lineHeight: 1 }}>
                               <strong style={{ fontSize: "calc(14px*var(--app-text-scale,1))", color: "#222", lineHeight: 1 }}>{order.totalLabel}</strong>
@@ -1677,9 +2057,15 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
 
             <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "24px", display: "flex", flexDirection: "column", gap: "16px" }}>
               <div style={{ background: "#fff", borderRadius: "20px", padding: "20px", boxShadow: "0 4px 20px rgba(0,0,0,0.02)" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "16px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "14px" }}>
                   <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#999" }}>Order Status</span>
-                  <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: activeOrderShipping?.statusLabel === "已到货" ? "#16a34a" : "#ff6b00", fontWeight: 600 }}>{activeOrderShipping?.statusLabel ?? activeOrder.statusLabel}</span>
+                  <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: activeOrderShipping?.delivered ? "#16a34a" : "#ff6b00", fontWeight: 600 }}>{activeOrderShipping?.statusLabel ?? activeOrder.statusLabel}</span>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
+                  <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#999" }}>频道与地区</span>
+                  <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#222", fontWeight: 500 }}>
+                    {activeOrder.mode === "takeout" ? "🛵 外卖频道" : "📦 网购商城"}{activeOrder.regionName ? ` · ${activeOrder.regionName}` : ""}{activeOrder.isCrossBorder ? "（跨境）" : ""}
+                  </span>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
                   <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#999" }}>Merchant</span>
@@ -1696,14 +2082,126 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                       ? `等待${activeOrder.payerCharacterName || "TA"}代付`
                       : activeOrder.paymentStatus === "payment_declined"
                         ? `${activeOrder.payerCharacterName || "TA"}已拒绝代付`
-                        : activeOrder.paymentCardLabel ?? "未记录付款方式"}
+                        : activeOrder.paymentStatus === "payment_canceled"
+                          ? "已取消代付"
+                          : activeOrder.paymentCardLabel ?? "未记录付款方式"}
                   </span>
                 </div>
+                {(activeOrder.paymentStatus === "payment_requested" || activeOrder.paymentStatus === "payment_declined") && (
+                  <div style={{ display: "flex", gap: "8px", marginTop: "14px", paddingTop: "12px", borderTop: "1px dashed #eee", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      onClick={() => openCheckoutSheet(activeOrder)}
+                      style={{ flex: 1, minWidth: "110px", border: "none", background: "#ff6b00", color: "#fff", borderRadius: "14px", padding: "9px 10px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 700 }}
+                    >
+                      改由自己付款
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openPaymentRequestSheet(activeOrder)}
+                      style={{ flex: 1, minWidth: "110px", border: "1px solid rgba(255,107,0,0.25)", background: "#fff7ed", color: "#c2410c", borderRadius: "14px", padding: "9px 10px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 700 }}
+                    >
+                      换人/重新代付
+                    </button>
+                    {activeOrder.paymentStatus === "payment_requested" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          cancelShoppingPaymentRequest(activeOrder.id);
+                          setState(loadShoppingState());
+                        }}
+                        style={{ border: "1px solid #eee", background: "#fff", color: "#666", borderRadius: "14px", padding: "9px 12px", fontSize: "calc(12px*var(--app-text-scale,1))" }}
+                      >
+                        取消代付
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
+
+              {activeOrder.address && (
+                <div style={{ background: "#fff", borderRadius: "20px", padding: "16px 20px", boxShadow: "0 4px 20px rgba(0,0,0,0.02)", display: "flex", flexDirection: "column", gap: "6px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                    <MapPin size={15} color={activeOrder.address.ownerType === "character" ? "#9333ea" : "#ff6b00"} />
+                    <strong style={{ fontSize: "calc(13px*var(--app-text-scale,1))", color: "#222" }}>
+                      {activeOrder.address.recipientName}（{activeOrder.address.label}）
+                    </strong>
+                    {activeOrder.address.phone && <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#888" }}>{activeOrder.address.phone}</span>}
+                  </div>
+                  <div style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#555", lineHeight: 1.45 }}>
+                    {activeOrder.address.regionName ? `${activeOrder.address.regionName} · ` : ""}{activeOrder.address.detail}
+                  </div>
+                </div>
+              )}
+
+              {activeOrder.surprise?.enabled && (
+                <div style={{ background: "linear-gradient(135deg, #faf5ff 0%, #fff7ed 100%)", border: "1px solid #e9d5ff", borderRadius: "20px", padding: "16px 20px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 700, color: "#7e22ce" }}>
+                      <Gift size={15} />
+                      <span>惊喜送达 · {activeOrder.surprise.targetCharacterName}</span>
+                    </span>
+                    <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", padding: "2px 8px", borderRadius: "10px", background: activeOrder.surprise.deliveredNotifiedAt ? "#dcfce7" : "#f3e8ff", color: activeOrder.surprise.deliveredNotifiedAt ? "#15803d" : "#7e22ce", fontWeight: 700 }}>
+                      {activeOrder.surprise.deliveredNotifiedAt ? "已送达并触发惊喜" : "防剧透隐藏中"}
+                    </span>
+                  </div>
+                  {activeOrder.surprise.anonymous && (
+                    <div style={{ fontSize: "calc(11.5px*var(--app-text-scale,1))", color: "#6b21a8" }}>匿名寄出：送达前与送达卡片均不暴露你的署名</div>
+                  )}
+                  {activeOrder.surprise.giftMessage && (
+                    <div style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#581c87", background: "rgba(255,255,255,0.75)", borderRadius: "12px", padding: "8px 10px", lineHeight: 1.45 }}>
+                      附言卡片：「{activeOrder.surprise.giftMessage}」
+                    </div>
+                  )}
+                  {!activeOrderShipping?.delivered ? (
+                    <div style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#7c3aed" }}>
+                      包裹/外卖送达前不会向角色泄露任何信息，到达后自动推送到私聊并写入角色记忆。
+                    </div>
+                  ) : !activeOrder.surprise.chatMessageId ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        notifySurpriseOrderNow(activeOrder.id);
+                        setState(loadShoppingState());
+                      }}
+                      style={{ alignSelf: "flex-start", border: "none", background: "#9333ea", color: "#fff", borderRadius: "12px", padding: "7px 12px", fontSize: "calc(11.5px*var(--app-text-scale,1))", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "5px" }}
+                    >
+                      <Sparkles size={13} />
+                      <span>发送惊喜礼物卡到私聊</span>
+                    </button>
+                  ) : null}
+                </div>
+              )}
 
               {activeOrderShipping?.timeline.length ? (
                 <div style={{ background: "#fff", borderRadius: "20px", padding: "20px", boxShadow: "0 4px 20px rgba(0,0,0,0.02)" }}>
-                  <h4 style={{ fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: "bold", color: "#222", margin: "0 0 16px 0" }}>物流进度</h4>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", marginBottom: "16px" }}>
+                    <div>
+                      <h4 style={{ fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: "bold", color: "#222", margin: 0 }}>
+                        {activeOrder.mode === "takeout" ? "外卖配送进度" : "物流进度"}
+                      </h4>
+                      {!activeOrderShipping.delivered && activeOrderShipping.remainingMinutes > 0 && (
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "calc(11px*var(--app-text-scale,1))", color: "#c2410c", marginTop: "3px" }}>
+                          <Clock size={11} />
+                          <span>预计 {formatDurationLabel(activeOrderShipping.remainingMinutes)} 后送达</span>
+                        </span>
+                      )}
+                    </div>
+                    {!activeOrderShipping.delivered && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          markShoppingOrderDeliveredNow(activeOrder.id);
+                          setNowTick(Date.now());
+                          setState(loadShoppingState());
+                        }}
+                        style={{ border: "1px solid rgba(255,107,0,0.26)", background: "#fff7ed", color: "#c2410c", borderRadius: "12px", padding: "6px 10px", fontSize: "calc(11px*var(--app-text-scale,1))", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "4px" }}
+                      >
+                        <Zap size={12} />
+                        <span>立即模拟送达</span>
+                      </button>
+                    )}
+                  </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
                     {activeOrderShipping.timeline.map((event, index) => {
                       const eventTime = new Date(event.timestamp).getTime();
@@ -1806,118 +2304,86 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
         </div>
       )}
 
-      {promptOpen && (
-        <div className="cp-shopping-translation-overlay" role="presentation" onClick={() => setPromptOpen(false)}>
-          <div className="cp-shopping-translation-sheet" role="dialog" aria-modal="true" aria-label="购物提示词" onClick={event => event.stopPropagation()} style={{ maxHeight: "74vh" }}>
+      <ShoppingSettingsModal
+        open={promptOpen}
+        settings={state.settings}
+        addressCount={state.addresses.length}
+        onOpenAddressBook={() => setAddressBookOpen(true)}
+        onSave={handleSaveSettings}
+        onClose={() => setPromptOpen(false)}
+      />
+
+      <ShoppingAddressModal
+        open={addressBookOpen}
+        addresses={state.addresses}
+        characters={characters}
+        defaultRegionId={state.settings.activeRegionId}
+        customRegionName={state.settings.customRegionName}
+        customCurrencySymbol={state.settings.customCurrencySymbol}
+        selectedAddressId={selectedAddress?.id}
+        onSelect={addr => {
+          setSelectedAddressId(addr.id);
+          syncSurpriseDefaultsForAddress(addr);
+        }}
+        onSaveAddresses={handleSaveAddresses}
+        onClose={() => setAddressBookOpen(false)}
+      />
+
+      {regionPickerOpen && (
+        <div className="cp-shopping-translation-overlay" role="presentation" onClick={() => setRegionPickerOpen(false)}>
+          <div className="cp-shopping-translation-sheet" role="dialog" aria-modal="true" aria-label="切换地区商城" onClick={event => event.stopPropagation()} style={{ maxWidth: "360px" }}>
             <div className="cp-shopping-translation-head">
-              <span>购物设置</span>
-              <button type="button" onClick={() => setPromptOpen(false)}>Close</button>
+              <span>切换商城地区站点</span>
+              <button type="button" onClick={() => setRegionPickerOpen(false)}>Close</button>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginBottom: "12px" }}>
-              {([
-                { id: "prompts" as const, label: "提示词" },
-                { id: "shipping" as const, label: "物流时间" },
-              ]).map(tab => {
-                const active = settingsTab === tab.id;
+            <p style={{ margin: "0 0 12px", fontSize: "calc(11.5px*var(--app-text-scale,1))", color: "#777", lineHeight: 1.5 }}>
+              切换地区后，刷新或搜索的商品、门店风味、标价货币与跨境物流估算都会按新地区生成。
+            </p>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+              {SHOPPING_REGIONS.map(region => {
+                const active = state.settings.activeRegionId === region.id;
+                const displayName = region.id === "CUSTOM" && state.settings.customRegionName
+                  ? state.settings.customRegionName
+                  : region.name;
+                const displayCurrency = region.id === "CUSTOM"
+                  ? (state.settings.customCurrencySymbol || "¥")
+                  : region.currencySymbol;
                 return (
                   <button
-                    key={tab.id}
+                    key={region.id}
                     type="button"
-                    onClick={() => {
-                      setSettingsTab(tab.id);
-                      if (tab.id !== "prompts") {
-                        setExpandedPrompts(new Set());
-                      }
+                    onClick={() => switchRegion(region.id)}
+                    style={{
+                      border: active ? "2px solid #ff6b00" : "1px solid #eee",
+                      background: active ? "#fff7ed" : "#fff",
+                      borderRadius: "14px",
+                      padding: "10px 12px",
+                      textAlign: "left",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "2px",
                     }}
-                    style={{ border: active ? "none" : "1px solid #eee", background: active ? "#ff6b00" : "#fff", color: active ? "#fff" : "#555", borderRadius: "16px", padding: "9px 12px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 700 }}
                   >
-                    {tab.label}
+                    <strong style={{ fontSize: "calc(12.5px*var(--app-text-scale,1))", color: active ? "#c2410c" : "#222" }}>
+                      {region.flag} {displayName}
+                    </strong>
+                    <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#888" }}>
+                      货币 {displayCurrency}
+                    </span>
                   </button>
                 );
               })}
             </div>
-
-            {settingsTab === "prompts" ? (
-              <>
-                <div style={{ border: "1px solid #eee", borderRadius: "16px", padding: "12px", background: "#fff" }}>
-                  <div style={{ marginBottom: "10px" }}>
-                    <strong style={{ display: "block", fontSize: "calc(12px*var(--app-text-scale,1))", color: "#222", lineHeight: 1.25 }}>提示词</strong>
-                    <span style={{ display: "block", fontSize: "calc(11px*var(--app-text-scale,1))", color: "#999", marginTop: "3px", lineHeight: 1.35 }}>点击条目展开编辑</span>
-                  </div>
-                  {([
-                    { id: "refresh" as const, label: "首页刷新", value: promptDrafts.refreshPrompt },
-                    { id: "search" as const, label: "搜索结果", value: promptDrafts.searchPrompt },
-                  ]).map(promptItem => {
-                    const isOpen = expandedPrompts.has(promptItem.id);
-                    return (
-                      <div key={promptItem.id} className={`cp-shopping-settings-prompt${isOpen ? " is-open" : ""}`}>
-                        <button
-                          type="button"
-                          className="cp-shopping-settings-prompt-head"
-                          aria-expanded={isOpen}
-                          onClick={() => setExpandedPrompts(current => {
-                            const next = new Set(current);
-                            if (next.has(promptItem.id)) next.delete(promptItem.id);
-                            else next.add(promptItem.id);
-                            return next;
-                          })}
-                        >
-                          <span>{promptItem.label}</span>
-                          <ChevronDown size={15} strokeWidth={2} />
-                        </button>
-                        {isOpen ? (
-                          <textarea
-                            className="cp-shopping-settings-prompt-textarea"
-                            value={promptItem.value}
-                            onChange={event => updatePromptDraft(promptItem.id, event.target.value)}
-                          />
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              </>
-            ) : (
-              <div style={{ border: "1px solid #eee", borderRadius: "16px", padding: "12px", background: "#fff" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", marginBottom: "10px" }}>
-                <div style={{ minWidth: 0 }}>
-                  <strong style={{ display: "block", fontSize: "calc(12px*var(--app-text-scale,1))", color: "#222", lineHeight: 1.25 }}>物流时间模拟</strong>
-                  <span style={{ display: "block", fontSize: "calc(11px*var(--app-text-scale,1))", color: "#999", marginTop: "3px", lineHeight: 1.35 }}>新订单会在该范围内自动到货</span>
-                </div>
-                <button type="button" onClick={resetDeliveryDraft} style={{ flex: "0 0 auto", border: "1px solid #eee", background: "#fafafa", color: "#666", borderRadius: "14px", padding: "7px 10px", fontSize: "calc(11px*var(--app-text-scale,1))" }}>默认</button>
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-                <label style={{ display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 }}>
-                  <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#777" }}>最短到货（分钟）</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={10080}
-                    value={promptDrafts.deliveryMinMinutes}
-                    onChange={event => updateDeliveryDraft("deliveryMinMinutes", event.target.value)}
-                    style={{ width: "100%", minWidth: 0, height: "34px", border: "1px solid #eee", borderRadius: "12px", padding: "0 10px", fontSize: "calc(12px*var(--app-text-scale,1))", color: "#222", outline: "none" }}
-                  />
-                </label>
-                <label style={{ display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 }}>
-                  <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#777" }}>最长到货（分钟）</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={10080}
-                    value={promptDrafts.deliveryMaxMinutes}
-                    onChange={event => updateDeliveryDraft("deliveryMaxMinutes", event.target.value)}
-                    style={{ width: "100%", minWidth: 0, height: "34px", border: "1px solid #eee", borderRadius: "12px", padding: "0 10px", fontSize: "calc(12px*var(--app-text-scale,1))", color: "#222", outline: "none" }}
-                  />
-                </label>
-              </div>
-              </div>
-            )}
-            <div style={{ display: "flex", gap: "10px", justifyContent: "space-between", marginTop: "14px" }}>
-              <button type="button" onClick={settingsTab === "prompts" ? resetPromptDraft : resetDeliveryDraft} style={{ border: "1px solid #eee", background: "#fff", color: "#555", borderRadius: "16px", padding: "9px 14px", fontSize: "calc(12px*var(--app-text-scale,1))" }}>
-                {settingsTab === "prompts" ? "恢复默认提示词" : "恢复默认时间"}
-              </button>
-              <button type="button" onClick={handleSavePrompt} style={{ border: "none", background: "#ff6b00", color: "#fff", borderRadius: "16px", padding: "9px 18px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 700 }}>保存</button>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setRegionPickerOpen(false);
+                setPromptOpen(true);
+              }}
+              style={{ width: "100%", marginTop: "12px", border: "1px solid #eee", background: "#fafafa", color: "#555", borderRadius: "14px", padding: "9px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 600 }}
+            >
+              自定义地区名称与货币 → 打开设置
+            </button>
           </div>
         </div>
       )}
@@ -1925,26 +2391,66 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
       {confirmCheckoutOpen && (
         <div className="cp-shopping-translation-overlay" role="presentation" onClick={() => {
           setConfirmCheckoutOpen(false);
+          setPendingOrderForCheckout(null);
           setPaymentError(null);
         }}>
-          <div className="cp-shopping-translation-sheet" role="dialog" aria-modal="true" aria-label="选择付款方式" onClick={event => event.stopPropagation()}>
-            <div className="cp-shopping-translation-head">
-              <span>选择付款方式</span>
+          <div className="cp-shopping-translation-sheet" role="dialog" aria-modal="true" aria-label="选择付款方式" onClick={event => event.stopPropagation()} style={{ maxHeight: "84vh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+            <div className="cp-shopping-translation-head" style={{ flexShrink: 0 }}>
+              <span>{pendingOrderForCheckout ? "改由自己付款" : "确认下单与付款"}</span>
               <button type="button" onClick={() => {
                 setConfirmCheckoutOpen(false);
+                setPendingOrderForCheckout(null);
                 setPaymentError(null);
               }}>Close</button>
             </div>
 
-            <div style={{ background: "#fff7ed", border: "1px solid rgba(255,107,0,0.14)", borderRadius: "18px", padding: "14px 16px", marginBottom: "14px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+            <div style={{ background: "#fff7ed", border: "1px solid rgba(255,107,0,0.14)", borderRadius: "18px", padding: "14px 16px", marginBottom: "12px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexShrink: 0 }}>
               <div style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
-                <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#9a5a18", fontWeight: 700 }}>应付金额</span>
-                <strong style={{ fontSize: "calc(22px*var(--app-text-scale,1))", color: "#222", lineHeight: 1 }}>{formatShoppingAmount(cartTotals.totalPayment)}</strong>
+                <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#9a5a18", fontWeight: 700 }}>
+                  应付金额 · {!pendingOrderForCheckout ? cartDeliveryPreview.etaText : (pendingOrderForCheckout.mode === "takeout" ? "外卖订单" : "网购订单")}
+                </span>
+                <strong style={{ fontSize: "calc(22px*var(--app-text-scale,1))", color: "#222", lineHeight: 1 }}>{formatShoppingAmount(checkoutPayableAmount, checkoutCurrencySymbol)}</strong>
               </div>
               <CreditCard size={24} color="#ff6b00" />
             </div>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: "10px", maxHeight: "42vh", overflowY: "auto", paddingRight: "2px" }}>
+            {!pendingOrderForCheckout && selectedAddress?.ownerType === "character" && selectedAddress.characterId && (
+              <div style={{ background: "#faf5ff", border: "1px solid #e9d5ff", borderRadius: "16px", padding: "12px", marginBottom: "12px", display: "flex", flexDirection: "column", gap: "8px", flexShrink: 0 }}>
+                <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", cursor: "pointer" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "calc(12.5px*var(--app-text-scale,1))", fontWeight: 700, color: "#7e22ce" }}>
+                    <Gift size={15} />
+                    <span>开启「惊喜送达」给 {selectedAddress.recipientName}</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={surpriseEnabled}
+                    onChange={e => setSurpriseEnabled(e.target.checked)}
+                  />
+                </label>
+                {surpriseEnabled && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                    <input
+                      value={surpriseMessage}
+                      onChange={e => setSurpriseMessage(e.target.value)}
+                      placeholder="写一张随包裹/外卖送达的附言卡片（选填）"
+                      style={{ height: "34px", border: "1px solid #e9d5ff", borderRadius: "10px", padding: "0 10px", fontSize: "calc(12px*var(--app-text-scale,1))", background: "#fff" }}
+                    />
+                    <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", fontSize: "calc(11.5px*var(--app-text-scale,1))", color: "#6b21a8" }}>
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", cursor: "pointer" }}>
+                        <input type="checkbox" checked={surpriseAnonymous} onChange={e => setSurpriseAnonymous(e.target.checked)} />
+                        <span>匿名寄出</span>
+                      </label>
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", cursor: "pointer" }}>
+                        <input type="checkbox" checked={surpriseAutoNotify} onChange={e => setSurpriseAutoNotify(e.target.checked)} />
+                        <span>送达后自动发私聊礼物卡（防剧透）</span>
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "10px", flex: "1 1 auto", minHeight: 0, overflowY: "auto", paddingRight: "2px" }}>
               {[
                 {
                   id: WALLET_BALANCE_ACCOUNT_ID,
@@ -1969,7 +2475,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                 })),
               ].map(source => {
                 const active = selectedPaymentSource?.id === source.id;
-                const insufficient = source.balance < cartTotals.totalPayment;
+                const insufficient = source.balance < checkoutPayableAmount;
                 return (
                   <button
                     key={source.id}
@@ -2018,6 +2524,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
             <div style={{ display: "flex", gap: "10px", justifyContent: "space-between", marginTop: "14px" }}>
               <button type="button" onClick={() => {
                 setConfirmCheckoutOpen(false);
+                setPendingOrderForCheckout(null);
                 setPaymentError(null);
               }} style={{ flex: 1, border: "1px solid #eee", background: "#fff", color: "#555", borderRadius: "18px", padding: "12px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 700 }}>取消</button>
               <button type="button" disabled={!selectedPaymentSource || !selectedPaymentSourceCanPay} onClick={handleCheckout} style={{ flex: 1.4, border: "none", background: selectedPaymentSource && selectedPaymentSourceCanPay ? "#ff6b00" : "#eee", color: selectedPaymentSource && selectedPaymentSourceCanPay ? "#fff" : "#aaa", borderRadius: "18px", padding: "12px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 800 }}>确认付款</button>
@@ -2029,6 +2536,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
       {paymentRequestOpen && (
         <div className="cp-shopping-translation-overlay" role="presentation" onClick={() => {
           setPaymentRequestOpen(false);
+          setPendingOrderForPaymentReq(null);
           setPaymentRequestError(null);
         }}>
           <div
@@ -2043,17 +2551,27 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
               <span>请TA代付</span>
               <button type="button" onClick={() => {
                 setPaymentRequestOpen(false);
+                setPendingOrderForPaymentReq(null);
                 setPaymentRequestError(null);
               }}>Close</button>
             </div>
 
-            <div style={{ background: "#fff7ed", border: "1px solid rgba(255,107,0,0.14)", borderRadius: "18px", padding: "14px 16px", marginBottom: "14px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexShrink: 0 }}>
+            <div style={{ background: "#fff7ed", border: "1px solid rgba(255,107,0,0.14)", borderRadius: "18px", padding: "14px 16px", marginBottom: "12px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexShrink: 0 }}>
               <div style={{ display: "flex", flexDirection: "column", gap: "3px", minWidth: 0 }}>
                 <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#9a5a18", fontWeight: 700 }}>代付金额</span>
-                <strong style={{ fontSize: "calc(22px*var(--app-text-scale,1))", color: "#222", lineHeight: 1 }}>{formatShoppingAmount(cartTotals.totalPayment)}</strong>
+                <strong style={{ fontSize: "calc(22px*var(--app-text-scale,1))", color: "#222", lineHeight: 1 }}>
+                  {pendingOrderForPaymentReq ? pendingOrderForPaymentReq.totalLabel : formatShoppingAmount(cartTotals.totalPayment, activeRegion.currencySymbol)}
+                </strong>
               </div>
               <HeartHandshake size={24} color="#ff6b00" />
             </div>
+
+            <input
+              value={paymentRequestNote}
+              onChange={e => setPaymentRequestNote(e.target.value)}
+              placeholder="给TA留一句撒娇或说明的话（选填，将随代付卡发送）"
+              style={{ flexShrink: 0, height: "38px", border: "1px solid #eee", borderRadius: "14px", padding: "0 12px", marginBottom: "12px", fontSize: "calc(12.5px*var(--app-text-scale,1))", color: "#222", outline: "none", background: "#fff" }}
+            />
 
             {paymentRequestTargets.length === 0 ? (
               <div className="cp-shopping-status cp-empty-copy" style={{ minHeight: "120px" }}>
@@ -2112,6 +2630,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
             <div style={{ display: "flex", gap: "10px", justifyContent: "space-between", marginTop: "14px", flexShrink: 0 }}>
               <button type="button" onClick={() => {
                 setPaymentRequestOpen(false);
+                setPendingOrderForPaymentReq(null);
                 setPaymentRequestError(null);
               }} style={{ flex: 1, border: "1px solid #eee", background: "#fff", color: "#555", borderRadius: "18px", padding: "12px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 700 }}>取消</button>
               <button type="button" disabled={!selectedPaymentRequestTargetId} onClick={sendPaymentRequest} style={{ flex: 1.4, border: "none", background: selectedPaymentRequestTargetId ? "#ff6b00" : "#eee", color: selectedPaymentRequestTargetId ? "#fff" : "#aaa", borderRadius: "18px", padding: "12px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 800 }}>发送请求</button>
@@ -2134,8 +2653,8 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
 
       {confirmRefreshOpen && (
         <ConfirmDialog
-          title="刷新首页推荐？"
-          message="将重新生成首页分类推荐。收藏、购物车和订单不会受影响。"
+          title={activeMode === "takeout" ? "刷新外卖频道？" : "刷新首页推荐？"}
+          message={activeMode === "takeout" ? `将按【${activeRegion.name}】地区重新生成全部外卖分类。若只想更新单个分类，可在分类内点「仅刷新本分类」。` : `将按【${activeRegion.name}】地区重新生成首页全部推荐分类。若只想更新单个分类，可在分类内点「仅刷新本分类」。`}
           variant="action"
           confirmLabel="刷新"
           cancelLabel="取消"
