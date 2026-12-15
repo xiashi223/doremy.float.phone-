@@ -742,11 +742,7 @@ function normalizeLayout(raw: unknown, widgets: WidgetInstance[], dockIds: Set<D
   const layout = {} as DesktopLayout;
   for (let page = 1; page <= maxPage; page += 1) {
     const pageKey = getDesktopPageKey(page);
- main
-    // Icons that live in the dock must never appear on a page.
-
     // Icons that live in the dock or were hidden by the user must never appear on a page.
- feat/batch4-and-extras
     layout[pageKey] = normalizePageV2(candidate[pageKey], widgets.filter(w => w.page === page), folderIds)
       .filter((ic) => !dockIds.has(ic.id) && !hiddenIds.has(ic.id));
   }

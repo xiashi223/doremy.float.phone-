@@ -1003,7 +1003,6 @@ export function loadNativeTimeline(
         });
     }
 
- main
     // 购物/外卖惊喜送达防剧透投影：仅在包裹/外卖送达后才写入角色短期记忆。
     for (const shopEntry of loadShoppingProjectionEntries(characterId, { afterTimestamp: options?.afterTimestamp, userName })) {
         entries.push({
@@ -1049,7 +1048,6 @@ export function loadNativeTimeline(
         })()
         : entries;
 
-feat/batch4-and-extras
     // Sort by timestamp ascending
     filteredEntries.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
     return filteredEntries;
