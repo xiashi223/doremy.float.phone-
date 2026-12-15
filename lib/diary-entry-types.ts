@@ -23,6 +23,14 @@ export type DiaryEntryRevision = {
   savedAt: string;
 };
 
+export type DiaryEntryReply = {
+  id: string;
+  author: "user" | "character";
+  authorName: string;
+  content: string;
+  createdAt: string;
+};
+
 export type DiaryEntry = {
   id: string;
   characterId: string;
@@ -41,6 +49,8 @@ export type DiaryEntry = {
   isFavorite?: boolean;
   /** Previous content snapshots, newest last. */
   revisionHistory?: DiaryEntryRevision[];
+  /** Page-margin notes and character replies for this diary entry. */
+  replies?: DiaryEntryReply[];
 };
 
 export type DiaryEntryInput = {

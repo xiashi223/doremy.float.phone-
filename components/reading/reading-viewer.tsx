@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback, useMemo, useLayoutEffect } from "react";
-import { Bot, ChevronDown, ChevronRight, Languages, Menu, Minus, PenLine, Rocket, SendHorizontal, X, ZoomIn } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, Languages, ListOrdered, Menu, Minus, PenLine, Rocket, SendHorizontal, X, ZoomIn } from "lucide-react";
 import {
     loadChapters,
     loadProgress,
@@ -16,7 +16,9 @@ import {
     loadReadingInteractionConfig,
     saveReadingInteractionConfig,
     DEFAULT_READING_INTERACTION_CONFIG,
+    READING_BOOK_CHAPTERS_CHANGED_EVENT,
 } from "@/lib/reading-storage";
+import { ReadingChapterEditorDialog } from "./reading-chapter-editor";
 import { generateAnnotationBatch, generateReadingChat, parseReadingDiscussResponse, type ReadingDiscussAction, type ReadingDiscussContext } from "@/lib/reading-engine";
 import { loadChatMessages, pushChatMessage, deleteChatMessage, editChatMessage, loadChatContacts, createOrGetSession, isReadingDiscussMessage } from "@/lib/chat-storage";
 import type { ChatMessage, ChatSession } from "@/lib/chat-storage";
@@ -237,9 +239,22 @@ export function ReadingViewer({ book, onBack }: Props) {
     // 阅读器保持挂载（返回书架不卸载），书架设置页保存后通过事件同步最新配置
     useEffect(() => {
         const reload = () => setReadingConfig(loadReadingInteractionConfig());
+        const reloadChapters = (event: Event) => {
+            const detail = (event as CustomEvent<{ bookId?: string }>).detail;
+            if (detail?.bookId && detail.bookId !== book.id) return;
+            void loadChapters(book.id).then((list) => {
+                setChapters(list);
+                setChapterIndex((prev) => Math.min(prev, Math.max(0, list.length - 1)));
+                setTxtLayoutVersion((v) => v + 1);
+            });
+        };
         window.addEventListener("reading-interaction-config-changed", reload);
-        return () => window.removeEventListener("reading-interaction-config-changed", reload);
-    }, []);
+        window.addEventListener(READING_BOOK_CHAPTERS_CHANGED_EVENT, reloadChapters);
+        return () => {
+            window.removeEventListener("reading-interaction-config-changed", reload);
+            window.removeEventListener(READING_BOOK_CHAPTERS_CHANGED_EVENT, reloadChapters);
+        };
+    }, [book.id]);
     const [chapters, setChapters] = useState<BookChapter[]>([]);
     const [chapterIndex, setChapterIndex] = useState(0);
     const [pdfCurrentPage, setPdfCurrentPage] = useState(1);
@@ -286,6 +301,7 @@ export function ReadingViewer({ book, onBack }: Props) {
         pdfPreloadEnabled: readingConfig.pdfPreloadEnabled !== false,
     }));
     const [showNavigationDialog, setShowNavigationDialog] = useState(false);
+    const [showChapterEditor, setShowChapterEditor] = useState(false);
     const [pdfJumpPage, setPdfJumpPage] = useState<number | undefined>(undefined);
     /** PDF 手动预批注对话框：自定义起始页/结束页，确认后立即预解析并预生成该范围批注 */
     const [pdfPrefetchDialogOpen, setPdfPrefetchDialogOpen] = useState(false);
@@ -2745,15 +2761,41 @@ export function ReadingViewer({ book, onBack }: Props) {
                     </div>
                 </ContentDialog>
             )}
+            {showChapterEditor && (
+                <ReadingChapterEditorDialog
+                    book={book}
+                    onClose={() => setShowChapterEditor(false)}
+                    onChaptersChanged={(next) => {
+                        setChapters(next);
+                        setChapterIndex((prev) => Math.min(prev, Math.max(0, next.length - 1)));
+                        setTxtLayoutVersion((v) => v + 1);
+                    }}
+                    onJumpToChapter={(idx) => handleNavChapterClick(idx)}
+                />
+            )}
             {showNavigationDialog && (
                 <>
                     <div className="reading-nav-backdrop" onClick={() => setShowNavigationDialog(false)} />
                     <aside className="reading-nav-drawer">
                         <header className="reading-nav-header">
                             <span className="reading-nav-title">导航</span>
-                            <button type="button" className="reading-nav-close" onClick={() => setShowNavigationDialog(false)} aria-label="关闭">
-                                <X size={18} strokeWidth={2} />
-                            </button>
+                            <div className="flex items-center gap-1.5">
+                                {!isPdf && (
+                                    <button
+                                        type="button"
+                                        className="ui-btn ui-btn-outline py-1 px-2.5 ts-12"
+                                        onClick={() => {
+                                            setShowNavigationDialog(false);
+                                            setShowChapterEditor(true);
+                                        }}
+                                    >
+                                        <ListOrdered size={13} /> 管理章节
+                                    </button>
+                                )}
+                                <button type="button" className="reading-nav-close" onClick={() => setShowNavigationDialog(false)} aria-label="关闭">
+                                    <X size={18} strokeWidth={2} />
+                                </button>
+                            </div>
                         </header>
                         <div className="reading-nav-chapter-count">共{chapters.length}章</div>
                         <div className="reading-nav-chapter-list">

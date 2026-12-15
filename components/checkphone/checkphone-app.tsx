@@ -69,12 +69,15 @@ import { loadCharacters } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
 import {
   CHECKPHONE_APP_SPECS,
+  CHECKPHONE_DOCK_APP_IDS,
+  CHECKPHONE_FIXED_APP_IDS,
+  CHECKPHONE_OPTIONAL_POOL_APP_IDS,
   isCheckPhoneAppId,
   type CheckPhoneAppId,
   type CheckPhoneManifest,
   type CheckPhoneSnapshot,
 } from "@/lib/checkphone-config";
-import { generateCheckPhoneAppBatch, generateCheckPhoneManifest } from "@/lib/checkphone-engine";
+import { buildCustomCheckPhoneManifest, generateCheckPhoneAppBatch, generateCheckPhoneManifest } from "@/lib/checkphone-engine";
 import {
   clearPhoneManifest,
   loadPhoneManifest,
@@ -339,8 +342,9 @@ export function CheckPhoneApp({ onClose }: CheckPhoneAppProps) {
   const handleTouchEnd = (e: React.TouchEvent) => {
     const diff = Math.abs(touchStartX - e.changedTouches[0].clientX);
     if (diff > 40) { // sensitivity
+      const maxPage = (activeCharId && sanitizeCheckPhoneAppIds(states[activeCharId]?.manifest?.topAppIds).length > 12) ? 2 : 1;
       if (touchStartX > e.changedTouches[0].clientX) {
-        setDesktopPage(Math.min(1, desktopPage + 1));
+        setDesktopPage(Math.min(maxPage, desktopPage + 1));
       } else {
         setDesktopPage(Math.max(0, desktopPage - 1));
       }
@@ -359,6 +363,8 @@ export function CheckPhoneApp({ onClose }: CheckPhoneAppProps) {
   const [unreadAppIdsByCharacter, setUnreadAppIdsByCharacter] = useState<Record<string, CheckPhoneAppId[]>>({});
   const [promptEditorOpen, setPromptEditorOpen] = useState(false);
   const [promptDraft, setPromptDraft] = useState(DEFAULT_CHECKPHONE_BILINGUAL_PROMPT);
+  const [appPickerOpen, setAppPickerOpen] = useState(false);
+  const [appPickerDraft, setAppPickerDraft] = useState<CheckPhoneAppId[]>([]);
   const [checkPhoneSettings, setCheckPhoneSettings] = useState<CheckPhoneSettings>({
     bilingualTranslationEnabled: true,
     collapseBilingualTranslation: true,
@@ -474,6 +480,61 @@ export function CheckPhoneApp({ onClose }: CheckPhoneAppProps) {
   function saveCheckPhonePromptDraft() {
     updateCheckPhoneSettings({ bilingualTranslationPrompt: promptDraft });
     setPromptEditorOpen(false);
+  }
+
+  function openAppPicker() {
+    if (!activeCharId) return;
+    const saved = checkPhoneSettings.customAppsByCharacter?.[activeCharId];
+    const currentIds = saved && saved.length > 0
+      ? saved
+      : manifest
+        ? sanitizeCheckPhoneAppIds(manifest.allAppIds)
+        : [...CHECKPHONE_DOCK_APP_IDS, ...CHECKPHONE_FIXED_APP_IDS, ...CHECKPHONE_OPTIONAL_POOL_APP_IDS.slice(0, 8)];
+    setAppPickerDraft(currentIds);
+    setAppPickerOpen(true);
+    setSettingsOpen(false);
+  }
+
+  function togglePickerApp(appId: CheckPhoneAppId) {
+    setAppPickerDraft((prev) => {
+      if (prev.includes(appId)) {
+        if (prev.length <= 1) return prev;
+        return prev.filter((id) => id !== appId);
+      }
+      return [...prev, appId];
+    });
+  }
+
+  async function handleSaveAppPicker() {
+    if (!activeCharId || appPickerDraft.length === 0) return;
+    const nextMap = {
+      ...(checkPhoneSettings.customAppsByCharacter || {}),
+      [activeCharId]: [...appPickerDraft],
+    };
+    updateCheckPhoneSettings({ customAppsByCharacter: nextMap });
+    const nextManifest = buildCustomCheckPhoneManifest(activeCharId, appPickerDraft, manifest);
+    await savePhoneManifest(nextManifest);
+    setManifestsCacheMap((prev) => ({ ...prev, [activeCharId]: nextManifest }));
+    setStates((prev) => ({
+      ...prev,
+      [activeCharId]: {
+        manifest: nextManifest,
+        loading: false,
+        loaded: true,
+        error: null,
+        debugRawOutput: null,
+      },
+    }));
+    if (nextManifest.topAppIds.length <= 12 && desktopPage > 1) setDesktopPage(1);
+    setAppPickerOpen(false);
+  }
+
+  function handleResetAppPickerToDefault() {
+    if (!activeCharId) return;
+    const nextMap = { ...(checkPhoneSettings.customAppsByCharacter || {}) };
+    delete nextMap[activeCharId];
+    updateCheckPhoneSettings({ customAppsByCharacter: nextMap });
+    setAppPickerOpen(false);
   }
 
   const activeEmbeddedAppView = useMemo(() => {
@@ -702,6 +763,16 @@ export function CheckPhoneApp({ onClose }: CheckPhoneAppProps) {
                         onChange={(checked) => updateCheckPhoneSettings({ collapseBilingualTranslation: checked })}
                         disabled={!!activeState?.loading}
                       />
+                    </div>
+                    <div className="cp-desktop-settings-action">
+                      <button
+                        type="button"
+                        className="ui-btn ui-btn-outline cp-desktop-settings-edit-prompt"
+                        onClick={openAppPicker}
+                        disabled={!!activeState?.loading}
+                      >
+                        自选桌面子应用{activeCharId && checkPhoneSettings.customAppsByCharacter?.[activeCharId]?.length ? `（已选 ${checkPhoneSettings.customAppsByCharacter[activeCharId].length}）` : ""}
+                      </button>
                     </div>
                     {checkPhoneSettings.bilingualTranslationEnabled && (
                       <div className="cp-desktop-settings-action">
@@ -972,11 +1043,30 @@ export function CheckPhoneApp({ onClose }: CheckPhoneAppProps) {
                         })}
                       </div>
                     </div>
+                    {topApps.length > 12 && (
+                      <div className="cp-desktop-page">
+                        <div className="cp-app-grid">
+                          {topApps.slice(12).map((appId) => {
+                            const spec = CHECKPHONE_APP_SPECS[appId];
+                            return (
+                              <button key={appId} type="button" className="cp-app-btn" onClick={() => openApp(appId)}>
+                                <div className={getAppIconClass(appId)}>
+                                  <AppGlyph appId={appId} size={32} strokeWidth={1.4} />
+                                  {unreadAppIds.includes(appId) && <span className="pointer-events-none absolute -right-1 -top-1 h-3 w-3 rounded-full border-2 border-white bg-[#ff3b30] shadow-sm" aria-label="有新内容" />}
+                                </div>
+                                <span className="cp-app-label">{spec.shortLabel ?? spec.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div className="cp-page-dots">
                     <span className={desktopPage === 0 ? "active" : ""} onClick={() => setDesktopPage(0)}></span>
                     <span className={desktopPage === 1 ? "active" : ""} onClick={() => setDesktopPage(1)}></span>
+                    {topApps.length > 12 && <span className={desktopPage === 2 ? "active" : ""} onClick={() => setDesktopPage(2)}></span>}
                   </div>
 
                   <div className="cp-dock-area">
@@ -1036,6 +1126,71 @@ export function CheckPhoneApp({ onClose }: CheckPhoneAppProps) {
                     {batchStatus.message}
                   </div>
                 )}
+              </div>
+            </ContentDialog>
+          )}
+
+          {appPickerOpen && activeCharacter && (
+            <ContentDialog
+              title={`自选 ${activeCharacter.name} 的手机子应用`}
+              confirmLabel={`保存并生效（${appPickerDraft.length}）`}
+              cancelLabel="取消"
+              onCancel={() => setAppPickerOpen(false)}
+              onConfirm={() => { void handleSaveAppPicker(); }}
+            >
+              <div className="flex flex-col gap-3">
+                <p className="menu-desc">勾选想在该角色手机上展示的子应用（至少保留 1 个），保存后立即生效、不消耗 API，重新刷新桌面时也会遵循此配置。</p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="ui-btn ui-btn-ghost text-xs"
+                    onClick={() => setAppPickerDraft([...CHECKPHONE_DOCK_APP_IDS, ...CHECKPHONE_FIXED_APP_IDS, ...CHECKPHONE_OPTIONAL_POOL_APP_IDS])}
+                  >
+                    全选（23）
+                  </button>
+                  <button
+                    type="button"
+                    className="ui-btn ui-btn-ghost text-xs"
+                    onClick={() => setAppPickerDraft([...CHECKPHONE_DOCK_APP_IDS, ...CHECKPHONE_FIXED_APP_IDS])}
+                  >
+                    仅核心（8）
+                  </button>
+                  <button
+                    type="button"
+                    className="ui-btn ui-btn-ghost text-xs"
+                    onClick={handleResetAppPickerToDefault}
+                  >
+                    恢复 AI 自动分配
+                  </button>
+                </div>
+                <div className="flex max-h-[48vh] flex-col gap-3 overflow-y-auto pr-1">
+                  {([
+                    { label: "底部 Dock", ids: CHECKPHONE_DOCK_APP_IDS },
+                    { label: "核心应用", ids: CHECKPHONE_FIXED_APP_IDS },
+                    { label: "拓展应用", ids: CHECKPHONE_OPTIONAL_POOL_APP_IDS },
+                  ] as const).map((group) => (
+                    <div key={group.label} className="flex flex-col gap-1.5">
+                      <div className="text-xs font-semibold text-black/55">{group.label}</div>
+                      <div className="grid grid-cols-2 gap-2">
+                        {group.ids.map((appId) => {
+                          const checked = appPickerDraft.includes(appId);
+                          return (
+                            <button
+                              key={appId}
+                              type="button"
+                              className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition ${checked ? "border-black bg-black text-white" : "border-black/10 bg-black/[0.03] text-black"}`}
+                              onClick={() => togglePickerApp(appId)}
+                            >
+                              <span className="shrink-0"><AppGlyph appId={appId} size={18} strokeWidth={1.8} /></span>
+                              <span className="min-w-0 flex-1 truncate text-xs font-medium">{CHECKPHONE_APP_SPECS[appId].label}</span>
+                              <span className={`h-3.5 w-3.5 shrink-0 rounded-full border ${checked ? "border-white bg-white" : "border-black/25"}`} />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             </ContentDialog>
           )}

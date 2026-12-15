@@ -66,6 +66,9 @@ export type MemoryConfig = {
         interview_magazine?: number; cocreate?: number; diary?: number; moments?: number;
         checkphone?: number; xiaohongshu?: number; game?: number; map?: number; custom_app?: number;
     };
+    /** 按应用独立覆盖短期记忆 Token 截断量（不填则跟随全局 shortTermTokenBudget） */
+    shortTermAppTokenBudgets?: Record<string, number>;
+
     /** @deprecated 旧版按来源裁剪；保留读取兼容，不再作为注入上限。 */
     shortTermSourceLimits?: {
         chat?: number;

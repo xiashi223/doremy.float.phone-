@@ -321,7 +321,35 @@ function uniqueAppIds(ids: string[]): CheckPhoneAppId[] {
   return result;
 }
 
+/** 按用户自选的子应用列表直接构造查手机桌面清单（支持任意数量 1–23 个子应用，不消耗 API） */
+export function buildCustomCheckPhoneManifest(
+  characterId: string,
+  selectedAppIds: CheckPhoneAppId[],
+  existing?: CheckPhoneManifest | null,
+): CheckPhoneManifest {
+  const unique = uniqueAppIds(selectedAppIds);
+  const dock = CHECKPHONE_DOCK_APP_IDS.filter((id) => unique.includes(id));
+  const fixed = CHECKPHONE_FIXED_APP_IDS.filter((id) => unique.includes(id));
+  const optional = CHECKPHONE_OPTIONAL_POOL_APP_IDS.filter((id) => unique.includes(id));
+  const top = [...fixed, ...optional];
+  const now = new Date().toISOString();
+  return {
+    characterId,
+    dockAppIds: dock,
+    fixedAppIds: fixed,
+    optionalAppIds: optional,
+    topAppIds: top,
+    allAppIds: [...top, ...dock],
+    generatedAt: existing?.generatedAt ?? now,
+    updatedAt: now,
+  };
+}
+
 function normalizeManifest(characterId: string, payload: unknown): CheckPhoneManifest | null {
+  const customSelected = loadCheckPhoneSettings().customAppsByCharacter?.[characterId];
+  if (Array.isArray(customSelected) && customSelected.length > 0) {
+    return buildCustomCheckPhoneManifest(characterId, customSelected);
+  }
   if (!payload || typeof payload !== "object") return null;
   const record = payload as Record<string, unknown>;
   const optionalRaw = Array.isArray(record.optionalAppIds) ? record.optionalAppIds.map(String) : [];

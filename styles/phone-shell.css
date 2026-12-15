@@ -505,6 +505,7 @@
 
 .icon-item,
 .dock-item {
+  position: relative;
   border: 0;
   background: transparent;
   border-radius: 18px;
@@ -783,6 +784,33 @@
 .edit-mode .widget-delete-btn {
   display: block;
   animation: none;
+}
+
+.icon-hide-btn {
+  position: absolute;
+  top: -5px;
+  left: calc((100% - min(58px, var(--slot-size, 58px))) / 2 - 5px);
+  z-index: 12;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.58);
+  color: #fff;
+  font-size: calc(15px * var(--app-text-scale, 1));
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  pointer-events: auto;
+}
+.dock-item .icon-hide-btn {
+  top: 2px;
+  left: calc((100% - 58px) / 2 - 3px);
 }
 
 .edit-mode-edit,

@@ -10,6 +10,7 @@ import {
   type AnonymousQaQuestion,
 } from "@/lib/anonymous-qa";
 import { requestAnonymousQuestionFromCharacter } from "@/lib/anonymous-qa-proactive";
+import { QuestionBoxPanel } from "@/components/question-box/question-box-panel";
 
 type Tab = "all" | "compose" | "sent";
 function notify(message: string, kind: "success" | "error" | "info" = "success") {
@@ -20,6 +21,7 @@ function stamp(value: number) {
 }
 
 export function AnonymousQaApp({ onClose }: { onClose: () => void }) {
+  const [boxMode, setBoxMode] = useState<"v2" | "legacy">("v2");
   const [tab, setTab] = useState<Tab>("all");
   const [characters, setCharacters] = useState(() => loadCharacters());
   const [questions, setQuestions] = useState<AnonymousQaQuestion[]>(() => loadAnonymousQa());
@@ -173,6 +175,14 @@ export function AnonymousQaApp({ onClose }: { onClose: () => void }) {
           <p className="mt-3 text-[11px] leading-5 text-[#777]">问题与回答对所有角色公开可见，但提问者身份始终隐藏。每个问题仍可指定一位回答对象，只有 TA 能正式回复。</p>
         </header>
 
+        <div className="mb-5 flex items-center gap-2">
+          <button type="button" onClick={() => setBoxMode("v2")} className={`flex-1 rounded-full py-2 text-xs font-semibold transition ${boxMode === "v2" ? "bg-[#171717] text-white" : "bg-white text-[#666] border border-[#deded9]"}`}>限时开箱 · 掉马认领</button>
+          <button type="button" onClick={() => setBoxMode("legacy")} className={`flex-1 rounded-full py-2 text-xs font-semibold transition ${boxMode === "legacy" ? "bg-[#171717] text-white" : "bg-white text-[#666] border border-[#deded9]"}`}>旧版公共墙（{inbox.length}）</button>
+        </div>
+
+        {boxMode === "v2" ? (
+          <QuestionBoxPanel onNotice={(msg) => notify(msg)} />
+        ) : (<>
         <nav className="grid grid-cols-3 gap-5 mb-5 border-b border-[#deded9]" role="tablist">
           {([["all","全部问题"],["compose","匿名提问"],["sent","我发出的"]] as Array<[Tab,string]>).map(([id,label]) =>
             <button key={id} type="button" role="tab" aria-selected={tab===id} className="aq-tab" onClick={()=>setTab(id)}>{label}</button>
@@ -250,6 +260,7 @@ export function AnonymousQaApp({ onClose }: { onClose: () => void }) {
             })}
           </div>
         )}
+        </>) }
         <footer className="mt-6 flex items-center justify-center gap-2 text-[9px] tracking-[.2em] text-[#aaa]"><Sparkles size={10}/> NO NAME · OPEN TO ALL · IDENTITY HIDDEN</footer>
       </div>
     </PageShell>

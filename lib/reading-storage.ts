@@ -155,11 +155,166 @@ export async function saveChapters(bookId: string, chapters: BookChapter[]): Pro
     _chaptersCache.set(bookId, next);
 }
 
+export const READING_BOOK_CHAPTERS_CHANGED_EVENT = "reading-book-chapters-changed";
+
+function notifyBookChaptersChanged(bookId: string): void {
+    if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(READING_BOOK_CHAPTERS_CHANGED_EVENT, { detail: { bookId } }));
+    }
+}
+
 export async function loadChapters(bookId: string): Promise<BookChapter[]> {
     if (_chaptersCache.has(bookId)) return _chaptersCache.get(bookId)!;
     const chapters = await db.chapters.where("bookId").equals(bookId).sortBy("index");
     _chaptersCache.set(bookId, chapters);
     return chapters;
+}
+
+/** 将纯文本按换行拆为阅读段落（保留有内容的段落） */
+export function splitTextToParagraphs(rawText: string): string[] {
+    return rawText
+        .replace(/\r\n/g, "\n")
+        .replace(/\r/g, "\n")
+        .split(/\n+/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+}
+
+/** 手动新建一本可随时增改章节的书（适合分批整理跨平台记忆或自建笔记书） */
+export async function createManualBook(input: {
+    title: string;
+    author?: string;
+    initialChapterTitle?: string;
+    initialText?: string;
+}): Promise<Book> {
+    const bookId = `book_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const title = input.title.trim() || "未命名书本";
+    const author = input.author?.trim() || undefined;
+    const paragraphs = input.initialText?.trim()
+        ? splitTextToParagraphs(input.initialText)
+        : ["（本书已创建，可在目录或书架菜单中随时新增或编辑章节）"];
+    const firstChapter: BookChapter = {
+        id: `${bookId}_ch_${Date.now()}_0`,
+        bookId,
+        index: 0,
+        title: input.initialChapterTitle?.trim() || "第一章",
+        paragraphs,
+    };
+    const book: Book = {
+        id: bookId,
+        title,
+        author,
+        format: "txt",
+        totalChapters: 1,
+        createdAt: new Date().toISOString(),
+    };
+    await addBook(book);
+    await saveChapters(bookId, [firstChapter]);
+    notifyBookChaptersChanged(bookId);
+    return book;
+}
+
+/** 在书本末尾追加一章或多章，并同步 totalChapters 与缓存 */
+export async function appendBookChapters(
+    bookId: string,
+    newChapters: Array<{ title: string; paragraphs: string[] }>,
+): Promise<BookChapter[]> {
+    if (newChapters.length === 0) return loadChapters(bookId);
+    const existing = await loadChapters(bookId);
+    const startIndex = existing.length;
+    const stamp = Date.now();
+    const created: BookChapter[] = newChapters.map((item, offset) => ({
+        id: `${bookId}_ch_${stamp}_${offset}_${Math.random().toString(36).slice(2, 5)}`,
+        bookId,
+        index: startIndex + offset,
+        title: item.title.trim() || `第${startIndex + offset + 1}章`,
+        paragraphs: item.paragraphs.length > 0 ? item.paragraphs : ["（空章节）"],
+    }));
+    await db.chapters.bulkPut(created);
+    const next = [...existing, ...created].sort((a, b) => a.index - b.index);
+    _chaptersCache.set(bookId, next);
+    const book = await db.books.get(bookId);
+    if (book) {
+        await updateBook({ ...book, totalChapters: next.length });
+    }
+    notifyBookChaptersChanged(bookId);
+    return next;
+}
+
+/** 修改已有章节的标题与正文 */
+export async function updateBookChapter(
+    bookId: string,
+    chapterId: string,
+    patch: { title: string; paragraphs: string[] },
+): Promise<BookChapter[]> {
+    const existing = await loadChapters(bookId);
+    const target = existing.find((c) => c.id === chapterId);
+    if (!target) return existing;
+    const updated: BookChapter = {
+        ...target,
+        title: patch.title.trim() || target.title,
+        paragraphs: patch.paragraphs.length > 0 ? patch.paragraphs : ["（空章节）"],
+    };
+    await db.chapters.put(updated);
+    const next = existing.map((c) => (c.id === chapterId ? updated : c));
+    _chaptersCache.set(bookId, next);
+    notifyBookChaptersChanged(bookId);
+    return next;
+}
+
+/** 删除指定章节，并重排剩余章节 index（同时迁移后续章节的批注索引） */
+export async function deleteBookChapter(bookId: string, chapterId: string): Promise<BookChapter[]> {
+    const existing = await loadChapters(bookId);
+    const removedPos = existing.findIndex((c) => c.id === chapterId);
+    if (removedPos < 0) return existing;
+    const removedChapter = existing[removedPos];
+    const removedIdx = removedChapter.index;
+
+    await db.chapters.delete(chapterId);
+    const remaining = existing
+        .filter((c) => c.id !== chapterId)
+        .map((c, idx) => (c.index === idx ? c : { ...c, index: idx }));
+    if (remaining.length > 0) {
+        await db.chapters.bulkPut(remaining);
+    }
+    _chaptersCache.set(bookId, remaining);
+
+    // 同步清理被删章节的批注，并将后续章节批注的 chapterIndex 前移 1
+    const bookAnnotations = await db.annotations
+        .where("[bookId+chapterIndex]")
+        .between([bookId, Dexie.minKey], [bookId, Dexie.maxKey])
+        .toArray();
+    const toDeleteIds: string[] = [];
+    const toUpdate: ReadingAnnotation[] = [];
+    for (const a of bookAnnotations) {
+        if (a.chapterIndex === removedIdx) {
+            toDeleteIds.push(a.id);
+        } else if (a.chapterIndex > removedIdx) {
+            toUpdate.push({ ...a, chapterIndex: a.chapterIndex - 1 });
+        }
+    }
+    if (toDeleteIds.length > 0) await db.annotations.bulkDelete(toDeleteIds);
+    if (toUpdate.length > 0) await db.annotations.bulkPut(toUpdate);
+    for (const key of Array.from(_annotationsCache.keys())) {
+        if (key.startsWith(`${bookId}:`)) _annotationsCache.delete(key);
+    }
+
+    const book = await db.books.get(bookId);
+    if (book) {
+        await updateBook({ ...book, totalChapters: remaining.length });
+    }
+    notifyBookChaptersChanged(bookId);
+    return remaining;
+}
+
+/** 统计每本书的批注总数（书架展示用） */
+export async function countAnnotationsByBook(): Promise<Record<string, number>> {
+    const counts: Record<string, number> = {};
+    const all = await db.annotations.toArray();
+    for (const item of all) {
+        counts[item.bookId] = (counts[item.bookId] || 0) + 1;
+    }
+    return counts;
 }
 
 // ── Progress ──

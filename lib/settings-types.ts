@@ -278,11 +278,13 @@ export type ImageGenerationSettings = {
         enabled?: boolean;
         /** 开启时，仅自拍语义的图片使用参考图，默认开启。 */
         selfieOnly?: boolean;
-        /** 归一化的正方形脸部选区。 */
+        /** 归一化的矩形脸部选区（兼容旧版 size 字段）。 */
         faceCrop?: {
             x: number;
             y: number;
-            size: number;
+            size?: number;
+            width?: number;
+            height?: number;
         };
     }>;
     imageHosting: ImageHostingSettings;

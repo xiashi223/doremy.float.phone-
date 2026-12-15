@@ -1,6 +1,7 @@
 import { saveChatImageToIndexedDB } from "./chat-asset-storage";
 import { syncChatGeneratedImagePromptText, updateChatMessage, type ChatMessage } from "./chat-storage";
 import { generatedImageFilename, generateImageFromConfiguredApi } from "./image-generation-service";
+import { ImageDownloadRecoveryError } from "./image-generation-response";
 import { updateMomentPost } from "./moments-storage";
 import type { MomentPost } from "./moments-types";
 
@@ -113,6 +114,29 @@ export async function generateAndApplyChatGeneratedImage(
         dispatchChatMessagesUpdated(updated.sessionId, updated);
         return updated;
     } catch (error) {
+        if (error instanceof ImageDownloadRecoveryError && error.recoveredUrl) {
+            const fileName = generatedImageFilename(description, "image/png");
+            const recoveredMsg = updateChatMessage(message.id, {
+                content: fileName,
+                mediaType: "media_file",
+                mediaUrl: error.recoveredUrl,
+                mediaData: {
+                    ...message.mediaData,
+                    label: description,
+                    fileType: "image",
+                    fileName,
+                    useReferenceImage: effectiveUseReference,
+                    disableReferenceImage: !effectiveUseReference,
+                    imageGenerationCharacterIds: effectiveCharacterIds,
+                    imageGenerationStatus: "generated",
+                    imageGenerationError: undefined,
+                },
+            });
+            if (recoveredMsg) {
+                dispatchChatMessagesUpdated(recoveredMsg.sessionId, recoveredMsg);
+                return recoveredMsg;
+            }
+        }
         const failed = updateChatMessage(message.id, {
             mediaData: {
                 ...message.mediaData,

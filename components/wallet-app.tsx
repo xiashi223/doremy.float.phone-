@@ -5,7 +5,7 @@ import { CreditCard, Target } from "lucide-react";
 import { PageShell } from "@/components/ui/page-shell";
 import { loadCharacters } from "@/lib/character-storage";
 import { createOrGetSession, pushChatMessage } from "@/lib/chat-storage";
-import { loadWalletState, formatWalletAmount, WALLET_UPDATED_EVENT, creditWalletBalance, payWithWalletBalance } from "@/lib/wallet-storage";
+import { loadWalletState, formatWalletAmount, WALLET_UPDATED_EVENT, creditWalletBalance, payWithWalletBalance, resetWalletLedger } from "@/lib/wallet-storage";
 import { runDueWalletBills } from "@/lib/wallet-planning";
 import { WalletPlanningTabs, type WalletPlanningTab } from "@/components/wallet-planning-tabs";
 import { WalletPanel } from "@/components/chat/wallet-panel";
@@ -37,7 +37,7 @@ const TABS: Array<{ id: WalletTab; label: string }> = [
   { id: "ledger", label: "角色账本" },
   { id: "budget", label: "预算" },
   { id: "goals", label: "储蓄目标" },
-  { id: "bills", label: "周期账单" },
+  { id: "bills", label: "固定收支" },
   { id: "calendar", label: "财务日历" },
   { id: "insights", label: "财务报告" },
 ];
@@ -72,6 +72,9 @@ export function WalletApp({ onClose, initialTab = "home" }: Props) {
   const [quickAmount, setQuickAmount] = useState("");
   const [quickTitle, setQuickTitle] = useState("");
   const [quickCategory, setQuickCategory] = useState("其他");
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetBalanceDraft, setResetBalanceDraft] = useState("10000");
+  const [resetCardsToo, setResetCardsToo] = useState(true);
   const refresh = useCallback(() => {
     setWallet(loadWalletState());
     setCharacters(loadCharacters());
@@ -83,8 +86,10 @@ export function WalletApp({ onClose, initialTab = "home" }: Props) {
   useEffect(() => {
     runDueJointFundPlans();
     const due = runDueWalletBills();
-    if (due.paid) notify(`已自动处理 ${due.paid} 笔周期账单`);
-    if (due.overdue) notify(`${due.overdue} 笔周期账单扣款失败，请检查余额`, "error");
+    if (due.credited && due.paid) notify(`已自动记账：收入 ${due.credited} 笔，支出 ${due.paid} 笔`);
+    else if (due.credited) notify(`已自动入账 ${due.credited} 笔固定收入`);
+    else if (due.paid) notify(`已自动处理 ${due.paid} 笔固定支出`);
+    if (due.overdue) notify(`${due.overdue} 笔固定支出扣款失败，请检查余额`, "error");
     refresh();
     const events = [WALLET_UPDATED_EVENT, FAMILY_CARD_UPDATED_EVENT, JOINT_FUND_UPDATED_EVENT, CHARACTER_ECONOMY_UPDATED_EVENT, CHARACTER_LEDGER_UPDATED_EVENT, "characters-updated"];
     for (const name of events) window.addEventListener(name, refresh);
@@ -185,6 +190,39 @@ export function WalletApp({ onClose, initialTab = "home" }: Props) {
               ))}
               {wallet.transactions.length === 0 && <div className="text-xs text-[var(--c-icon)]">还没有流水</div>}
             </div>
+          </div>
+          <div className="wallet-section rounded-2xl p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="wallet-kicker mb-1">NEW ERA · RESET LEDGER</div>
+                <div className="text-sm font-medium text-[var(--c-text)]">重置余额与流水（重新开档）</div>
+                <p className="mt-1 text-[11px] text-[#8a8579]">换 AU 或改人设时一键重开账本，不改动聊天记录和购物订单。</p>
+              </div>
+              <button type="button" onClick={() => { setResetBalanceDraft(String(wallet.balance || 10000)); setResetOpen(v => !v); }} className="shrink-0 rounded-full border border-[#d6cfc0] bg-[#faf8f2] px-3 py-1.5 text-xs font-medium text-[#7b433b]">{resetOpen ? "收起" : "重新开档"}</button>
+            </div>
+            {resetOpen && (
+              <div className="mt-3 flex flex-col gap-2.5 border-t border-[#ece8dc] pt-3">
+                <label className="block text-[11px] text-[#827d70]">
+                  新开档初始余额
+                  <input value={resetBalanceDraft} onChange={e => setResetBalanceDraft(e.target.value)} type="number" inputMode="decimal" min="0" step="0.01" className="ui-input mt-1 w-full" placeholder="例如：10000" />
+                </label>
+                <label className="flex items-center justify-between text-xs text-[var(--c-text)]">
+                  <span>同时将银行卡余额归零</span>
+                  <input type="checkbox" checked={resetCardsToo} onChange={e => setResetCardsToo(e.target.checked)} />
+                </label>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setResetOpen(false)} className="ui-btn ui-btn-ghost flex-1">取消</button>
+                  <button type="button" onClick={() => {
+                    const amount = Number(resetBalanceDraft);
+                    if (!Number.isFinite(amount) || amount < 0) { notify("请输入有效的初始余额。", "error"); return; }
+                    resetWalletLedger({ initialBalance: amount, resetCards: resetCardsToo });
+                    setResetOpen(false);
+                    refresh();
+                    notify(`账本已重新开档，当前余额 ${money(amount)}`);
+                  }} className="ui-btn ui-btn-primary flex-1">确认重置账本</button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

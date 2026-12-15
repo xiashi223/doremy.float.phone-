@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useContext } from "react";
-import { Plus, RefreshCw, Rss, AlertCircle, FileEdit, Trash2, X, Check } from "lucide-react";
+import { Plus, RefreshCw, Rss, AlertCircle, FileEdit, Trash2, X, Check, Wallet } from "lucide-react";
 import { SettingsContext } from "../phone-settings-app";
 import type { ApiConfig } from "@/lib/settings-types";
 import { loadApiConfigs, removeApiConfigReferences, saveApiConfigs } from "@/lib/settings-storage";
@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/ui/modal";
 import { Toggle, Input } from "@/components/ui/form";
 import { Alert } from "@/components/ui/feedback";
 import { determineBaseUrl, simpleLLMCall } from "@/lib/api-helpers";
+import { loadAllCachedApiBalances, queryApiBalance, removeCachedApiBalance, type ApiBalanceResult } from "@/lib/api-balance";
 
 const DEFAULT_CONFIGS: ApiConfig[] = [
     {
@@ -44,6 +45,8 @@ export function ApiSettings() {
     const [fetchedModels, setFetchedModels] = useState<Record<string, string[]>>({});
     const [isTesting, setIsTesting] = useState<Record<string, boolean>>({});
     const [testResult, setTestResult] = useState<Record<string, { success: boolean; message: string }>>({});
+    const [isCheckingBalance, setIsCheckingBalance] = useState<Record<string, boolean>>({});
+    const [balanceMap, setBalanceMap] = useState<Record<string, ApiBalanceResult>>({});
 
     // Load from localStorage on mount
     useEffect(() => {
@@ -54,6 +57,7 @@ export function ApiSettings() {
             setConfigs(DEFAULT_CONFIGS);
             saveApiConfigs(DEFAULT_CONFIGS);
         }
+        setBalanceMap(loadAllCachedApiBalances());
         setIsLoaded(true);
     }, []);
 
@@ -106,6 +110,24 @@ export function ApiSettings() {
         const newTestResults = { ...testResult };
         delete newTestResults[id];
         setTestResult(newTestResults);
+
+        removeCachedApiBalance(id);
+        setBalanceMap(prev => {
+            const next = { ...prev };
+            delete next[id];
+            return next;
+        });
+    };
+
+    const checkBalance = async (config: ApiConfig) => {
+        if (isCheckingBalance[config.id]) return;
+        setIsCheckingBalance(prev => ({ ...prev, [config.id]: true }));
+        try {
+            const result = await queryApiBalance(config);
+            setBalanceMap(prev => ({ ...prev, [config.id]: result }));
+        } finally {
+            setIsCheckingBalance(prev => ({ ...prev, [config.id]: false }));
+        }
     };
 
     // Use unified determineBaseUrl from api-helpers
@@ -252,8 +274,30 @@ export function ApiSettings() {
                             <div className="min-w-0 flex flex-col gap-1">
                                 <span className="truncate text-[calc(14.4px*var(--app-text-scale,1))] font-bold leading-tight text-[var(--c-text-title)]">{config.name || config.provider}</span>
                                 <span className="menu-desc truncate">{config.defaultModel || config.provider || "未设置模型"}</span>
+                                {balanceMap[config.id] && (
+                                    <span
+                                        className="truncate text-[11px] font-medium"
+                                        style={{ color: balanceMap[config.id].ok ? "var(--c-success, #10b981)" : "var(--c-icon, #888)" }}
+                                        title={balanceMap[config.id].detail}
+                                    >
+                                        {balanceMap[config.id].ok ? `余额 ${balanceMap[config.id].shortText}` : balanceMap[config.id].shortText}
+                                    </span>
+                                )}
                             </div>
                             <div className="flex gap-2 shrink-0 items-center justify-end">
+                                <button
+                                    type="button"
+                                    title="查询余额"
+                                    aria-label="查询余额"
+                                    disabled={Boolean(isCheckingBalance[config.id])}
+                                    onClick={(event) => {
+                                        event.stopPropagation();
+                                        void checkBalance(config);
+                                    }}
+                                    className="ui-link-btn"
+                                >
+                                    <Wallet size={17} className={isCheckingBalance[config.id] ? "animate-pulse" : ""} />
+                                </button>
                                 <button
                                     type="button"
                                     onClick={(event) => {
@@ -386,25 +430,44 @@ export function ApiSettings() {
                                             </div>
                                         </div>
 
-                                        <div className="flex gap-3 mt-1">
+                                        <div className="flex gap-2 mt-1">
                                             <button
                                                 onClick={() => fetchModels(config)}
                                                 disabled={isFetching[config.id]}
-                                                className="ui-btn ui-btn ui-btn-soft-action flex-1"
+                                                className="ui-btn ui-btn-soft-action flex-1"
                                             >
-                                                <RefreshCw size={16} className={isFetching[config.id] ? "animate-spin" : ""} />
-                                                {isFetching[config.id] ? "拉取中..." : "拉取模型列表"}
+                                                <RefreshCw size={15} className={isFetching[config.id] ? "animate-spin" : ""} />
+                                                {isFetching[config.id] ? "拉取中" : "拉取模型"}
                                             </button>
 
                                             <button
                                                 onClick={() => testConnection(config)}
                                                 disabled={isTesting[config.id]}
-                                                className="ui-btn ui-btn ui-btn-success flex-1"
+                                                className="ui-btn ui-btn-success flex-1"
                                             >
-                                                <Rss size={16} className={isTesting[config.id] ? "animate-spin" : ""} />
-                                                {isTesting[config.id] ? "测试中..." : "测试连接"}
+                                                <Rss size={15} className={isTesting[config.id] ? "animate-spin" : ""} />
+                                                {isTesting[config.id] ? "测试中" : "测试连接"}
+                                            </button>
+
+                                            <button
+                                                onClick={() => void checkBalance(config)}
+                                                disabled={Boolean(isCheckingBalance[config.id])}
+                                                className="ui-btn ui-btn-outline flex-1"
+                                            >
+                                                <Wallet size={15} className={isCheckingBalance[config.id] ? "animate-pulse" : ""} />
+                                                {isCheckingBalance[config.id] ? "查询中" : "查余额"}
                                             </button>
                                         </div>
+
+                                        {balanceMap[config.id] && (
+                                            <Alert variant={balanceMap[config.id].ok ? "success" : "warning"}>
+                                                <Wallet size={16} className="mt-[2px] shrink-0" />
+                                                <span className="break-all leading-[1.5]">
+                                                    {balanceMap[config.id].detail}
+                                                    {balanceMap[config.id].checkedAt ? `（${new Date(balanceMap[config.id].checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}）` : ""}
+                                                </span>
+                                            </Alert>
+                                        )}
 
                                         {testResult[config.id] && testResult[config.id].message && (
                                             <Alert variant={testResult[config.id].success ? "success" : "danger"}>

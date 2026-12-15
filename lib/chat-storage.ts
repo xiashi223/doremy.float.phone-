@@ -165,6 +165,7 @@ export type ChatMessage = {
         | "system_instruction"
         | "group_admin_notice"
         | "media_file"
+        | "user_thought"
         | `plugin:${string}`; // 聊天插件自定义消息类型（由注册该 kind 的插件渲染气泡）
     /**
      * 消息来源。call = 通话屏产生的消息（通话中的对话轮、用户从通话界面发的）。
@@ -293,6 +294,16 @@ export type ChatMessage = {
         callStartMarker?: boolean;
         /** 用户手动标记的「通话结尾」(右键菜单)。 */
         callEndMarker?: boolean;
+        /** 用户心声气泡：true 表示仅自己可见，不传入 AI 上下文 */
+        thoughtSecret?: boolean;
+        /** 匿名提问箱卡片快照（用于私聊“掉马认领”自动核验） */
+        questionBoxSnapshot?: {
+            boxId: string;
+            questionId: string;
+            ownerName: string;
+            question: string;
+            answer?: { name: string; original: string; translated?: string };
+        };
         /**
          * 通话语音留档引用（media-store://…）。通话屏把角色这句的原音存进媒体库后写在
          * 这里，供「通话统计」直接复听原音，不必重新合成（音色/语气才和当时一致）。
@@ -771,6 +782,10 @@ export function getChatMessagePreview(msg: ChatMessage): string {
         const appName = msg.mediaData?.appName || "APP";
         const title = msg.mediaData?.appCardTitle || msg.mediaData?.appCardSummary || msg.content;
         return title ? `[${appName}] ${title}` : `[${appName}]`;
+    }
+    if (msg.mediaType === "user_thought") {
+        const text = (msg.content || msg.mediaData?.label || "").trim();
+        return text ? `💭 ${text}` : "💭 [心声]";
     }
 
     if (msg.mediaType) return MEDIA_PREVIEW_MAP[msg.mediaType] || `[${msg.mediaType}]`;
@@ -2726,15 +2741,60 @@ export function replaceResponseBatchWithParts(
     _messagesCache = _messagesCache.filter(m => !deletedIds.includes(m.id));
     dbDeleteMessagesByIds(deletedIds);
 
+    // 编辑整批回复时保留同批次里已经保存好的图片与已合成语音音频，避免文字微调后丢图或重花 TTS 额度。
+    const reusableImagePool = batchMessages.filter(m =>
+        Boolean(m.mediaUrl) && (m.mediaType === "image" || (m.mediaType === "media_file" && m.mediaData?.fileType === "image")),
+    );
+    const usedImageIds = new Set<string>();
+    const reusableAudioPool = batchMessages.filter(m => m.mediaType === "audio" && Boolean(m.mediaUrl));
+    const usedAudioIds = new Set<string>();
+    const pickReusableMedia = (part: { content: string; mediaType?: ChatMessage["mediaType"]; mediaData?: ChatMessage["mediaData"] }) => {
+        if (part.mediaType === "image" || (part.mediaType === "media_file" && part.mediaData?.fileType === "image")) {
+            const targetLabel = (part.mediaData?.label || part.content || "").trim();
+            const matched =
+                reusableImagePool.find(m => !usedImageIds.has(m.id) && targetLabel && ((m.mediaData?.label || m.content || "").trim() === targetLabel))
+                || reusableImagePool.find(m => !usedImageIds.has(m.id));
+            if (matched) {
+                usedImageIds.add(matched.id);
+                const nextMediaData = {
+                    ...(matched.mediaData || {}),
+                    ...(part.mediaData || {}),
+                    ...(matched.mediaData?.imageGenerationCharacterIds && !part.mediaData?.imageGenerationCharacterIds
+                        ? { imageGenerationCharacterIds: matched.mediaData.imageGenerationCharacterIds }
+                        : {}),
+                };
+                return { mediaUrl: matched.mediaUrl, mediaData: Object.keys(nextMediaData).length > 0 ? nextMediaData : part.mediaData };
+            }
+        }
+        if (part.mediaType === "audio") {
+            const targetLabel = (part.mediaData?.label || part.content || "").trim();
+            const matched =
+                reusableAudioPool.find(m => !usedAudioIds.has(m.id) && targetLabel && ((m.mediaData?.label || m.content || "").trim() === targetLabel))
+                || reusableAudioPool.find(m => !usedAudioIds.has(m.id));
+            if (matched) {
+                usedAudioIds.add(matched.id);
+                const nextMediaData = {
+                    ...(part.mediaData || {}),
+                    ...(matched.mediaData?.synthesizedFromText ? { synthesizedFromText: matched.mediaData.synthesizedFromText } : {}),
+                };
+                return { mediaUrl: matched.mediaUrl, mediaData: nextMediaData };
+            }
+        }
+        return { mediaUrl: undefined as string | undefined, mediaData: part.mediaData };
+    };
+
     const baseTime = new Date(firstMessage.createdAt).getTime();
-    const visibleMessages: ChatMessage[] = parts.map((part, index) => ({
+    const visibleMessages: ChatMessage[] = parts.map((part, index) => {
+        const preserved = pickReusableMedia(part);
+        return {
         id: createMessageId(),
         sessionId,
         role: firstMessage.role,
         content: part.content,
         mediaType: part.mediaType,
+        mediaUrl: preserved.mediaUrl,
         origin: firstMessage.origin,
-        mediaData: part.mediaData,
+        mediaData: preserved.mediaData,
         status: firstMessage.status,
         createdAt: new Date(baseTime + index).toISOString(),
         order: baseOrder + index * 0.001,
@@ -2754,7 +2814,8 @@ export function replaceResponseBatchWithParts(
         followUpIndex: firstMessage.followUpIndex,
         senderCharacterId: firstMessage.senderCharacterId,
         senderName: firstMessage.senderName,
-    }));
+        };
+    });
     const toolCallContent = options?.toolCallContent?.trim();
     const toolCallMessage: ChatMessage | undefined = toolCallContent
         ? {
@@ -2849,15 +2910,50 @@ export function replaceGroupResponseRound(
     _messagesCache = _messagesCache.filter(m => !deletedIds.includes(m.id));
     dbDeleteMessagesByIds(deletedIds);
 
+    // 群聊整轮编辑同样保留已保存图片与已合成语音，按发言角色优先匹配。
+    const reusableRoundImages = roundMessages.filter(m =>
+        Boolean(m.mediaUrl) && (m.mediaType === "image" || (m.mediaType === "media_file" && m.mediaData?.fileType === "image")),
+    );
+    const usedRoundImageIds = new Set<string>();
+    const reusableRoundAudios = roundMessages.filter(m => m.mediaType === "audio" && Boolean(m.mediaUrl));
+    const usedRoundAudioIds = new Set<string>();
+    const pickRoundMedia = (item: { content: string; mediaType?: ChatMessage["mediaType"]; mediaData?: ChatMessage["mediaData"]; senderCharacterId?: string }) => {
+        if (item.mediaType === "image" || (item.mediaType === "media_file" && item.mediaData?.fileType === "image")) {
+            const label = (item.mediaData?.label || item.content || "").trim();
+            const matched =
+                reusableRoundImages.find(m => !usedRoundImageIds.has(m.id) && m.senderCharacterId === item.senderCharacterId && label && ((m.mediaData?.label || m.content || "").trim() === label))
+                || reusableRoundImages.find(m => !usedRoundImageIds.has(m.id) && m.senderCharacterId === item.senderCharacterId)
+                || reusableRoundImages.find(m => !usedRoundImageIds.has(m.id));
+            if (matched) {
+                usedRoundImageIds.add(matched.id);
+                return { mediaUrl: matched.mediaUrl, mediaData: { ...(matched.mediaData || {}), ...(item.mediaData || {}) } };
+            }
+        }
+        if (item.mediaType === "audio") {
+            const label = (item.mediaData?.label || item.content || "").trim();
+            const matched =
+                reusableRoundAudios.find(m => !usedRoundAudioIds.has(m.id) && m.senderCharacterId === item.senderCharacterId && label && ((m.mediaData?.label || m.content || "").trim() === label))
+                || reusableRoundAudios.find(m => !usedRoundAudioIds.has(m.id) && m.senderCharacterId === item.senderCharacterId);
+            if (matched) {
+                usedRoundAudioIds.add(matched.id);
+                return { mediaUrl: matched.mediaUrl, mediaData: { ...(item.mediaData || {}), ...(matched.mediaData?.synthesizedFromText ? { synthesizedFromText: matched.mediaData.synthesizedFromText } : {}) } };
+            }
+        }
+        return { mediaUrl: undefined as string | undefined, mediaData: item.mediaData };
+    };
+
     const baseTime = new Date(firstMessage.createdAt).getTime();
-    const newMessages: ChatMessage[] = messages.map((msg, index) => ({
+    const newMessages: ChatMessage[] = messages.map((msg, index) => {
+        const preserved = pickRoundMedia(msg);
+        return {
         id: createMessageId(),
         sessionId,
         role: firstMessage.role,
         content: msg.content,
         mediaType: msg.mediaType,
+        mediaUrl: preserved.mediaUrl,
         origin: firstMessage.origin,
-        mediaData: msg.mediaData,
+        mediaData: preserved.mediaData,
         status: firstMessage.status,
         createdAt: new Date(baseTime + index).toISOString(),
         order: baseOrder + index * 0.001,
@@ -2875,7 +2971,8 @@ export function replaceGroupResponseRound(
         followUpIndex: firstMessage.followUpIndex,
         senderCharacterId: msg.senderCharacterId,
         senderName: msg.senderName,
-    }));
+        };
+    });
 
     _messagesCache.splice(insertIdx, 0, ...newMessages);
     invalidateSortedSessionMessageCache();

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Trash2 } from "lucide-react";
 import type { NativeTimelineEntry } from "@/lib/short-term-assembler";
 import { buildTwoLevelMomentThreads } from "@/lib/moments-comment-threading";
 import { findStickerByName } from "@/lib/sticker-data";
@@ -446,7 +447,93 @@ function formatClusterDate(cluster: TimelineCluster): string {
    Inline detail — renders the former modal content inside cards
    ================================================================ */
 
-function ClusterDetail({ cluster }: { cluster: TimelineCluster }) {
+function DeletableTimelineRow({
+    entryId,
+    armedId,
+    onArm,
+    onCancelArm,
+    onDelete,
+    children,
+}: {
+    entryId: string;
+    armedId: string | null;
+    onArm: (id: string) => void;
+    onCancelArm: () => void;
+    onDelete?: (id: string) => void;
+    children: ReactNode;
+}) {
+    const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const startPosRef = useRef<{ x: number; y: number } | null>(null);
+    const clearTimer = () => {
+        if (timerRef.current) {
+            clearTimeout(timerRef.current);
+            timerRef.current = null;
+        }
+    };
+    useEffect(() => () => clearTimer(), []);
+    if (!onDelete) return <>{children}</>;
+    const armed = armedId === entryId;
+    return (
+        <div
+            className="relative group"
+            onPointerDown={(e) => {
+                if (e.pointerType === "mouse" && e.button !== 0) return;
+                startPosRef.current = { x: e.clientX, y: e.clientY };
+                clearTimer();
+                timerRef.current = setTimeout(() => {
+                    onArm(entryId);
+                    try { navigator.vibrate?.(14); } catch {}
+                }, 460);
+            }}
+            onPointerMove={(e) => {
+                if (!startPosRef.current) return;
+                if (Math.abs(e.clientX - startPosRef.current.x) > 10 || Math.abs(e.clientY - startPosRef.current.y) > 10) {
+                    clearTimer();
+                }
+            }}
+            onPointerUp={clearTimer}
+            onPointerCancel={clearTimer}
+            onPointerLeave={clearTimer}
+            onContextMenu={(e) => {
+                e.preventDefault();
+                onArm(entryId);
+            }}
+        >
+            <div className="flex items-start gap-1.5">
+                <div className="min-w-0 flex-1">{children}</div>
+                {!armed && (
+                    <button
+                        type="button"
+                        aria-label="删除这条短期记忆"
+                        title="删除该条短期记忆（防污染长期记忆）"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onArm(entryId);
+                        }}
+                        className="mt-1 shrink-0 rounded-md p-1 text-secondary opacity-50 transition hover:opacity-100"
+                        style={{ background: "transparent", border: 0 }}
+                    >
+                        <Trash2 size={13} />
+                    </button>
+                )}
+            </div>
+            {armed && (
+                <div
+                    className="mt-1 flex items-center justify-end gap-2 rounded-lg px-2.5 py-1.5 text-[11px]"
+                    style={{ background: "color-mix(in srgb, var(--c-danger) 10%, transparent)", border: "1px solid color-mix(in srgb, var(--c-danger) 28%, transparent)" }}
+                    onClick={(e) => e.stopPropagation()}
+                >
+                    <span className="mr-auto text-secondary">删除后不再参与短期注入与长期总结</span>
+                    <button type="button" onClick={onCancelArm} className="rounded-md px-2 py-0.5 text-[11px] text-secondary" style={{ background: "transparent", border: "1px solid var(--c-panel-border)" }}>取消</button>
+                    <button type="button" onClick={() => { onCancelArm(); onDelete(entryId); }} className="rounded-md px-2 py-0.5 text-[11px] font-medium text-white" style={{ background: "var(--c-danger, #d94d50)", border: 0 }}>确认删除</button>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function ClusterDetail({ cluster, onDeleteEvent }: { cluster: TimelineCluster; onDeleteEvent?: (eventId: string) => void }) {
+    const [armedId, setArmedId] = useState<string | null>(null);
     return (
         <div className="mem-tl-card-detail" onClick={(event) => event.stopPropagation()}>
             {(() => {
@@ -474,9 +561,11 @@ function ClusterDetail({ cluster }: { cluster: TimelineCluster }) {
                                 {group.entries.map(entry => {
                                     if (entry.type === "system") {
                                         return (
-                                            <div key={entry.id} className="mem-tl-system">
-                                                <span>{entry.message}</span>
-                                            </div>
+                                            <DeletableTimelineRow key={entry.id} entryId={entry.id} armedId={armedId} onArm={setArmedId} onCancelArm={() => setArmedId(null)} onDelete={onDeleteEvent}>
+                                                <div className="mem-tl-system">
+                                                    <span>{entry.message}</span>
+                                                </div>
+                                            </DeletableTimelineRow>
                                         );
                                     }
                                     const e = entry as ParsedChat | ParsedGroupChat;
@@ -513,19 +602,21 @@ function ClusterDetail({ cluster }: { cluster: TimelineCluster }) {
                                         );
                                     }
                                     return (
-                                        <div key={e.id} className={`mem-tl-bubble ${e.isUser ? "mem-tl-bubble-r" : "mem-tl-bubble-l"}`}>
-                                            <span className="mem-tl-bubble-name">
-                                                {e.sender}
-                                                {e.type === "group" && <span className="mem-tl-bubble-group">{e.groupName}</span>}
-                                                <span className="mem-tl-bubble-ts">{fmtTime(e.timestamp)}</span>
-                                            </span>
-                                            <div className="mem-tl-bubble-body">
-                                                <p className="mem-tl-bubble-text">{renderWithStickers(e.message)}</p>
-                                                {"innerMonologue" in e && e.innerMonologue && (
-                                                    <p className="mem-tl-bubble-inner">{e.innerMonologue}</p>
-                                                )}
+                                        <DeletableTimelineRow key={e.id} entryId={e.id} armedId={armedId} onArm={setArmedId} onCancelArm={() => setArmedId(null)} onDelete={onDeleteEvent}>
+                                            <div className={`mem-tl-bubble ${e.isUser ? "mem-tl-bubble-r" : "mem-tl-bubble-l"}`}>
+                                                <span className="mem-tl-bubble-name">
+                                                    {e.sender}
+                                                    {e.type === "group" && <span className="mem-tl-bubble-group">{e.groupName}</span>}
+                                                    <span className="mem-tl-bubble-ts">{fmtTime(e.timestamp)}</span>
+                                                </span>
+                                                <div className="mem-tl-bubble-body">
+                                                    <p className="mem-tl-bubble-text">{renderWithStickers(e.message)}</p>
+                                                    {"innerMonologue" in e && e.innerMonologue && (
+                                                        <p className="mem-tl-bubble-inner">{e.innerMonologue}</p>
+                                                    )}
+                                                </div>
                                             </div>
-                                        </div>
+                                        </DeletableTimelineRow>
                                     );
                                 })}
                             </div>
@@ -533,11 +624,13 @@ function ClusterDetail({ cluster }: { cluster: TimelineCluster }) {
                             (() => {
                                 const entry = group.entries[0] as ParsedProjection;
                                 return (
-                                    <div className="mem-tl-system" style={{ padding: "8px 12px", background: "color-mix(in srgb, var(--c-icon-active) 6%, transparent)", borderRadius: 8, border: "1px solid color-mix(in srgb, var(--c-icon-active) 12%, transparent)" }}>
-                                        <span className="ui-status-tag" data-variant="action" style={{ marginRight: 6, fontSize: "calc(10px*var(--app-text-scale,1))" }}>{entry.label}</span>
-                                        <span className="mem-tl-projection-text">{entry.message}</span>
-                                        <span className="mem-tl-bubble-ts" style={{ marginLeft: 6 }}>{fmtTime(entry.timestamp)}</span>
-                                    </div>
+                                    <DeletableTimelineRow entryId={entry.id} armedId={armedId} onArm={setArmedId} onCancelArm={() => setArmedId(null)} onDelete={onDeleteEvent}>
+                                        <div className="mem-tl-system" style={{ padding: "8px 12px", background: "color-mix(in srgb, var(--c-icon-active) 6%, transparent)", borderRadius: 8, border: "1px solid color-mix(in srgb, var(--c-icon-active) 12%, transparent)" }}>
+                                            <span className="ui-status-tag" data-variant="action" style={{ marginRight: 6, fontSize: "calc(10px*var(--app-text-scale,1))" }}>{entry.label}</span>
+                                            <span className="mem-tl-projection-text">{entry.message}</span>
+                                            <span className="mem-tl-bubble-ts" style={{ marginLeft: 6 }}>{fmtTime(entry.timestamp)}</span>
+                                        </div>
+                                    </DeletableTimelineRow>
                                 );
                             })()
                         ) : (
@@ -545,6 +638,7 @@ function ClusterDetail({ cluster }: { cluster: TimelineCluster }) {
                                 const entry = group.entries[0] as ParsedMoment;
                                 const commentThreads = buildTwoLevelMomentThreads(entry.comments);
                                 return (
+                                    <DeletableTimelineRow entryId={entry.id} armedId={armedId} onArm={setArmedId} onCancelArm={() => setArmedId(null)} onDelete={onDeleteEvent}>
                                     <div className="mem-tl-moment">
                                         <div className="mem-tl-moment-head">
                                             <span className="mem-tl-moment-author">{entry.author}</span>
@@ -601,6 +695,7 @@ function ClusterDetail({ cluster }: { cluster: TimelineCluster }) {
                                             </div>
                                         )}
                                     </div>
+                                    </DeletableTimelineRow>
                                 );
                             })()
                         )}
@@ -620,6 +715,7 @@ type Props = {
     events: NativeTimelineEntry[];
     userName: string;
     activeTags?: ReadonlySet<string>;
+    onDeleteEvent?: (eventId: string) => void;
 };
 
 const EMPTY_ACTIVE_TAGS: ReadonlySet<string> = new Set<string>();
@@ -627,7 +723,7 @@ const EMPTY_ACTIVE_TAGS: ReadonlySet<string> = new Set<string>();
 // 每批渲染的簇数：全部一次性渲染会在重数据账号上把 DOM 撑爆
 const CLUSTER_PAGE_SIZE = 30;
 
-export function MemoryTimeline({ events, userName, activeTags = EMPTY_ACTIVE_TAGS }: Props) {
+export function MemoryTimeline({ events, userName, activeTags = EMPTY_ACTIVE_TAGS, onDeleteEvent }: Props) {
     const [expandedClusterId, setExpandedClusterId] = useState<string | null>(null);
     const [visibleCount, setVisibleCount] = useState(CLUSTER_PAGE_SIZE);
 
@@ -691,7 +787,7 @@ export function MemoryTimeline({ events, userName, activeTags = EMPTY_ACTIVE_TAG
                                 <span className="mem-tl-card-count">{cluster.entryCount} 条记录</span>
                             </div>
                             {expanded ? (
-                                <ClusterDetail cluster={cluster} />
+                                <ClusterDetail cluster={cluster} onDeleteEvent={onDeleteEvent} />
                             ) : (
                                 <div className="mem-tl-card-excerpts">
                                     {cluster.excerpts.length > 0 ? cluster.excerpts.map((ex, i) => (

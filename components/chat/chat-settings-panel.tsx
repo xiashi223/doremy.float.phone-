@@ -51,6 +51,7 @@ import { getSchemes, saveScheme, deleteScheme, type CSSScheme } from "@/lib/css-
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { KeyboardAutoSendDebounceItem } from "@/components/chat/keyboard-auto-send-debounce-item";
 import { SessionChatSoundsSection } from "@/components/chat/session-chat-sounds";
+import { loadVoiceTapToText, saveVoiceTapToText, VOICE_TAP_TO_TEXT_CHANGED_EVENT } from "@/lib/chat-voice-prefs";
 import { ChevronRight, Image as ImageIcon, Video, Mic, UserMinus, UserPlus, Users, Pin, Ban, MessageSquare, Search, AlertCircle, Code, Laptop, Trash2, Smile, Sparkles, X, Play, Upload, Download, Save, FolderOpen, Camera, RefreshCw, type LucideIcon } from "lucide-react";
 import { BINDING_ACCENTS, CONTENT_APP_ACCENTS } from "@/lib/ui-accent-colors";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
@@ -334,6 +335,12 @@ export function ChatSettingsPanel({
     const [isPinned, setIsPinned] = useState(session.isPinned || false);
     // 仿真拉黑：拉黑期间用户发出的消息会被对方拒收（仿微信红色感叹号）
     const [isBlacklisted, setIsBlacklisted] = useState(session.isBlacklisted || false);
+    const [voiceTapToText, setVoiceTapToText] = useState<boolean>(() => loadVoiceTapToText());
+    useEffect(() => {
+        const sync = () => setVoiceTapToText(loadVoiceTapToText());
+        window.addEventListener(VOICE_TAP_TO_TEXT_CHANGED_EVENT, sync);
+        return () => window.removeEventListener(VOICE_TAP_TO_TEXT_CHANGED_EVENT, sync);
+    }, []);
     const [chineseThinkingPromptEnabled, setChineseThinkingPromptEnabled] = useState(session.chineseThinkingPromptEnabled === true);
     const [chineseThinkingPromptLength, setChineseThinkingPromptLength] = useState(() => normalizeChineseThinkingPromptLength(session.chineseThinkingPromptLength));
     // 自定义状态栏（状态区）
@@ -1520,6 +1527,22 @@ export function ChatSettingsPanel({
                                     onChange={c => {
                                         setOfflineSummaryRetry(c);
                                         updateSession({ offlineSummaryRetry: c });
+                                    }}
+                                />
+                            </div>
+                        </div>
+                        <div className="menu-item">
+                            <ChatInfoIcon icon={Mic} color={BINDING_ACCENTS.voice} />
+                            <div className="menu-label-group">
+                                <span className="menu-label">语音条单击转文字</span>
+                                <span className="menu-desc">开启后单击语音条展开/收起文字，长按气泡再选「播放语音」；全局生效</span>
+                            </div>
+                            <div className="menu-right">
+                                <Toggle
+                                    checked={voiceTapToText}
+                                    onChange={c => {
+                                        setVoiceTapToText(c);
+                                        saveVoiceTapToText(c);
                                     }}
                                 />
                             </div>

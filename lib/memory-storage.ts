@@ -405,3 +405,33 @@ export function setLastCoreSummarizedTimestamp(characterId: string, ts: string):
     if (typeof window === "undefined") return;
     kvSet(LAST_CORE_SUMMARY_TS_PREFIX + characterId, ts);
 }
+
+// ── 已删除的短期记忆事件来源黑名单（防止不需要的短期事件污染长期记忆） ──
+const DISMISSED_SHORT_TERM_PREFIX = "ai_phone_memory_dismissed_st:";
+registerDynamicPrefix(DISMISSED_SHORT_TERM_PREFIX);
+
+export function loadDismissedShortTermIds(characterId: string): string[] {
+    if (typeof window === "undefined" || !characterId) return [];
+    try {
+        const raw = kvGet(DISMISSED_SHORT_TERM_PREFIX + characterId);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string" && id.length > 0) : [];
+    } catch {
+        return [];
+    }
+}
+
+export function dismissShortTermEventId(characterId: string, eventId: string): string[] {
+    if (typeof window === "undefined" || !characterId || !eventId) return [];
+    const current = loadDismissedShortTermIds(characterId);
+    if (current.includes(eventId)) return current;
+    const next = [...current, eventId].slice(-1000);
+    kvSet(DISMISSED_SHORT_TERM_PREFIX + characterId, JSON.stringify(next));
+    return next;
+}
+
+export function restoreDismissedShortTermIds(characterId: string): void {
+    if (typeof window === "undefined" || !characterId) return;
+    kvRemove(DISMISSED_SHORT_TERM_PREFIX + characterId);
+}

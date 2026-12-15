@@ -66,6 +66,7 @@ import {
   createStoryGroup,
   deleteStoryGroup,
   deleteStorySessions,
+  mergeStoryBranches,
   getStorySessionOwnerKey,
   hydrateStoryStorage,
   loadStoryGroups,
@@ -118,11 +119,17 @@ const STORY_VOICE_CACHE_LIMIT = 24;
 const STORY_ACTIVE_CHARACTER_KEY = "story-last-active-character-id";
 const STORY_ACTIVE_TARGET_KEY = "story-last-active-target-v1";
 const STORY_ACTIVE_PAGE_MAP_KEY = "story-active-page-map-v1";
+const STORY_MINI_PHONE_POS_KEY = "story-mini-phone-pos-v1";
+const STORY_MINI_BALL_POS_KEY = "story-mini-ball-pos-v1";
+const STORY_MINI_PHONE_SCALE_KEY = "story-mini-phone-scale-v1";
 const DEFAULT_AUTO_READING_SPEED = 36;
 
 registerKvMigration(STORY_ACTIVE_CHARACTER_KEY);
 registerKvMigration(STORY_ACTIVE_TARGET_KEY);
 registerKvMigration(STORY_ACTIVE_PAGE_MAP_KEY);
+registerKvMigration(STORY_MINI_PHONE_POS_KEY);
+registerKvMigration(STORY_MINI_BALL_POS_KEY);
+registerKvMigration(STORY_MINI_PHONE_SCALE_KEY);
 
 type StoryActiveTarget = { ownerType: StoryOwnerType; ownerId: string };
 
@@ -462,6 +469,22 @@ export function StoryApp({ onClose }: StoryAppProps) {
   const [floatingChatDraft, setFloatingChatDraft] = useState("");
   const [floatingChatGenerating, setFloatingChatGenerating] = useState(false);
   const [floatingChatVersion, setFloatingChatVersion] = useState(0);
+  const [floatingPhoneOffset, setFloatingPhoneOffset] = useState<{ x: number; y: number }>(() => {
+    try {
+      const raw = JSON.parse(kvGet(STORY_MINI_PHONE_POS_KEY) || "null");
+      if (raw && typeof raw.x === "number" && typeof raw.y === "number") return { x: raw.x, y: raw.y };
+    } catch {}
+    return { x: 0, y: 0 };
+  });
+  const [floatingBallOffset, setFloatingBallOffset] = useState<{ x: number; y: number }>(() => {
+    try {
+      const raw = JSON.parse(kvGet(STORY_MINI_BALL_POS_KEY) || "null");
+      if (raw && typeof raw.x === "number" && typeof raw.y === "number") return { x: raw.x, y: raw.y };
+    } catch {}
+    return { x: 0, y: 0 };
+  });
+  const miniPhoneDragRef = useRef<{ pointerId: number; startX: number; startY: number; baseX: number; baseY: number; moved: boolean } | null>(null);
+  const miniBallDragRef = useRef<{ pointerId: number; startX: number; startY: number; baseX: number; baseY: number; moved: boolean } | null>(null);
   const [activeCharacterId, setActiveCharacterId] = useState<string>("");
   const [activeGroupId, setActiveGroupId] = useState<string>("");
   const [activeSessionId, setActiveSessionId] = useState<string>("");
@@ -1186,6 +1209,12 @@ export function StoryApp({ onClose }: StoryAppProps) {
     }
   }
 
+  function handleStoryBranchMerge(sessionIds: string[]) {
+    const merged = mergeStoryBranches(sessionIds);
+    if (!merged) return;
+    activateStorySession(merged);
+  }
+
   function handleStorySessionUpdate(sessionId: string, updates: Partial<StorySession>) {
     const next = updateStorySession(sessionId, updates);
     if (!next) return;
@@ -1833,6 +1862,7 @@ export function StoryApp({ onClose }: StoryAppProps) {
           onSessionSelect={handleStorySessionSelect}
           onBranchCreate={handleStoryBranchCreate}
           onBranchDelete={handleStoryBranchDelete}
+          onBranchMerge={handleStoryBranchMerge}
           onSessionUpdate={handleStorySessionUpdate}
           onExportSession={handleExportStorySession}
           onExportAll={handleExportAllStories}
@@ -2124,12 +2154,113 @@ export function StoryApp({ onClose }: StoryAppProps) {
       />
 
       {storySettings.floatingPhoneEnabled ? (
-        <button className="story-floating-phone-ball" type="button" onClick={() => { setFloatingChatVersion((value) => value + 1); setFloatingPhoneOpen(true); }} aria-label="打开悬浮小手机"><MiniPhoneIcon size={18} /></button>
+        <button
+          className="story-floating-phone-ball"
+          type="button"
+          style={{ transform: `translate3d(${floatingBallOffset.x}px, ${floatingBallOffset.y}px, 0)` }}
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            miniBallDragRef.current = {
+              pointerId: event.pointerId,
+              startX: event.clientX,
+              startY: event.clientY,
+              baseX: floatingBallOffset.x,
+              baseY: floatingBallOffset.y,
+              moved: false,
+            };
+          }}
+          onPointerMove={(event) => {
+            const drag = miniBallDragRef.current;
+            if (!drag || drag.pointerId !== event.pointerId) return;
+            const dx = event.clientX - drag.startX;
+            const dy = event.clientY - drag.startY;
+            if (Math.abs(dx) > 4 || Math.abs(dy) > 4) drag.moved = true;
+            const shell = shellInnerRef.current;
+            const maxLeft = shell ? Math.max(220, shell.clientWidth - 64) : 280;
+            const maxUp = shell ? Math.max(320, shell.clientHeight - 160) : 480;
+            const next = {
+              x: Math.max(-maxLeft, Math.min(8, drag.baseX + dx)),
+              y: Math.max(-maxUp, Math.min(48, drag.baseY + dy)),
+            };
+            setFloatingBallOffset(next);
+          }}
+          onPointerUp={(event) => {
+            const drag = miniBallDragRef.current;
+            miniBallDragRef.current = null;
+            if (drag?.moved) {
+              kvSet(STORY_MINI_BALL_POS_KEY, JSON.stringify(floatingBallOffset));
+              return;
+            }
+            setFloatingChatVersion((value) => value + 1);
+            setFloatingPhoneOpen(true);
+            void event;
+          }}
+          onPointerCancel={() => { miniBallDragRef.current = null; }}
+          aria-label="打开悬浮小手机"
+        >
+          <MiniPhoneIcon size={18} />
+        </button>
       ) : null}
-      {floatingPhoneOpen ? (
+      {floatingPhoneOpen ? (() => {
+        const floatingPhoneScale = Math.min(100, Math.max(80, storySettings.floatingPhoneScale ?? (Number(kvGet(STORY_MINI_PHONE_SCALE_KEY)) || 100)));
+        const updateFloatingPhoneScale = (nextScale: number) => {
+          const clamped = Math.min(100, Math.max(80, Math.round(nextScale)));
+          kvSet(STORY_MINI_PHONE_SCALE_KEY, String(clamped));
+          applySessionUpdates({ settings: { ...storySettings, floatingPhoneScale: clamped } });
+        };
+        return (
         <div className="story-mini-phone-overlay" onClick={() => setFloatingPhoneOpen(false)}>
-          <section className="story-mini-phone" onClick={(event) => event.stopPropagation()}>
-            <header><button type="button" onClick={() => setFloatingPhoneOpen(false)}><XMarkIcon width={15} /></button><div><Avatar src={storyAvatar || undefined} name={storyDisplayName} size="sm" /><strong>{activeGroup ? (floatingChatSession?.groupName || "选择群聊") : currentCharacter.name}</strong></div><span /></header>
+          <section
+            className="story-mini-phone"
+            style={{
+              transform: `translate3d(${floatingPhoneOffset.x}px, ${floatingPhoneOffset.y}px, 0) scale(${floatingPhoneScale / 100})`,
+            }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div
+              className="story-mini-phone-dragbar"
+              onPointerDown={(event) => {
+                if ((event.target as HTMLElement).closest("button,input")) return;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                miniPhoneDragRef.current = {
+                  pointerId: event.pointerId,
+                  startX: event.clientX,
+                  startY: event.clientY,
+                  baseX: floatingPhoneOffset.x,
+                  baseY: floatingPhoneOffset.y,
+                  moved: false,
+                };
+              }}
+              onPointerMove={(event) => {
+                const drag = miniPhoneDragRef.current;
+                if (!drag || drag.pointerId !== event.pointerId) return;
+                const dx = event.clientX - drag.startX;
+                const dy = event.clientY - drag.startY;
+                const shell = shellInnerRef.current;
+                const maxX = shell ? Math.max(60, Math.floor((shell.clientWidth - 220) / 2)) : 120;
+                const maxY = shell ? Math.max(80, Math.floor((shell.clientHeight - 360) / 2)) : 180;
+                const next = {
+                  x: Math.max(-maxX, Math.min(maxX, drag.baseX + dx)),
+                  y: Math.max(-maxY, Math.min(maxY, drag.baseY + dy)),
+                };
+                setFloatingPhoneOffset(next);
+              }}
+              onPointerUp={() => {
+                if (miniPhoneDragRef.current) {
+                  kvSet(STORY_MINI_PHONE_POS_KEY, JSON.stringify(floatingPhoneOffset));
+                }
+                miniPhoneDragRef.current = null;
+              }}
+              onPointerCancel={() => { miniPhoneDragRef.current = null; }}
+            >
+              <span className="story-mini-phone-notch" aria-hidden="true" />
+              <div className="story-mini-phone-scale-pill" title="缩放悬浮小手机 (80%–100%)">
+                <button type="button" disabled={floatingPhoneScale <= 80} onClick={() => updateFloatingPhoneScale(floatingPhoneScale - 5)} aria-label="缩小小手机">−</button>
+                <span>{floatingPhoneScale}%</span>
+                <button type="button" disabled={floatingPhoneScale >= 100} onClick={() => updateFloatingPhoneScale(floatingPhoneScale + 5)} aria-label="放大小手机">+</button>
+              </div>
+            </div>
+            <header><button type="button" onClick={() => setFloatingPhoneOpen(false)} aria-label="关闭悬浮小手机"><XMarkIcon width={15} /></button><div><Avatar src={storyAvatar || undefined} name={storyDisplayName} size="sm" /><strong>{activeGroup ? (floatingChatSession?.groupName || "选择群聊") : currentCharacter.name}</strong></div><button type="button" className="story-mini-phone-reset-pos" onClick={() => { setFloatingPhoneOffset({ x: 0, y: 0 }); kvSet(STORY_MINI_PHONE_POS_KEY, JSON.stringify({ x: 0, y: 0 })); }} title="归位居中">归位</button></header>
             {activeGroup ? (
               floatingGroupChatCandidates.length ? (
                 <label className="story-mini-phone-group-select"><span>悬浮小手机群聊</span><select value={floatingChatSession?.id || ""} onChange={(event) => setFloatingGroupSessionId(event.target.value)}>{floatingGroupChatCandidates.map((item) => <option key={item.id} value={item.id}>{item.groupName || "未命名群聊"}</option>)}</select></label>
@@ -2164,7 +2295,8 @@ export function StoryApp({ onClose }: StoryAppProps) {
             </div>
           </section>
         </div>
-      ) : null}
+        );
+      })() : null}
 
       {quickStoryOpen ? (
         <div className="story-dialog-backdrop story-quick-story-backdrop" onMouseDown={(event) => {

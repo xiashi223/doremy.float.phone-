@@ -1,14 +1,27 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { ChevronLeft, Palette, Settings } from "lucide-react";
-import { loadBooks, addBook, deleteBook, saveChapters, loadProgress, saveRawFile } from "@/lib/reading-storage";
+import { ChevronLeft, FilePlus2, ImagePlus, ListOrdered, MoreHorizontal, Palette, Pencil, Pin, Settings, Trash2 } from "lucide-react";
+import {
+    loadBooks,
+    addBook,
+    updateBook,
+    deleteBook,
+    saveChapters,
+    loadProgress,
+    saveRawFile,
+    createManualBook,
+    countAnnotationsByBook,
+    loadReadingInteractionConfig,
+} from "@/lib/reading-storage";
+import { loadCharacters } from "@/lib/character-storage";
 import { decodeTxtArrayBuffer, parseTxtContent, parseEpubFile, PDF_PAGES_PER_CHAPTER } from "@/lib/reading-parser";
-import { loadReadingInteractionConfig } from "@/lib/reading-storage";
 import type { Book, BookChapter } from "@/lib/reading-types";
-import type { ReadingAppearance } from "@/lib/reading-appearance";
+import { loadReadingCover, saveReadingCover, type ReadingAppearance } from "@/lib/reading-appearance";
+import { ContentDialog } from "@/components/ui/modal";
 import { ReadingAppearanceDialog } from "./reading-appearance-dialog";
 import { ReadingInteractionDialog } from "./reading-interaction-dialog";
+import { ReadingChapterEditorDialog } from "./reading-chapter-editor";
 import { kvGet, kvSet, kvRemove } from "@/lib/kv-db";
 
 type Props = {
@@ -103,7 +116,23 @@ export function ReadingShelf({ onOpenBook, onClose, appearance, backgroundUrl, o
     const [search, setSearch] = useState("");
     const [showAppearanceDialog, setShowAppearanceDialog] = useState(false);
     const [showInteractionDialog, setShowInteractionDialog] = useState(false);
+    const [coverUrls, setCoverUrls] = useState<Record<string, string>>({});
+    const [companionNames, setCompanionNames] = useState<Record<string, string>>({});
+    const [annotationCounts, setAnnotationCounts] = useState<Record<string, number>>({});
+    const [showCreateDialog, setShowCreateDialog] = useState(false);
+    const [newBookTitle, setNewBookTitle] = useState("");
+    const [newBookAuthor, setNewBookAuthor] = useState("");
+    const [newBookChapterTitle, setNewBookChapterTitle] = useState("第一章");
+    const [newBookInitialText, setNewBookInitialText] = useState("");
+    const [creatingBook, setCreatingBook] = useState(false);
+    const [menuBook, setMenuBook] = useState<Book | null>(null);
+    const [editingMetaBook, setEditingMetaBook] = useState<Book | null>(null);
+    const [editTitleDraft, setEditTitleDraft] = useState("");
+    const [editAuthorDraft, setEditAuthorDraft] = useState("");
+    const [chapterEditorBook, setChapterEditorBook] = useState<Book | null>(null);
     const fileRef = useRef<HTMLInputElement>(null);
+    const coverInputRef = useRef<HTMLInputElement>(null);
+    const coverTargetBookIdRef = useRef<string | null>(null);
 
     const persistImportDiagnostic = (payload: ImportDiagnostic | null) => {
         if (typeof window === "undefined") return;
@@ -117,8 +146,13 @@ export function ReadingShelf({ onOpenBook, onClose, appearance, backgroundUrl, o
     useEffect(() => {
         const allBooks = loadBooks();
         setBooks(allBooks);
+        let revoked = false;
+        const createdUrls: string[] = [];
         (async () => {
             const map: typeof progressMap = {};
+            const companions: Record<string, string> = {};
+            const covers: Record<string, string> = {};
+            const chars = loadCharacters();
             for (const b of allBooks) {
                 const p = await loadProgress(b.id);
                 map[b.id] = {
@@ -130,9 +164,29 @@ export function ReadingShelf({ onOpenBook, onClose, appearance, backgroundUrl, o
                     pageTotal: p?.progressTotal,
                     scope: p?.progressScope,
                 };
+                if (p?.companionCharacterId) {
+                    const name = chars.find((c) => c.id === p.companionCharacterId)?.name;
+                    if (name) companions[b.id] = name;
+                }
+                if (b.hasCustomCover) {
+                    const blob = await loadReadingCover(b.id);
+                    if (blob && !revoked) {
+                        const url = URL.createObjectURL(blob);
+                        createdUrls.push(url);
+                        covers[b.id] = url;
+                    }
+                }
             }
+            if (revoked) return;
             setProgressMap(map);
+            setCompanionNames(companions);
+            setCoverUrls(covers);
+            setAnnotationCounts(await countAnnotationsByBook().catch(() => ({})));
         })();
+        return () => {
+            revoked = true;
+            for (const u of createdUrls) URL.revokeObjectURL(u);
+        };
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -162,9 +216,13 @@ export function ReadingShelf({ onOpenBook, onClose, appearance, backgroundUrl, o
         persistImportDiagnostic(null);
     };
 
+    const sortedBooks = [...books].sort((a, b) => {
+        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
     const filteredBooks = search.trim()
-        ? books.filter(b => b.title.toLowerCase().includes(search.toLowerCase()) || b.author?.toLowerCase().includes(search.toLowerCase()))
-        : books;
+        ? sortedBooks.filter(b => b.title.toLowerCase().includes(search.toLowerCase()) || b.author?.toLowerCase().includes(search.toLowerCase()))
+        : sortedBooks;
 
     const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -348,8 +406,85 @@ export function ReadingShelf({ onOpenBook, onClose, appearance, backgroundUrl, o
 
     const handleDelete = async (bookId: string) => {
         if (!confirm("确定删除这本书吗？")) return;
+        await saveReadingCover(bookId, null).catch(() => {});
         await deleteBook(bookId);
         setBooks(loadBooks());
+        setCoverUrls((prev) => {
+            const next = { ...prev };
+            if (next[bookId]) { URL.revokeObjectURL(next[bookId]); delete next[bookId]; }
+            return next;
+        });
+    };
+
+    const handleCreateManualBook = async () => {
+        if (creatingBook) return;
+        if (!newBookTitle.trim()) {
+            alert("请输入书名");
+            return;
+        }
+        setCreatingBook(true);
+        try {
+            const book = await createManualBook({
+                title: newBookTitle,
+                author: newBookAuthor,
+                initialChapterTitle: newBookChapterTitle,
+                initialText: newBookInitialText,
+            });
+            setBooks(loadBooks());
+            setProgressMap((prev) => ({ ...prev, [book.id]: { chapterIndex: 0, total: book.totalChapters, hasProgress: false } }));
+            setShowCreateDialog(false);
+            setNewBookTitle("");
+            setNewBookAuthor("");
+            setNewBookChapterTitle("第一章");
+            setNewBookInitialText("");
+        } finally {
+            setCreatingBook(false);
+        }
+    };
+
+    const handleTogglePin = async (book: Book) => {
+        await updateBook({ ...book, pinned: !book.pinned });
+        setBooks(loadBooks());
+        setMenuBook(null);
+    };
+
+    const handleSaveMeta = async () => {
+        if (!editingMetaBook) return;
+        const nextTitle = editTitleDraft.trim() || editingMetaBook.title;
+        const nextAuthor = editAuthorDraft.trim() || undefined;
+        await updateBook({ ...editingMetaBook, title: nextTitle, author: nextAuthor });
+        setBooks(loadBooks());
+        setEditingMetaBook(null);
+    };
+
+    const handleCoverFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        const targetId = coverTargetBookIdRef.current;
+        coverTargetBookIdRef.current = null;
+        if (!file || !targetId) return;
+        const target = books.find((b) => b.id === targetId);
+        if (!target) return;
+        await saveReadingCover(targetId, file);
+        await updateBook({ ...target, hasCustomCover: true });
+        setBooks(loadBooks());
+        const url = URL.createObjectURL(file);
+        setCoverUrls((prev) => {
+            if (prev[targetId]) URL.revokeObjectURL(prev[targetId]);
+            return { ...prev, [targetId]: url };
+        });
+    };
+
+    const handleClearCover = async (book: Book) => {
+        await saveReadingCover(book.id, null);
+        await updateBook({ ...book, hasCustomCover: false });
+        setBooks(loadBooks());
+        setCoverUrls((prev) => {
+            const next = { ...prev };
+            if (next[book.id]) { URL.revokeObjectURL(next[book.id]); delete next[book.id]; }
+            return next;
+        });
+        setMenuBook(null);
     };
 
     const formatBadge = (f: string) => f.toUpperCase();
@@ -365,13 +500,16 @@ export function ReadingShelf({ onOpenBook, onClose, appearance, backgroundUrl, o
                         <ChevronLeft size={22} strokeWidth={2.5} />
                     </button>
                     <div className="reading-shelf-actions">
+                        <button className="reading-shelf-action-btn" type="button" onClick={() => setShowCreateDialog(true)} aria-label="新建书本" title="新建空白/记忆书本">
+                            <FilePlus2 size={16} strokeWidth={1.7} />
+                        </button>
                         <button className="reading-shelf-action-btn" type="button" onClick={() => setShowInteractionDialog(true)} aria-label="阅读设置">
                             <Settings size={16} strokeWidth={1.7} />
                         </button>
                         <button className="reading-shelf-action-btn" type="button" onClick={() => setShowAppearanceDialog(true)} aria-label="阅读外观">
                             <Palette size={16} strokeWidth={1.7} />
                         </button>
-                        <label className="reading-shelf-action-btn reading-shelf-action-primary" style={{ cursor: "pointer" }}>
+                        <label className="reading-shelf-action-btn reading-shelf-action-primary" style={{ cursor: "pointer" }} title="导入 TXT / EPUB / PDF">
                             <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                 <path d="M12 5v14M5 12h14" />
                             </svg>
@@ -442,18 +580,35 @@ export function ReadingShelf({ onOpenBook, onClose, appearance, backgroundUrl, o
                                         : `第${Math.max(1, prog.chapterIndex + 1)}/${Math.max(1, prog.total)}章`;
                             const gradient = coverGradients[book.title.length % coverGradients.length];
                             const layout = coverLayouts[(book.title.length + (book.author?.length || 0)) % coverLayouts.length];
+                            const customCoverUrl = coverUrls[book.id];
+                            const companionName = companionNames[book.id];
+                            const annotCount = annotationCounts[book.id] || 0;
                             return (
                                 <div key={book.id} className="reading-list-item" onClick={() => onOpenBook(book)}>
-                                    <div className={`reading-list-cover reading-list-cover--${gradient} reading-list-cover--${layout}`}>
-                                        <span className="reading-list-cover-author">{book.author || ""}</span>
-                                        <span className="reading-list-cover-title">{book.title}</span>
+                                    <div
+                                        className={`reading-list-cover reading-list-cover--${gradient} reading-list-cover--${layout}`}
+                                        style={customCoverUrl ? { padding: 0, overflow: "hidden" } : undefined}
+                                    >
+                                        {customCoverUrl ? (
+                                            <img src={customCoverUrl} alt={book.title} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                                        ) : (
+                                            <>
+                                                <span className="reading-list-cover-author">{book.author || ""}</span>
+                                                <span className="reading-list-cover-title">{book.title}</span>
+                                            </>
+                                        )}
                                     </div>
                                     <div className="reading-list-info">
-                                        <span className="reading-list-title">{book.title}</span>
+                                        <span className="reading-list-title flex items-center gap-1">
+                                            {book.pinned && <Pin size={12} className="shrink-0" style={{ color: "var(--reading-warm-brown, #8a5a2b)" }} />}
+                                            <span className="truncate">{book.title}</span>
+                                        </span>
                                         {book.author && <span className="reading-list-author">{book.author}</span>}
-                                        <div className="reading-list-meta">
+                                        <div className="reading-list-meta flex-wrap">
                                             <span className="reading-list-badge">{formatBadge(book.format)}</span>
                                             <span>{book.totalChapters}章</span>
+                                            {companionName && <span>· {companionName}伴读</span>}
+                                            {annotCount > 0 && <span>· {annotCount}条批注</span>}
                                         </div>
                                         <div className="reading-list-progress-row">
                                             <span className="reading-list-progress-label">
@@ -470,12 +625,13 @@ export function ReadingShelf({ onOpenBook, onClose, appearance, backgroundUrl, o
                                         </div>
                                     </div>
                                     <button
+                                        type="button"
                                         className="reading-list-delete"
-                                        onClick={(e) => { e.stopPropagation(); handleDelete(book.id); }}
+                                        aria-label="管理书籍"
+                                        title="管理书籍与章节"
+                                        onClick={(e) => { e.stopPropagation(); setMenuBook(book); }}
                                     >
-                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                                            <polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                                        </svg>
+                                        <MoreHorizontal size={16} />
                                     </button>
                                 </div>
                             );
@@ -499,6 +655,194 @@ export function ReadingShelf({ onOpenBook, onClose, appearance, backgroundUrl, o
 
             {showInteractionDialog && (
                 <ReadingInteractionDialog onClose={() => setShowInteractionDialog(false)} />
+            )}
+
+            <input
+                ref={coverInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => void handleCoverFileSelected(e)}
+            />
+
+            {showCreateDialog && (
+                <ContentDialog
+                    title="新建书本"
+                    confirmLabel={creatingBook ? "创建中…" : "创建"}
+                    cancelLabel="取消"
+                    onConfirm={() => void handleCreateManualBook()}
+                    onCancel={() => { if (!creatingBook) setShowCreateDialog(false); }}
+                >
+                    <div className="flex flex-col gap-3">
+                        <label className="flex flex-col gap-1">
+                            <span className="ts-12 font-medium text-stone-600">书名（必填）</span>
+                            <input
+                                className="ui-input"
+                                value={newBookTitle}
+                                onChange={(e) => setNewBookTitle(e.target.value)}
+                                placeholder="例如：跨平台记忆合集"
+                                disabled={creatingBook}
+                            />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                            <span className="ts-12 font-medium text-stone-600">作者（可选）</span>
+                            <input
+                                className="ui-input"
+                                value={newBookAuthor}
+                                onChange={(e) => setNewBookAuthor(e.target.value)}
+                                placeholder="例如：我和TA"
+                                disabled={creatingBook}
+                            />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                            <span className="ts-12 font-medium text-stone-600">第一章标题</span>
+                            <input
+                                className="ui-input"
+                                value={newBookChapterTitle}
+                                onChange={(e) => setNewBookChapterTitle(e.target.value)}
+                                placeholder="第一章"
+                                disabled={creatingBook}
+                            />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                            <span className="ts-12 font-medium text-stone-600">初始正文（可留空，以后随时增添章节）</span>
+                            <textarea
+                                className="ui-textarea"
+                                rows={5}
+                                value={newBookInitialText}
+                                onChange={(e) => setNewBookInitialText(e.target.value)}
+                                placeholder="可直接粘贴第一批文本，或留空先建书…"
+                                disabled={creatingBook}
+                            />
+                        </label>
+                    </div>
+                </ContentDialog>
+            )}
+
+            {menuBook && (
+                <ContentDialog
+                    title={menuBook.title}
+                    confirmLabel="关闭"
+                    cancelLabel=""
+                    onConfirm={() => setMenuBook(null)}
+                    onCancel={() => setMenuBook(null)}
+                >
+                    <div className="flex flex-col gap-2">
+                        {menuBook.format !== "pdf" && (
+                            <button
+                                type="button"
+                                className="ui-btn ui-btn-primary w-full justify-start"
+                                onClick={() => {
+                                    const target = menuBook;
+                                    setMenuBook(null);
+                                    setChapterEditorBook(target);
+                                }}
+                            >
+                                <ListOrdered size={16} /> 管理 / 增添章节
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            className="ui-btn ui-btn-outline w-full justify-start"
+                            onClick={() => {
+                                const target = menuBook;
+                                setMenuBook(null);
+                                setEditingMetaBook(target);
+                                setEditTitleDraft(target.title);
+                                setEditAuthorDraft(target.author || "");
+                            }}
+                        >
+                            <Pencil size={16} /> 修改书名 / 作者
+                        </button>
+                        <button
+                            type="button"
+                            className="ui-btn ui-btn-outline w-full justify-start"
+                            onClick={() => {
+                                coverTargetBookIdRef.current = menuBook.id;
+                                setMenuBook(null);
+                                coverInputRef.current?.click();
+                            }}
+                        >
+                            <ImagePlus size={16} /> {menuBook.hasCustomCover ? "更换封面图片" : "设置封面图片"}
+                        </button>
+                        {menuBook.hasCustomCover && (
+                            <button
+                                type="button"
+                                className="ui-btn ui-btn-ghost w-full justify-start"
+                                onClick={() => void handleClearCover(menuBook)}
+                            >
+                                <Trash2 size={16} /> 恢复默认封面
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            className="ui-btn ui-btn-outline w-full justify-start"
+                            onClick={() => void handleTogglePin(menuBook)}
+                        >
+                            <Pin size={16} /> {menuBook.pinned ? "取消置顶" : "置顶到书架顶部"}
+                        </button>
+                        <button
+                            type="button"
+                            className="ui-btn ui-btn-danger w-full justify-start"
+                            onClick={() => {
+                                const id = menuBook.id;
+                                setMenuBook(null);
+                                void handleDelete(id);
+                            }}
+                        >
+                            <Trash2 size={16} /> 删除书籍
+                        </button>
+                    </div>
+                </ContentDialog>
+            )}
+
+            {editingMetaBook && (
+                <ContentDialog
+                    title="修改书籍信息"
+                    confirmLabel="保存"
+                    cancelLabel="取消"
+                    onConfirm={() => void handleSaveMeta()}
+                    onCancel={() => setEditingMetaBook(null)}
+                >
+                    <div className="flex flex-col gap-3">
+                        <label className="flex flex-col gap-1">
+                            <span className="ts-12 font-medium text-stone-600">书名</span>
+                            <input
+                                className="ui-input"
+                                value={editTitleDraft}
+                                onChange={(e) => setEditTitleDraft(e.target.value)}
+                            />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                            <span className="ts-12 font-medium text-stone-600">作者</span>
+                            <input
+                                className="ui-input"
+                                value={editAuthorDraft}
+                                onChange={(e) => setEditAuthorDraft(e.target.value)}
+                                placeholder="可选"
+                            />
+                        </label>
+                    </div>
+                </ContentDialog>
+            )}
+
+            {chapterEditorBook && (
+                <ReadingChapterEditorDialog
+                    book={chapterEditorBook}
+                    onClose={() => setChapterEditorBook(null)}
+                    onChaptersChanged={(next) => {
+                        setBooks(loadBooks());
+                        setProgressMap((prev) => {
+                            const cur = prev[chapterEditorBook.id];
+                            return {
+                                ...prev,
+                                [chapterEditorBook.id]: cur
+                                    ? { ...cur, total: next.length }
+                                    : { chapterIndex: 0, total: next.length, hasProgress: false },
+                            };
+                        });
+                    }}
+                />
             )}
         </div>
     );

@@ -24,10 +24,17 @@ import {
   composeInterviewArticle,
   formatInterviewTranscript,
   generateCharacterInterviewAnswer,
+  generateParallelCharacterInterviewAnswers,
   generateHostOpening,
   generateHostQuestion,
   makeInterviewMessage,
 } from "@/lib/interview-magazine-engine";
+import {
+  INTERVIEW_PER_CHARACTER_IDENTITY_ID,
+  loadInterviewRuntimeOptions,
+  saveInterviewRuntimeOptions,
+  type InterviewRuntimeOptions,
+} from "@/lib/interview-magazine-recent-memory";
 import {
   deleteInterviewDraft,
   deleteInterviewIssue,
@@ -115,6 +122,7 @@ function resolveSuggestedIdentityId(characterIds: string[], identities: UserIden
     .map((id) => resolveUserIdentity(id, "interview_magazine"))
     .filter(Boolean) as UserIdentity[];
   const uniqueIds = new Set(resolved.map((identity) => identity.id));
+  if (characterIds.length > 1 && uniqueIds.size > 1) return INTERVIEW_PER_CHARACTER_IDENTITY_ID;
   if (resolved.length > 0 && uniqueIds.size === 1) return resolved[0].id;
   return identities[0]?.id ?? "";
 }
@@ -198,6 +206,8 @@ export function InterviewMagazineApp({ onClose }: Props) {
   const [characterRounds, setCharacterRounds] = useState(0);
   const [hostPrompt, setHostPrompt] = useState(INTERVIEW_MAGAZINE_DEFAULT_HOST_PROMPT);
   const [memoryPrompt, setMemoryPrompt] = useState(INTERVIEW_MAGAZINE_DEFAULT_MEMORY_PROMPT);
+  const [runtimeOptions, setRuntimeOptions] = useState<InterviewRuntimeOptions>(() => loadInterviewRuntimeOptions());
+  const [streamingAnswers, setStreamingAnswers] = useState<Record<string, { name: string; content: string }>>({});
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const composeRunRef = useRef(0);
   const resumeActionRef = useRef<InterviewResumeAction | null>(null);
@@ -208,6 +218,7 @@ export function InterviewMagazineApp({ onClose }: Props) {
     setDrafts(loadInterviewDrafts());
     setHostPrompt(loadInterviewHostPrompt());
     setMemoryPrompt(loadInterviewMemoryPrompt());
+    setRuntimeOptions(loadInterviewRuntimeOptions());
     const loadedCharacters = loadCharacters();
     const loadedIdentities = loadUserIdentities();
     setCharacters(loadedCharacters);
@@ -223,7 +234,15 @@ export function InterviewMagazineApp({ onClose }: Props) {
 
   useEffect(() => {
     if (userIdentities.length === 0) return;
-    if (userIdentityId && userIdentities.some((identity) => identity.id === userIdentityId)) return;
+    if (
+      userIdentityId === INTERVIEW_PER_CHARACTER_IDENTITY_ID
+      || (userIdentityId && userIdentities.some((identity) => identity.id === userIdentityId))
+    ) {
+      if (selectedCharacterIds.length <= 1 && userIdentityId === INTERVIEW_PER_CHARACTER_IDENTITY_ID) {
+        setUserIdentityId(resolveSuggestedIdentityId(selectedCharacterIds, userIdentities));
+      }
+      return;
+    }
     setUserIdentityId(resolveSuggestedIdentityId(selectedCharacterIds, userIdentities));
   }, [selectedCharacterIds, userIdentities, userIdentityId]);
 
@@ -310,7 +329,9 @@ export function InterviewMagazineApp({ onClose }: Props) {
       characterIds: selectedCharacterIds,
       characterNames: activeCharacters.map((character) => character.name),
       userIdentityId,
-      userName: userIdentities.find((identity) => identity.id === userIdentityId)?.name,
+      userName: userIdentityId === INTERVIEW_PER_CHARACTER_IDENTITY_ID
+        ? "多身份模式"
+        : userIdentities.find((identity) => identity.id === userIdentityId)?.name,
       transcript: messages,
       characterRounds,
       status,
@@ -378,7 +399,9 @@ export function InterviewMagazineApp({ onClose }: Props) {
       const next = previous.includes(id)
         ? previous.filter((characterId) => characterId !== id)
         : [...previous, id];
-      if (next.length > 0 && !userIdentityId) {
+      if (next.length > 1 && hasMixedIdentityBindings(next)) {
+        setUserIdentityId(INTERVIEW_PER_CHARACTER_IDENTITY_ID);
+      } else if (next.length > 0 && (!userIdentityId || userIdentityId === INTERVIEW_PER_CHARACTER_IDENTITY_ID)) {
         setUserIdentityId(resolveSuggestedIdentityId(next, userIdentities));
       }
       return next;
@@ -447,24 +470,69 @@ export function InterviewMagazineApp({ onClose }: Props) {
       lastUserAnswer,
       currentTheme: activeTheme,
     });
-    const answer = await generateCharacterInterviewAnswer({
-      theme: activeTheme,
-      characterIds: selectedCharacterIds,
-      characterId: answeringCharacterId,
-      userIdentityId,
-      question,
-      transcript: baseMessages,
-      round,
-      lastUserAnswer,
-      // @ts-expect-error - legacy signature missing phase
-      phase: "嘉宾回答",
-    });
-    if (!isInterviewRunCurrent(runId)) return;
-    const withAnswer = [...baseMessages, makeInterviewMessage("character", answer, {
-      kind: "answer",
-      speakerCharacterId: answeringCharacterId,
-      speakerName: answeringCharacter?.name || "嘉宾",
-    })];
+    setStreamingAnswers({});
+    let withAnswer: InterviewMessage[];
+    if (selectedCharacterIds.length > 1 && runtimeOptions.parallelStreaming) {
+      setPendingLabel(activeCharacters.map((c) => c.name).join("、") || "嘉宾并行回应中");
+      const results = await generateParallelCharacterInterviewAnswers({
+        theme: activeTheme,
+        characterIds: selectedCharacterIds,
+        primaryTargetCharacterId: answeringCharacterId,
+        userIdentityId,
+        question,
+        transcript: baseMessages,
+        round,
+        lastUserAnswer,
+        includeRecentMemory: runtimeOptions.includeRecentMemory,
+        onStreamGuestDelta: (charId, charName, partialText) => {
+          if (!isInterviewRunCurrent(runId)) return;
+          setStreamingAnswers((prev) => ({
+            ...prev,
+            [charId]: { name: charName, content: partialText },
+          }));
+        },
+      });
+      if (!isInterviewRunCurrent(runId)) return;
+      setStreamingAnswers({});
+      withAnswer = [
+        ...baseMessages,
+        ...results.map((item) =>
+          makeInterviewMessage("character", item.answer, {
+            kind: "answer",
+            speakerCharacterId: item.characterId,
+            speakerName: item.characterName,
+          }),
+        ),
+      ];
+    } else {
+      const answer = await generateCharacterInterviewAnswer({
+        theme: activeTheme,
+        characterIds: selectedCharacterIds,
+        characterId: answeringCharacterId,
+        userIdentityId,
+        question,
+        transcript: baseMessages,
+        round,
+        lastUserAnswer,
+        includeRecentMemory: runtimeOptions.includeRecentMemory,
+        onStreamDelta: (partialText) => {
+          if (!isInterviewRunCurrent(runId)) return;
+          setStreamingAnswers({
+            [answeringCharacterId]: {
+              name: answeringCharacter?.name || "嘉宾",
+              content: partialText,
+            },
+          });
+        },
+      });
+      if (!isInterviewRunCurrent(runId)) return;
+      setStreamingAnswers({});
+      withAnswer = [...baseMessages, makeInterviewMessage("character", answer, {
+        kind: "answer",
+        speakerCharacterId: answeringCharacterId,
+        speakerName: answeringCharacter?.name || "嘉宾",
+      })];
+    }
     setMessages(withAnswer);
     setCharacterRounds(round);
 
@@ -763,6 +831,8 @@ export function InterviewMagazineApp({ onClose }: Props) {
             theme={theme}
             hostPrompt={hostPrompt}
             memoryPrompt={memoryPrompt}
+            runtimeOptions={runtimeOptions}
+            onRuntimeOptionsChange={(patch) => setRuntimeOptions(saveInterviewRuntimeOptions(patch))}
             onThemeChange={setTheme}
             onCharacterToggle={toggleCharacter}
             onUserIdentityChange={setUserIdentityId}
@@ -776,6 +846,7 @@ export function InterviewMagazineApp({ onClose }: Props) {
             theme={theme}
             characters={activeCharacters}
             messages={messages}
+            streamingAnswers={streamingAnswers}
             phase={phase}
             pendingLabel={pendingLabel}
             userInput={userInput}
@@ -1050,6 +1121,8 @@ function SetupScreen({
   theme,
   hostPrompt,
   memoryPrompt,
+  runtimeOptions,
+  onRuntimeOptionsChange,
   onThemeChange,
   onCharacterToggle,
   onUserIdentityChange,
@@ -1065,6 +1138,8 @@ function SetupScreen({
   theme: string;
   hostPrompt: string;
   memoryPrompt: string;
+  runtimeOptions: InterviewRuntimeOptions;
+  onRuntimeOptionsChange: (patch: Partial<InterviewRuntimeOptions>) => void;
   onThemeChange: (value: string) => void;
   onCharacterToggle: (value: string) => void;
   onUserIdentityChange: (value: string) => void;
@@ -1131,12 +1206,50 @@ function SetupScreen({
             value={selectedUserIdentityId}
             onChange={(e) => onUserIdentityChange(e.target.value)}
           >
+            {selectedCharacterIds.length > 1 && userIdentities.length > 0 && (
+              <option value={INTERVIEW_PER_CHARACTER_IDENTITY_ID} className="bg-stone-900 text-white">
+                按每位嘉宾各自绑定的人设（多身份模式）
+              </option>
+            )}
             {userIdentities.length === 0 ? (
               <option value="" className="bg-stone-900">未绑定身份</option>
             ) : userIdentities.map((id) => (
               <option key={id.id} value={id.id} className="bg-stone-900 text-white">{id.name}</option>
             ))}
           </select>
+          {selectedUserIdentityId === INTERVIEW_PER_CHARACTER_IDENTITY_ID && selectedCharacterIds.length > 1 && (
+            <div className="mt-2 text-xs text-white/50 leading-relaxed">
+              多身份模式已启用：每位受访嘉宾在回答时将读取各自绑定的用户身份。
+            </div>
+          )}
+          <div className="mt-4 flex flex-col gap-2.5">
+            <label className="interview-glass-panel px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">
+              <div>
+                <div className="text-sm text-white/90 font-medium">默认衔接最近记忆</div>
+                <div className="text-xs text-white/45">将每位嘉宾最近的聊天与短期事件带入访谈背景</div>
+              </div>
+              <input
+                type="checkbox"
+                className="w-4 h-4 accent-white"
+                checked={runtimeOptions.includeRecentMemory}
+                onChange={(e) => onRuntimeOptionsChange({ includeRecentMemory: e.target.checked })}
+              />
+            </label>
+            {selectedCharacterIds.length > 1 && (
+              <label className="interview-glass-panel px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">
+                <div>
+                  <div className="text-sm text-white/90 font-medium">多人并行流式同台作答</div>
+                  <div className="text-xs text-white/45">同场多位嘉宾同时流式回应主持人提问，实时呈现现场交锋</div>
+                </div>
+                <input
+                  type="checkbox"
+                  className="w-4 h-4 accent-white"
+                  checked={runtimeOptions.parallelStreaming}
+                  onChange={(e) => onRuntimeOptionsChange({ parallelStreaming: e.target.checked })}
+                />
+              </label>
+            )}
+          </div>
         </section>
 
         <section className="fade-in" style={{ animationDelay: '0.2s' }}>
@@ -1222,6 +1335,7 @@ function InterviewScreen({
   theme,
   characters,
   messages,
+  streamingAnswers,
   phase,
   pendingLabel,
   userInput,
@@ -1240,6 +1354,7 @@ function InterviewScreen({
   theme: string;
   characters: Character[];
   messages: InterviewMessage[];
+  streamingAnswers: Record<string, { name: string; content: string }>;
   phase: InterviewPhase;
   pendingLabel: string;
   userInput: string;
@@ -1328,6 +1443,21 @@ function InterviewScreen({
               </div>
             );
           })}
+
+          {Object.entries(streamingAnswers).map(([charId, stream]) => (
+            stream.content ? (
+              <div key={`stream_${charId}`} className="flex flex-col items-start fade-in">
+                <div className="interview-glass-panel p-4 max-w-[85%] bg-white/5 border-white/20">
+                  <SmallCaps className="mb-1 block text-white/60">
+                    [ {stream.name.toUpperCase()} · LIVE ]
+                  </SmallCaps>
+                  <p className="text-[calc(15px*var(--app-text-scale,1))] leading-relaxed text-white/90 whitespace-pre-wrap">
+                    {stream.content}
+                  </p>
+                </div>
+              </div>
+            ) : null
+          ))}
 
           {(phase === "opening" || phase === "host" || phase === "character") && (
             <div className="interview-typing flex items-center gap-3 py-4 text-white/40 text-sm">

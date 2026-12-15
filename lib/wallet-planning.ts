@@ -1,5 +1,5 @@
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
-import { payWithWalletBalance } from "./wallet-storage";
+import { creditWalletBalance, payWithWalletBalance } from "./wallet-storage";
 
 const KEY = "ai_phone_wallet_planning_v1";
 registerKvMigration(KEY);
@@ -8,6 +8,7 @@ export type WalletBudget = { id: string; month: string; category: string; limit:
 export type WalletSavingsGoal = { id: string; title: string; target: number; saved: number; deadline?: string; createdAt: string };
 export type WalletRecurringBill = {
   id: string; title: string; amount: number; category: string;
+  direction?: "expense" | "income";
   cadence: "weekly" | "monthly"; nextDueAt: string;
   status: "active" | "paused" | "overdue"; lastPaidAt?: string; lastError?: string;
 };
@@ -54,7 +55,8 @@ function normalize(raw: unknown): WalletPlanningState {
       id: String(v.id || id("bill")),
       title: String(v.title || "周期账单").slice(0, 60),
       amount: money(v.amount),
-      category: String(v.category || "固定支出").slice(0, 32),
+      category: String(v.category || (v.direction === "income" ? "固定收入" : "固定支出")).slice(0, 32),
+      direction: v.direction === "income" ? "income" as const : "expense" as const,
       cadence: v.cadence === "weekly" ? "weekly" as const : "monthly" as const,
       nextDueAt: String(v.nextDueAt || new Date().toISOString()),
       status: (v.status === "paused" || v.status === "overdue" ? v.status : "active") as WalletRecurringBill["status"],
@@ -119,11 +121,12 @@ function nextDue(date: Date, cadence: "weekly" | "monthly"): Date {
   }
   return next;
 }
-export function addWalletRecurringBill(input: { title: string; amount: number; category: string; cadence: "weekly" | "monthly"; firstDueAt: string }): WalletPlanningState {
+export function addWalletRecurringBill(input: { title: string; amount: number; category: string; direction?: "expense" | "income"; cadence: "weekly" | "monthly"; firstDueAt: string }): WalletPlanningState {
   const state = loadWalletPlanning();
+  const direction = input.direction === "income" ? "income" as const : "expense" as const;
   const title = input.title.trim().slice(0,60), amount = money(input.amount), due = new Date(input.firstDueAt);
-  if (!title || amount <= 0 || Number.isNaN(due.getTime())) throw new Error("请检查账单名称、金额和首次扣款日期。");
-  return saveWalletPlanning({ ...state, bills: [{ id: id("bill"), title, amount, category: input.category.trim().slice(0,32) || "固定支出", cadence: input.cadence, nextDueAt: due.toISOString(), status: "active" }, ...state.bills] });
+  if (!title || amount <= 0 || Number.isNaN(due.getTime())) throw new Error("请检查规则名称、金额和首次结算日期。");
+  return saveWalletPlanning({ ...state, bills: [{ id: id("bill"), title, amount, category: input.category.trim().slice(0,32) || (direction === "income" ? "固定收入" : "固定支出"), direction, cadence: input.cadence, nextDueAt: due.toISOString(), status: "active" }, ...state.bills] });
 }
 export function updateWalletBill(idValue: string, patch: Partial<Pick<WalletRecurringBill, "status" | "nextDueAt">>): WalletPlanningState {
   const state = loadWalletPlanning();
@@ -134,14 +137,17 @@ export function removeWalletBill(idValue: string): WalletPlanningState {
   return saveWalletPlanning({ ...state, bills: state.bills.filter(v => v.id !== idValue) });
 }
 /** Runs due virtual bills once per due date. Insufficient balance marks a bill overdue instead of retrying on every render. */
-export function runDueWalletBills(now = new Date()): { paid: number; overdue: number; state: WalletPlanningState } {
-  let state = loadWalletPlanning(), paid = 0, overdue = 0;
+export function runDueWalletBills(now = new Date()): { paid: number; credited: number; overdue: number; state: WalletPlanningState } {
+  let state = loadWalletPlanning(), paid = 0, credited = 0, overdue = 0;
   const nowMs = now.getTime();
   for (const bill of state.bills) {
     if (bill.status !== "active" || new Date(bill.nextDueAt).getTime() > nowMs) continue;
-    const result = payWithWalletBalance({ amount: bill.amount, title: bill.title, detail: "周期账单自动扣款", category: bill.category, relatedOrderId: bill.id });
+    const isIncome = bill.direction === "income";
+    const result = isIncome
+      ? creditWalletBalance(bill.amount, bill.title, "固定收入自动入账", bill.category || "工资")
+      : payWithWalletBalance({ amount: bill.amount, title: bill.title, detail: "固定支出自动扣款", category: bill.category, relatedOrderId: bill.id });
     if (!result.ok) {
-      state = saveWalletPlanning({ ...state, bills: state.bills.map(v => v.id === bill.id ? { ...v, status: "overdue", lastError: result.error || "扣款失败" } : v) });
+      state = saveWalletPlanning({ ...state, bills: state.bills.map(v => v.id === bill.id ? { ...v, status: "overdue", lastError: result.error || (isIncome ? "入账失败" : "扣款失败") } : v) });
       overdue += 1;
       continue;
     }
@@ -149,7 +155,8 @@ export function runDueWalletBills(now = new Date()): { paid: number; overdue: nu
     let catchUpGuard = 0;
     while (next.getTime() <= nowMs && catchUpGuard < 240) { next = nextDue(next, bill.cadence); catchUpGuard += 1; }
     state = saveWalletPlanning({ ...state, bills: state.bills.map(v => v.id === bill.id ? { ...v, nextDueAt: next.toISOString(), lastPaidAt: now.toISOString(), lastError: undefined } : v) });
-    paid += 1;
+    if (isIncome) credited += 1;
+    else paid += 1;
   }
-  return { paid, overdue, state };
+  return { paid, credited, overdue, state };
 }

@@ -1,20 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
-import { Bot, ChevronLeft, Clock3, Download, Heart, NotebookPen, Pencil, RotateCcw, Search, SlidersHorizontal, Trash2, WandSparkles, X } from "lucide-react";
+import { Bot, ChevronLeft, Clock3, Download, Heart, MessageCircle, NotebookPen, Pencil, RotateCcw, Search, Send, SlidersHorizontal, Trash2, WandSparkles, X } from "lucide-react";
 import { DotsThree } from "@phosphor-icons/react";
 
 import { loadCharacters } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
-import { generateDiaryEntryForCharacter } from "@/lib/diary-entry-engine";
+import { generateDiaryEntryForCharacter, generateDiaryEntryReply } from "@/lib/diary-entry-engine";
+import { resolveUserIdentity } from "@/lib/settings-storage";
 import { useDiaryGenerating } from "@/lib/diary-generating-tracker";
 import {
   DIARY_ENTRIES_UPDATED_EVENT,
   DIARY_ENTRY_TIMER_SETTINGS_UPDATED_EVENT,
 } from "@/lib/diary-entry-timer-service";
 import {
+  appendDiaryEntryReply,
   createDiaryEntry,
   deleteDiaryEntry,
+  deleteDiaryEntryReply,
   restoreDiaryEntryRevision,
   setDiaryEntryFavorite,
   updateDiaryEntry,
@@ -29,6 +32,14 @@ import {
 import type { DiaryEntry, DiaryEntryBlock, DiaryEntryTimerSettings, DiaryEntryTrigger } from "@/lib/diary-entry-types";
 import { getThemeAssetDataUrl, saveThemeAssetFromBlob } from "@/lib/theme-storage";
 import { downloadDiaryEntriesZip, downloadDiaryEntry, type DiaryExportFormat } from "@/lib/diary-entry-export";
+import {
+  DIARY_TRANSLATE_PRESETS,
+  loadAllCharacterDiaryStyles,
+  loadDiaryTranslatePrefs,
+  saveCharacterDiaryStyle,
+  saveDiaryTranslatePrefs,
+} from "@/lib/diary-translation";
+import { DiaryTranslateBar } from "./diary-translate-bar";
 
 const DIARY_USER_FONT_FAMILY = "AIPhoneDiaryEntryUserFont";
 const DIARY_USER_FONT_STYLE_ID = "ai-phone-diary-entry-user-font-face";
@@ -133,6 +144,7 @@ export function DiaryEntriesApp({ onBack, onNotice }: DiaryEntriesAppProps) {
   const [activeDate, setActiveDate] = useState("");
   const [isExporting, setIsExporting] = useState(false);
   const [deleteCandidateEntry, setDeleteCandidateEntry] = useState<DiaryEntry | null>(null);
+  const [replyBusyEntryId, setReplyBusyEntryId] = useState<string | null>(null);
   const [activeCharacterId, setActiveCharacterId] = useState<string | null>(null);
   const [localGeneratingIds, setGeneratingCharacterIds] = useState<string[]>([]);
   const [diaryFontAssetId, setDiaryFontAssetId] = useState<string | null>(() => loadDiaryEntryFontAssetId());
@@ -846,6 +858,54 @@ export function DiaryEntriesApp({ onBack, onNotice }: DiaryEntriesAppProps) {
       {activeEntry ? (
         <DiaryEntryDetail
           entry={activeEntry}
+          replyBusy={replyBusyEntryId === activeEntry.id}
+          onAddReply={async (text, requestCharacterReply) => {
+            const target = activeEntry;
+            const trimmed = text.trim();
+            const userName = resolveUserIdentity(target.characterId, "diary")?.name || "我";
+            let latestEntry = target;
+            if (trimmed) {
+              const saved = appendDiaryEntryReply(target.id, {
+                author: "user",
+                authorName: userName,
+                content: trimmed,
+              });
+              if (saved) {
+                latestEntry = saved;
+                setEntries(prev => prev.map(item => item.id === saved.id ? saved : item));
+                setActiveEntry(curr => (curr?.id === saved.id ? saved : curr));
+              }
+            }
+            if (!requestCharacterReply) {
+              if (trimmed) notify("已留下页边批注");
+              return;
+            }
+            setReplyBusyEntryId(target.id);
+            try {
+              const replyText = await generateDiaryEntryReply(latestEntry, trimmed);
+              const savedReply = appendDiaryEntryReply(target.id, {
+                author: "character",
+                authorName: target.characterName,
+                content: replyText,
+              });
+              if (savedReply) {
+                setEntries(prev => prev.map(item => item.id === savedReply.id ? savedReply : item));
+                setActiveEntry(curr => (curr?.id === savedReply.id ? savedReply : curr));
+              }
+              notify(`${target.characterName} 回复了这篇日记`);
+            } catch (error) {
+              notify(error instanceof Error ? error.message : "角色回复失败，请重试");
+            } finally {
+              setReplyBusyEntryId(curr => (curr === target.id ? null : curr));
+            }
+          }}
+          onDeleteReply={(replyId) => {
+            const updated = deleteDiaryEntryReply(activeEntry.id, replyId);
+            if (updated) {
+              setEntries(prev => prev.map(item => item.id === updated.id ? updated : item));
+              setActiveEntry(curr => (curr?.id === updated.id ? updated : curr));
+            }
+          }}
           onClose={() => setActiveEntry(null)}
           onEdit={() => setEditingEntry(activeEntry)}
           onToggleFavorite={() => handleToggleFavorite(activeEntry)}
@@ -967,7 +1027,7 @@ function DiaryEntryCardContent({ entry }: { entry: DiaryEntry }) {
       <strong>{entry.title}</strong>
       <span className="diary-entry-card-text">{clipText(preview || entry.body, 130)}</span>
       <span className="diary-entry-card-meta">
-        <span>{entry.characterName}</span>
+        <span>{entry.characterName}{entry.replies?.length ? ` · ${entry.replies.length} 条批注` : ""}</span>
         <time>{formatEntryTime(entry.createdAt)}</time>
       </span>
     </>
@@ -1075,6 +1135,24 @@ function DiaryEntryTimerSettingsPanel({ characters, settings, generatingCharacte
   onClose: () => void;
 }) {
   const busy = generatingCharacterIds.length > 0;
+  const [styleCharId, setStyleCharId] = useState<string>(() => characters[0]?.id || "");
+  const [stylesMap, setStylesMap] = useState<Record<string, string>>(() => loadAllCharacterDiaryStyles());
+  const [styleDraft, setStyleDraft] = useState<string>(() => (characters[0]?.id ? loadAllCharacterDiaryStyles()[characters[0].id] || "" : ""));
+  const [styleSavedTip, setStyleSavedTip] = useState(false);
+  const [translatePrefs, setTranslatePrefs] = useState(() => loadDiaryTranslatePrefs());
+
+  const handlePickStyleChar = (id: string) => {
+    setStyleCharId(id);
+    setStyleDraft(stylesMap[id] || "");
+    setStyleSavedTip(false);
+  };
+  const handleSaveCharStyle = () => {
+    if (!styleCharId) return;
+    const next = saveCharacterDiaryStyle(styleCharId, styleDraft);
+    setStylesMap(next);
+    setStyleSavedTip(true);
+    window.setTimeout(() => setStyleSavedTip(false), 1800);
+  };
 
   const toggleTimerCharacter = (characterId: string) => {
     onChange({
@@ -1134,6 +1212,79 @@ function DiaryEntryTimerSettingsPanel({ characters, settings, generatingCharacte
             disabled={busy}
             onToggle={toggleTimerCharacter}
           />
+        </section>
+
+        <section className="diary-entry-character-section" style={{ marginTop: 14, paddingTop: 12, borderTop: "1px dashed rgba(120,102,82,0.22)" }}>
+          <div className="diary-entry-section-title">
+            <strong>角色独立日记风格</strong>
+            <span>{styleSavedTip ? "已保存" : "可选提示词"}</span>
+          </div>
+          {characters.length > 0 ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6 }}>
+              <select
+                value={styleCharId}
+                onChange={e => handlePickStyleChar(e.target.value)}
+                className="ui-select"
+              >
+                {characters.map(c => (
+                  <option key={c.id} value={c.id}>{c.name}{stylesMap[c.id] ? " · 已自定义" : ""}</option>
+                ))}
+              </select>
+              <textarea
+                rows={3}
+                maxLength={600}
+                value={styleDraft}
+                onChange={e => setStyleDraft(e.target.value)}
+                placeholder="例如：习惯用短句和涂改、爱写天气与琐碎吐槽、偶尔夹几句英文或母语词…（留空则按角色默认人设）"
+                className="ui-textarea"
+                style={{ fontSize: 12.5 }}
+              />
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                {styleDraft && (
+                  <button type="button" className="ui-btn ui-btn-ghost text-xs" onClick={() => { setStyleDraft(""); if (styleCharId) setStylesMap(saveCharacterDiaryStyle(styleCharId, "")); }}>清空</button>
+                )}
+                <button type="button" className="ui-btn ui-btn-primary text-xs" onClick={handleSaveCharStyle}>保存角色风格</button>
+              </div>
+            </div>
+          ) : <p className="diary-entry-empty-line">暂无角色。</p>}
+        </section>
+
+        <section className="diary-entry-character-section" style={{ marginTop: 14, paddingTop: 12, borderTop: "1px dashed rgba(120,102,82,0.22)" }}>
+          <div className="diary-entry-section-title">
+            <strong>手记全局默认翻译目标</strong>
+            <span>我的/角色/交换日记通用</span>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6 }}>
+            <select
+              value={translatePrefs.defaultPresetId}
+              onChange={e => {
+                const next = saveDiaryTranslatePrefs({ ...translatePrefs, defaultPresetId: e.target.value });
+                setTranslatePrefs(next);
+              }}
+              className="ui-select"
+            >
+              {DIARY_TRANSLATE_PRESETS.map(item => (
+                <option key={item.id} value={item.id}>{item.label}</option>
+              ))}
+              <option value="custom">自定义语种 / 整活腔调…</option>
+            </select>
+            {translatePrefs.defaultPresetId === "custom" && (
+              <input
+                type="text"
+                maxLength={60}
+                value={translatePrefs.customTargetLabel}
+                placeholder="例如：日剧翻译腔 / 火星文 / 古风文言 / 粤语"
+                onChange={e => {
+                  const next = saveDiaryTranslatePrefs({ ...translatePrefs, customTargetLabel: e.target.value });
+                  setTranslatePrefs(next);
+                }}
+                className="ui-input"
+              />
+            )}
+            <p style={{ margin: 0, fontSize: 11.5, opacity: 0.72, lineHeight: 1.5 }}>
+              点开任意日记详情点击「翻译本篇」时默认使用此语种，也可在单篇随时切换。译文自动本地缓存，不重复消耗 API。
+            </p>
+          </div>
         </section>
       </section>
     </div>
@@ -1255,9 +1406,12 @@ function buildDiaryParagraphBlocks(body: string): DiaryEntryBlock[] {
 }
 
 function DiaryEntryDetail({
-  entry, onClose, onEdit, onToggleFavorite, onExport, onRestore, onPrevious, onNext, readingIndex, readingCount,
+  entry, replyBusy, onAddReply, onDeleteReply, onClose, onEdit, onToggleFavorite, onExport, onRestore, onPrevious, onNext, readingIndex, readingCount,
 }: {
   entry: DiaryEntry;
+  replyBusy: boolean;
+  onAddReply: (text: string, requestCharacterReply: boolean) => Promise<void> | void;
+  onDeleteReply: (replyId: string) => void;
   onClose: () => void;
   onEdit: () => void;
   onToggleFavorite: () => void;
@@ -1270,9 +1424,19 @@ function DiaryEntryDetail({
 }) {
   const markers = getEntryMarkers(entry);
   const readingScrollRef = useRef<HTMLDivElement | null>(null);
+  const [replyDraft, setReplyDraft] = useState("");
+  const replies = entry.replies ?? [];
   useEffect(() => {
     if (readingScrollRef.current) readingScrollRef.current.scrollTop = 0;
+    setReplyDraft("");
   }, [entry.id]);
+  const submitReply = async (requestCharacterReply: boolean) => {
+    if (replyBusy) return;
+    const text = replyDraft.trim();
+    if (!requestCharacterReply && !text) return;
+    setReplyDraft("");
+    await onAddReply(text, requestCharacterReply);
+  };
   return (
     <div className="nw-modal-backdrop diary-entry-detail-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
       <article className="diary-entry-detail-paper" onClick={(event) => event.stopPropagation()}>
@@ -1300,6 +1464,12 @@ function DiaryEntryDetail({
               </section>
             ))}
           </div>
+          <DiaryTranslateBar
+            entryKey={`char_diary:${entry.id}`}
+            title={entry.title}
+            body={entry.body || entry.blocks.map(blockPlainText).filter(Boolean).join("\n\n")}
+            characterId={entry.characterId}
+          />
           <nav className="diary-entry-reading-nav"><button type="button" onClick={onPrevious} disabled={readingIndex <= 0}>上一篇</button><span>{readingIndex >= 0 ? readingIndex + 1 : 0} / {readingCount}</span><button type="button" onClick={onNext} disabled={readingIndex < 0 || readingIndex >= readingCount - 1}>下一篇</button></nav>
           <div className="diary-entry-detail-actions">
             <button type="button" onClick={onToggleFavorite} aria-pressed={Boolean(entry.isFavorite)}><Heart size={15} fill={entry.isFavorite ? "currentColor" : "none"} />{entry.isFavorite ? "已珍藏" : "珍藏"}</button>
@@ -1308,6 +1478,65 @@ function DiaryEntryDetail({
             <button type="button" onClick={() => onExport("md")}>导出 Markdown</button>
             {entry.revisionHistory?.length ? <button type="button" onClick={onRestore}><RotateCcw size={15} />恢复上版</button> : null}
           </div>
+          <section className="diary-entry-replies" aria-label="日记批注与角色回复">
+            <div className="diary-entry-replies-head">
+              <span><MessageCircle size={14} /> 纸页批注 · 角色回复</span>
+              {replies.length > 0 ? <small>{replies.length} 条</small> : null}
+            </div>
+            {replies.length > 0 ? (
+              <div className="diary-entry-reply-list">
+                {replies.map(item => (
+                  <div key={item.id} className={`diary-entry-reply-item is-${item.author}`}>
+                    <div className="diary-entry-reply-meta">
+                      <strong>{item.authorName}</strong>
+                      <time>{formatEntryTime(item.createdAt)}</time>
+                      <button
+                        type="button"
+                        className="diary-entry-reply-del"
+                        onClick={() => onDeleteReply(item.id)}
+                        aria-label="删除此条批注"
+                        title="删除"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                    <p>{item.content}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="diary-entry-reply-empty">在页边写一句给 {entry.characterName}，或直接让 TA 补写回响。</p>
+            )}
+            <div className="diary-entry-reply-composer">
+              <textarea
+                rows={2}
+                maxLength={800}
+                value={replyDraft}
+                disabled={replyBusy}
+                placeholder={`给 ${entry.characterName} 的这篇日记留句话…`}
+                onChange={event => setReplyDraft(event.target.value)}
+              />
+              <div className="diary-entry-reply-btns">
+                <button
+                  type="button"
+                  className="diary-entry-reply-note-btn"
+                  disabled={replyBusy || !replyDraft.trim()}
+                  onClick={() => { void submitReply(false); }}
+                >
+                  仅留批注
+                </button>
+                <button
+                  type="button"
+                  className="diary-entry-reply-send-btn"
+                  disabled={replyBusy}
+                  onClick={() => { void submitReply(true); }}
+                >
+                  <Send size={13} />
+                  <span>{replyBusy ? "正在回复…" : replyDraft.trim() ? "留言并请 TA 回复" : "请 TA 补写回响"}</span>
+                </button>
+              </div>
+            </div>
+          </section>
           <footer className="diary-entry-detail-signature">
             <span>{entry.characterName}{entry.updatedAt !== entry.createdAt ? " · 已编辑" : ""}</span>
             <time>{formatEntryTime(entry.createdAt)}</time>

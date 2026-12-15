@@ -6,6 +6,8 @@ import { getChatImageFromIndexedDB } from "./chat-asset-storage";
 import { loadCharacters } from "./character-storage";
 import { storeMediaBlob } from "./media-cache-storage";
 import { throwIfAborted } from "./abort-utils";
+import { DEFAULT_FACE_CROP, resolvePixelFaceCrop, type LegacyOrRectFaceCrop } from "./face-crop";
+import { ImageDownloadRecoveryError, tryRecoverImageFromUrl } from "./image-generation-response";
 import {
   NOVELAI_COMMON_MODELS,
   getNovelAiResolution,
@@ -99,7 +101,7 @@ function loadDataUrlImage(dataUrl: string): Promise<HTMLImageElement> {
   });
 }
 
-type ReferenceSource = { label: string; dataUrl: string; crop?: { x: number; y: number; size: number } };
+type ReferenceSource = { label: string; dataUrl: string; crop?: LegacyOrRectFaceCrop };
 
 /**
  * 兼容“只接受一张参考图”的 OpenAI 兼容服务：把本次出镜人物拼成一张带编号的
@@ -129,11 +131,13 @@ async function buildReferenceCollage(sources: ReferenceSource[]): Promise<{ data
     const y = row * (cell + labelHeight);
     const width = image.naturalWidth || image.width;
     const height = image.naturalHeight || image.height;
-    const crop = source.crop;
-    const sourceSize = crop ? Math.max(1, Math.round(Math.min(width, height) * Math.max(0.18, Math.min(1, crop.size)))) : Math.min(width, height);
-    const sourceX = crop ? Math.round(Math.max(0, Math.min(width - sourceSize, crop.x * width))) : Math.max(0, Math.floor((width - sourceSize) / 2));
-    const sourceY = crop ? Math.round(Math.max(0, Math.min(height - sourceSize, crop.y * height))) : Math.max(0, Math.floor((height - sourceSize) / 2));
-    context.drawImage(image, sourceX, sourceY, sourceSize, sourceSize, x, y, cell, cell);
+    const { sx, sy, sw, sh } = resolvePixelFaceCrop(width, height, source.crop);
+    const scale = Math.min(cell / sw, cell / sh);
+    const drawW = Math.round(sw * scale);
+    const drawH = Math.round(sh * scale);
+    const drawX = x + Math.floor((cell - drawW) / 2);
+    const drawY = y + Math.floor((cell - drawH) / 2);
+    context.drawImage(image, sx, sy, sw, sh, drawX, drawY, drawW, drawH);
     context.fillStyle = "rgba(0,0,0,.72)";
     context.fillRect(x, y + cell, cell, labelHeight);
     context.fillStyle = "#ffffff";
@@ -149,7 +153,7 @@ async function buildReferenceCollage(sources: ReferenceSource[]): Promise<{ data
 
 async function normalizeReferenceImageForEdit(
   dataUrl: string,
-  crop?: { x: number; y: number; size: number },
+  crop?: LegacyOrRectFaceCrop,
 ): Promise<string> {
   if (!crop && dataUrlMimeType(dataUrl) === "image/png") return dataUrl;
   if (typeof document === "undefined") return dataUrl;
@@ -160,24 +164,13 @@ async function normalizeReferenceImageForEdit(
     const height = image.naturalHeight || image.height;
     if (!width || !height) return dataUrl;
 
+    const { sx, sy, sw, sh } = resolvePixelFaceCrop(width, height, crop);
     const canvas = document.createElement("canvas");
-    const normalizedSize = crop ? Math.max(0.18, Math.min(1, crop.size)) : 1;
-    const sourceSize = Math.max(1, Math.round(Math.min(width, height) * normalizedSize));
-    const sourceX = crop
-      ? Math.round(Math.max(0, Math.min(width - sourceSize, crop.x * width)))
-      : 0;
-    const sourceY = crop
-      ? Math.round(Math.max(0, Math.min(height - sourceSize, crop.y * height)))
-      : 0;
-    canvas.width = crop ? sourceSize : width;
-    canvas.height = crop ? sourceSize : height;
+    canvas.width = sw;
+    canvas.height = sh;
     const context = canvas.getContext("2d");
     if (!context) return dataUrl;
-    if (crop) {
-      context.drawImage(image, sourceX, sourceY, sourceSize, sourceSize, 0, 0, sourceSize, sourceSize);
-    } else {
-      context.drawImage(image, 0, 0, width, height);
-    }
+    context.drawImage(image, sx, sy, sw, sh, 0, 0, sw, sh);
     return canvas.toDataURL("image/png");
   } catch {
     return dataUrl;
@@ -328,8 +321,18 @@ async function parseImageGenerationResponse(res: Response, signal?: AbortSignal)
   }
 
   if (extracted.kind === "url") {
-    const downloaded = await fetchImageUrlAsBase64(extracted.url, signal);
-    return { ...downloaded, revisedPrompt: extracted.revisedPrompt };
+    try {
+      const downloaded = await fetchImageUrlAsBase64(extracted.url, signal);
+      return { ...downloaded, revisedPrompt: extracted.revisedPrompt };
+    } catch (downloadErr) {
+      const recovered = await tryRecoverImageFromUrl(extracted.url, signal);
+      if (recovered) {
+        const cleaned = cleanBase64(recovered.dataUrl);
+        return { b64: cleaned.b64, mimeType: recovered.mimeType, revisedPrompt: extracted.revisedPrompt };
+      }
+      const msg = downloadErr instanceof Error ? downloadErr.message : "图片已生成但下载失败";
+      throw new ImageDownloadRecoveryError(msg, extracted.url, extracted.revisedPrompt);
+    }
   }
 
   return {
@@ -529,7 +532,7 @@ async function generateImageViaServer(params: {
     });
     throwIfAborted(signal);
 
-    type ServerImagePayload = { httpStatus?: number; b64?: string; mimeType?: string; revisedPrompt?: string; error?: string };
+    type ServerImagePayload = { httpStatus?: number; b64?: string; mimeType?: string; revisedPrompt?: string; recoveredUrl?: string; downloadError?: string; error?: string };
     const contentType = (res.headers.get("content-type") || "").toLowerCase();
     let data: ServerImagePayload;
     if (contentType.includes("text/plain")) {
@@ -566,6 +569,14 @@ async function generateImageViaServer(params: {
         throw new Error("生图请求失败（流式结果解析出错）");
       }
       throwIfAborted(signal);
+      if (!data.b64 && data.recoveredUrl) {
+        const recovered = await tryRecoverImageFromUrl(data.recoveredUrl, signal);
+        if (recovered) {
+          const cleaned = cleanBase64(recovered.dataUrl);
+          return { b64: cleaned.b64, mimeType: recovered.mimeType, revisedPrompt: data.revisedPrompt };
+        }
+        throw new ImageDownloadRecoveryError(data.downloadError || "图片已生成但服务端下载失败", data.recoveredUrl, data.revisedPrompt);
+      }
       if (data.error || !data.b64) {
         throw new Error(data.error || `生图请求失败 ${data.httpStatus ?? res.status}`);
       }
@@ -573,6 +584,14 @@ async function generateImageViaServer(params: {
       // 非流式回退(旧服务端等)
       data = await res.json().catch(() => ({})) as ServerImagePayload;
       throwIfAborted(signal);
+      if (!data.b64 && data.recoveredUrl) {
+        const recovered = await tryRecoverImageFromUrl(data.recoveredUrl, signal);
+        if (recovered) {
+          const cleaned = cleanBase64(recovered.dataUrl);
+          return { b64: cleaned.b64, mimeType: recovered.mimeType, revisedPrompt: data.revisedPrompt };
+        }
+        throw new ImageDownloadRecoveryError(data.downloadError || "图片已生成但服务端下载失败", data.recoveredUrl, data.revisedPrompt);
+      }
       if (!res.ok || data.error || !data.b64) {
         throw new Error(data.error || `生图请求失败 ${res.status}`);
       }
@@ -710,7 +729,7 @@ async function generateNovelAiViaServer(params: {
     });
     throwIfAborted(signal);
 
-    type ServerImagePayload = { httpStatus?: number; b64?: string; mimeType?: string; revisedPrompt?: string; error?: string };
+    type ServerImagePayload = { httpStatus?: number; b64?: string; mimeType?: string; revisedPrompt?: string; recoveredUrl?: string; downloadError?: string; error?: string };
     const contentType = (res.headers.get("content-type") || "").toLowerCase();
     let data: ServerImagePayload;
 
@@ -803,7 +822,7 @@ function descriptionExplicitlyIncludesPlayer(description: string): boolean {
   return /(?:玩家本人|玩家入镜|玩家出镜|用户本人|用户形象|用户入镜|用户出镜|我的形象|我的照片|我入镜|我出镜|我在画面|我也在画面|本人入镜|本人出镜|主人本人|主人入镜|主人出镜|主人的形象|我和.{0,24}(?:一起|合照|合影|同框|在画面)|和我.{0,24}(?:一起|合照|合影|同框)|与我.{0,24}(?:一起|合照|合影|同框)|跟我.{0,24}(?:一起|合照|合影|同框)|你和.{0,24}(?:一起|合照|合影|同框|入镜|出镜)|和你.{0,24}(?:一起|合照|合影|同框|入镜|出镜)|与主人.{0,24}(?:一起|合照|合影|同框|入镜|出镜)|和主人.{0,24}(?:一起|合照|合影|同框|入镜|出镜)|我们(?:一起|合照|合影|同框|出镜|入镜)|with me|me in (?:the|this) (?:image|picture)|my appearance|I am (?:in|pictured in)|the user(?: appears| is in the image)?|player character)/i.test(description);
 }
 
-const DEFAULT_IDENTITY_FACE_CROP = { x: 0.27, y: 0.12, size: 0.46 };
+const DEFAULT_IDENTITY_FACE_CROP = DEFAULT_FACE_CROP;
 
 /** 绑定到的方案可能没有填 Key/Base URL（例如全局绑定了未配置的 NovelAI）。
  *  这种“看起来绑了、实际发不出去”的配置会让生图直接返回 null；这里判断能否真正调用。 */

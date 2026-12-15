@@ -5,6 +5,7 @@ import {
   type DiaryEntry,
   type DiaryEntryBlock,
   type DiaryEntryInput,
+  type DiaryEntryReply,
   type DiaryEntryRevision,
   type DiaryEntryTimerSettings,
   type DiaryEntryTodoItem,
@@ -15,11 +16,13 @@ const ENTRIES_KEY = "ai_phone_diary_entries_v1";
 const TIMER_KEY = "ai_phone_diary_entry_timer_settings_v1";
 export const DIARY_ENTRY_FONT_ASSET_KEY = "ai_phone_diary_entry_font_asset_v1";
 export const DIARY_ENTRY_FONT_SCALE_KEY = "ai_phone_diary_entry_font_scale_v1";
+export const DIARY_HOME_CARD_ORDER_KEY = "ai_phone_diary_home_card_order_v1";
 
 registerKvMigration(ENTRIES_KEY);
 registerKvMigration(TIMER_KEY);
 registerKvMigration(DIARY_ENTRY_FONT_ASSET_KEY);
 registerKvMigration(DIARY_ENTRY_FONT_SCALE_KEY);
+registerKvMigration(DIARY_HOME_CARD_ORDER_KEY);
 
 function generateId(prefix: string): string {
   if (typeof crypto !== "undefined" && crypto.randomUUID) return `${prefix}_${crypto.randomUUID()}`;
@@ -220,6 +223,22 @@ export function normalizeDiaryEntry(raw: unknown): DiaryEntry | null {
         : createdAt,
     isFavorite: Boolean(record.isFavorite ?? record.favorite),
     revisionHistory,
+    replies: Array.isArray(record.replies)
+      ? record.replies.slice(-60).map((item): DiaryEntryReply | null => {
+        if (!item || typeof item !== "object") return null;
+        const reply = item as Record<string, unknown>;
+        const replyContent = cleanMultilineText(reply.content ?? reply.text, 1200);
+        if (!replyContent) return null;
+        const author = reply.author === "user" ? "user" : "character";
+        return {
+          id: cleanText(reply.id, 120) || generateId("diary_reply"),
+          author,
+          authorName: cleanText(reply.authorName ?? reply.author_name, 60) || (author === "user" ? "我" : "角色"),
+          content: replyContent,
+          createdAt: typeof reply.createdAt === "string" ? reply.createdAt : createdAt,
+        };
+      }).filter((item): item is DiaryEntryReply => Boolean(item))
+      : [],
   };
 }
 
@@ -291,6 +310,76 @@ export function createDiaryEntry(input: DiaryEntryInput): DiaryEntry {
 export function deleteDiaryEntry(id: string): void {
   if (!id) return;
   saveDiaryEntries(loadDiaryEntries().filter(entry => entry.id !== id));
+}
+
+export function appendDiaryEntryReply(
+  entryId: string,
+  reply: Omit<DiaryEntryReply, "id" | "createdAt"> & { id?: string; createdAt?: string },
+): DiaryEntry | null {
+  if (!entryId) return null;
+  const content = cleanMultilineText(reply.content, 1200);
+  if (!content) return null;
+  const entries = loadDiaryEntries();
+  const index = entries.findIndex(entry => entry.id === entryId);
+  if (index < 0) return null;
+  const current = entries[index];
+  const nextReply: DiaryEntryReply = {
+    id: reply.id || generateId("diary_reply"),
+    author: reply.author === "user" ? "user" : "character",
+    authorName: cleanText(reply.authorName, 60) || (reply.author === "user" ? "我" : current.characterName),
+    content,
+    createdAt: reply.createdAt || new Date().toISOString(),
+  };
+  const updated: DiaryEntry = {
+    ...current,
+    replies: [...(current.replies ?? []), nextReply].slice(-60),
+  };
+  entries[index] = updated;
+  saveDiaryEntries(entries);
+  return updated;
+}
+
+export function deleteDiaryEntryReply(entryId: string, replyId: string): DiaryEntry | null {
+  if (!entryId || !replyId) return null;
+  const entries = loadDiaryEntries();
+  const index = entries.findIndex(entry => entry.id === entryId);
+  if (index < 0) return null;
+  const current = entries[index];
+  const updated: DiaryEntry = {
+    ...current,
+    replies: (current.replies ?? []).filter(item => item.id !== replyId),
+  };
+  entries[index] = updated;
+  saveDiaryEntries(entries);
+  return updated;
+}
+
+export function loadDiaryHomeCardOrder(defaults: readonly string[]): string[] {
+  if (typeof window === "undefined") return [...defaults];
+  try {
+    const raw = kvGet(DIARY_HOME_CARD_ORDER_KEY);
+    if (!raw) return [...defaults];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [...defaults];
+    const allowed = new Set(defaults);
+    const ordered: string[] = [];
+    for (const item of parsed) {
+      if (typeof item === "string" && allowed.has(item) && !ordered.includes(item)) {
+        ordered.push(item);
+      }
+    }
+    for (const id of defaults) {
+      if (!ordered.includes(id)) ordered.push(id);
+    }
+    return ordered;
+  } catch {
+    return [...defaults];
+  }
+}
+
+export function saveDiaryHomeCardOrder(order: string[]): void {
+  if (typeof window === "undefined") return;
+  kvSet(DIARY_HOME_CARD_ORDER_KEY, JSON.stringify(order));
 }
 
 export type DiaryEntryEditableFields = Pick<DiaryEntry, "title" | "dateLabel" | "mood" | "weather" | "tags" | "body" | "blocks">;

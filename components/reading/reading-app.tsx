@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, type CSSProperties } from "react";
-import { hydrateReadingStorage } from "@/lib/reading-storage";
+import { hydrateReadingStorage, loadBooks, READING_BOOK_CHAPTERS_CHANGED_EVENT } from "@/lib/reading-storage";
 import { ReadingShelf } from "./reading-shelf";
 import { ReadingViewer } from "./reading-viewer";
 import type { Book } from "@/lib/reading-types";
@@ -9,6 +9,7 @@ import {
     DEFAULT_READING_APPEARANCE,
     loadReadingAppearance,
     loadReadingBackground,
+    loadReadingCustomCss,
     loadReadingCustomFont,
     resolveReadingFontFamily,
     saveReadingAppearance,
@@ -24,6 +25,7 @@ export default function ReadingApp({ onClose }: Props) {
     const [activeBook, setActiveBook] = useState<Book | null>(null);
     const [appearance, setAppearance] = useState<ReadingAppearance>(DEFAULT_READING_APPEARANCE);
     const [backgroundUrl, setBackgroundUrl] = useState<string | null>(null);
+    const [customCss, setCustomCss] = useState<string>(() => loadReadingCustomCss());
     const [customFontFamily, setCustomFontFamily] = useState<string | undefined>(undefined);
     // Keep track of the last opened book so viewer stays mounted
     const lastBookRef = useRef<Book | null>(null);
@@ -64,13 +66,29 @@ export default function ReadingApp({ onClose }: Props) {
     useEffect(() => {
         hydrateReadingStorage().then(() => setReady(true));
         setAppearance(loadReadingAppearance());
+        setCustomCss(loadReadingCustomCss());
         void loadReadingBackground().then((blob) => {
             updateBackgroundUrl(blob ? URL.createObjectURL(blob) : null);
         });
         void loadReadingCustomFont().then((blob) => {
             void loadCustomFontFace(blob);
         });
+        const onCssChanged = () => setCustomCss(loadReadingCustomCss());
+        const onChaptersChanged = (event: Event) => {
+            const detail = (event as CustomEvent<{ bookId?: string }>).detail;
+            if (!detail?.bookId) return;
+            const latest = loadBooks().find((b) => b.id === detail.bookId);
+            if (!latest) return;
+            setActiveBook((prev) => (prev && prev.id === latest.id ? latest : prev));
+            if (lastBookRef.current && lastBookRef.current.id === latest.id) {
+                lastBookRef.current = latest;
+            }
+        };
+        window.addEventListener("reading-custom-css-changed", onCssChanged);
+        window.addEventListener(READING_BOOK_CHAPTERS_CHANGED_EVENT, onChaptersChanged);
         return () => {
+            window.removeEventListener("reading-custom-css-changed", onCssChanged);
+            window.removeEventListener(READING_BOOK_CHAPTERS_CHANGED_EVENT, onChaptersChanged);
             if (backgroundUrlRef.current) URL.revokeObjectURL(backgroundUrlRef.current);
             if (customFontUrlRef.current) URL.revokeObjectURL(customFontUrlRef.current);
         };
@@ -124,6 +142,7 @@ export default function ReadingApp({ onClose }: Props) {
 
     return (
         <div className="absolute inset-0" style={appearanceStyle}>
+            {customCss.trim() ? <style>{customCss}</style> : null}
             {!activeBook && (
                 <ReadingShelf
                     onOpenBook={setActiveBook}

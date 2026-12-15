@@ -39,6 +39,7 @@ export function WalletPlanningTabs({tab,onChange}:{tab:WalletPlanningTab;onChang
   const [goalAmount,setGoalAmount]=useState("5000");
   const [goalDeadline,setGoalDeadline]=useState("");
   const [contributions,setContributions]=useState<Record<string,string>>({});
+  const [billDirection,setBillDirection]=useState<"expense"|"income">("expense");
   const [billName,setBillName]=useState("");
   const [billAmount,setBillAmount]=useState("99");
   const [billCategory,setBillCategory]=useState("订阅");
@@ -65,7 +66,7 @@ export function WalletPlanningTabs({tab,onChange}:{tab:WalletPlanningTab;onChang
   const budgetOverrun=budgetRows.reduce((sum,row)=>sum+Math.max(0,(categoryTotals[row.category]||0)-row.limit),0);
   const dueBills=state.bills.filter(v=>v.status==="active"||v.status==="overdue").sort((a,b)=>a.nextDueAt.localeCompare(b.nextDueAt));
   const calendarItems=[
-    ...dueBills.map(v=>({id:v.id,date:v.nextDueAt,title:v.title,detail:`${v.status==="overdue"?"待处理账单":"周期账单"} · ${money(v.amount)}`,kind:"bill" as const})),
+    ...dueBills.map(v=>({id:v.id,date:v.nextDueAt,title:v.title,detail:`${v.status==="overdue"?"待处理规则":v.direction==="income"?"固定收入":"固定支出"} · ${v.direction==="income"?"+":"-"}${money(v.amount)}`,kind:"bill" as const})),
     ...wallet.transactions.slice(0,100).map(v=>({id:v.id,date:v.createdAt,title:v.title,detail:`${v.amount<0?"支出":"收入"} · ${money(Math.abs(v.amount))}`,kind:"tx" as const})),
   ].sort((a,b)=>a.date.localeCompare(b.date));
   const calendarMonthKey=monthKey(calendarMonth);
@@ -88,9 +89,26 @@ export function WalletPlanningTabs({tab,onChange}:{tab:WalletPlanningTab;onChang
     {!state.goals.length&&<Panel><div className="py-5 text-center text-sm text-[#999]">给下一次旅行、心仪物品或长期计划留一笔钱。</div></Panel>}
   </div>;
   if(tab==="bills") return <div className="wallet-private-bank flex flex-col gap-3" data-revision={revision}>
-    <Panel><Label>RECURRING PAYMENTS</Label><div className="text-xl font-semibold">周期账单</div><p className="mt-1 text-[11px] leading-5 text-[#8a8579]">到期账单会在钱包打开时自动从余额扣款；余额不足会标记为待处理，不会反复扣款。</p><div className="mt-4 grid grid-cols-2 gap-2"><Field label="账单名称" value={billName} onChange={e=>setBillName(e.target.value)} placeholder="例如：音乐会员"/><Field label="每期金额" value={billAmount} onChange={e=>setBillAmount(e.target.value)} type="number"/></div><div className="mt-2 grid grid-cols-2 gap-2"><label className="text-[11px] text-[#827d70]">分类<select value={billCategory} onChange={e=>setBillCategory(e.target.value)} className="ui-select mt-1 w-full">{["订阅","居住","通讯","交通","其他"].map(v=><option key={v}>{v}</option>)}</select></label><label className="text-[11px] text-[#827d70]">周期<select value={billCadence} onChange={e=>setBillCadence(e.target.value as "weekly"|"monthly")} className="ui-select mt-1 w-full"><option value="monthly">每月</option><option value="weekly">每周</option></select></label></div><Field label="首次扣款日期" value={billDate} onChange={e=>setBillDate(e.target.value)} type="date"/><button onClick={()=>submit(()=>{addWalletRecurringBill({title:billName,amount:Number(billAmount),category:billCategory,cadence:billCadence,firstDueAt:new Date(billDate+"T09:00:00").toISOString()});setBillName("");})} className="ui-btn ui-btn-primary mt-3 w-full">添加周期账单</button></Panel>
-    {state.bills.map(bill=><Panel key={bill.id}><div className="flex items-start justify-between"><div><div className="font-medium text-[#33352e]">{bill.title}</div><div className="mt-1 text-[10px] text-[#8a8579]">{bill.category} · {bill.cadence==="monthly"?"每月":"每周"} · 下次 {dateLabel(bill.nextDueAt)}</div></div><div className="text-right"><div className="font-semibold">{money(bill.amount)}</div><div className={`mt-1 text-[10px] ${bill.status==="overdue"?"text-[#a45145]":bill.status==="paused"?"text-[#999]":"text-[#68745d]"}`}>{bill.status==="overdue"?"扣款失败 · 待处理":bill.status==="paused"?"已暂停":"自动扣款开启"}</div></div></div>{bill.lastError&&<div className="mt-2 text-[10px] text-[#a45145]">{bill.lastError}</div>}<div className="mt-3 flex gap-2"><button onClick={()=>submit(()=>{updateWalletBill(bill.id,{status:bill.status==="active"?"paused":"active"});if(bill.status!=="active")runDueWalletBills();})} className="ui-btn ui-btn-ghost flex-1">{bill.status==="active"?"暂停":bill.status==="overdue"?"重新扣款":"恢复"}</button><button onClick={()=>submit(()=>removeWalletBill(bill.id))} className="ui-btn ui-btn-ghost text-[#999]">删除</button></div></Panel>)}
-    {!state.bills.length&&<Panel><div className="py-5 text-center text-sm text-[#999]">把固定订阅、房租等周期支出集中管理。</div></Panel>}
+    <Panel>
+      <Label>FIXED INCOME &amp; EXPENSES</Label>
+      <div className="text-xl font-semibold">固定收支规则</div>
+      <p className="mt-1 text-[11px] leading-5 text-[#8a8579]">登记每月/每周固定工资、生活费、房租、还款或订阅；打开钱包时本地程序自动记账，不消耗 API。余额不足的支出会标记为待处理。</p>
+      <div className="mt-3 flex gap-2">
+        <button type="button" onClick={()=>{setBillDirection("income");setBillCategory("工资");if(!billName)setBillAmount("5000");}} className={`flex-1 rounded-xl px-3 py-2 text-xs font-medium transition-colors ${billDirection==="income"?"bg-[#3f6547] text-white":"bg-[#ece9df] text-[#5e5b52]"}`}>＋ 固定收入</button>
+        <button type="button" onClick={()=>{setBillDirection("expense");setBillCategory("居住");if(!billName)setBillAmount("1500");}} className={`flex-1 rounded-xl px-3 py-2 text-xs font-medium transition-colors ${billDirection==="expense"?"bg-[#985249] text-white":"bg-[#ece9df] text-[#5e5b52]"}`}>－ 固定支出</button>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {(billDirection==="income"?[{t:"每月工资",c:"工资",a:"8000"},{t:"固定生活费",c:"生活费",a:"2000"},{t:"家庭补贴",c:"补贴",a:"1500"}]:[{t:"房租",c:"居住",a:"2500"},{t:"固定还款",c:"还款",a:"1000"},{t:"音乐会员",c:"订阅",a:"18"}]).map(p=>(
+          <button key={p.t} type="button" onClick={()=>{setBillName(p.t);setBillCategory(p.c);setBillAmount(p.a);}} className="rounded-full border border-[#ddd8ca] bg-[#faf8f2] px-2.5 py-1 text-[11px] text-[#5e5b52]">{p.t}</button>
+        ))}
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-2"><Field label="规则名称" value={billName} onChange={e=>setBillName(e.target.value)} placeholder={billDirection==="income"?"例如：每月工资":"例如：房租 / 还款"}/><Field label="每期金额" value={billAmount} onChange={e=>setBillAmount(e.target.value)} type="number"/></div>
+      <div className="mt-2 grid grid-cols-2 gap-2"><label className="text-[11px] text-[#827d70]">分类<select value={billCategory} onChange={e=>setBillCategory(e.target.value)} className="ui-select mt-1 w-full">{(billDirection==="income"?["工资","生活费","补贴","投资收益","兼职","其他"]:["居住","还款","订阅","生活费","通讯","交通","其他"]).map(v=><option key={v}>{v}</option>)}</select></label><label className="text-[11px] text-[#827d70]">周期<select value={billCadence} onChange={e=>setBillCadence(e.target.value as "weekly"|"monthly")} className="ui-select mt-1 w-full"><option value="monthly">每月</option><option value="weekly">每周</option></select></label></div>
+      <Field label={billDirection==="income"?"首次入账日期":"首次扣款日期"} value={billDate} onChange={e=>setBillDate(e.target.value)} type="date"/>
+      <button onClick={()=>submit(()=>{addWalletRecurringBill({title:billName,amount:Number(billAmount),category:billCategory,direction:billDirection,cadence:billCadence,firstDueAt:new Date(billDate+"T09:00:00").toISOString()});runDueWalletBills();setBillName("");})} className="ui-btn ui-btn-primary mt-3 w-full">添加{billDirection==="income"?"固定收入":"固定支出"}规则</button>
+    </Panel>
+    {state.bills.map(bill=>{const isInc=bill.direction==="income";return <Panel key={bill.id}><div className="flex items-start justify-between"><div><div className="flex items-center gap-1.5 font-medium text-[#33352e]"><span className={`rounded-full px-1.5 py-0.5 text-[10px] ${isInc?"bg-emerald-50 text-emerald-700":"bg-rose-50 text-rose-700"}`}>{isInc?"收入":"支出"}</span><span>{bill.title}</span></div><div className="mt-1 text-[10px] text-[#8a8579]">{bill.category} · {bill.cadence==="monthly"?"每月":"每周"} · 下次 {dateLabel(bill.nextDueAt)}</div></div><div className="text-right"><div className={`font-semibold ${isInc?"text-[#426b4a]":"text-[#985249]"}`}>{isInc?"+":"-"}{money(bill.amount)}</div><div className={`mt-1 text-[10px] ${bill.status==="overdue"?"text-[#a45145]":bill.status==="paused"?"text-[#999]":"text-[#68745d]"}`}>{bill.status==="overdue"?"处理失败 · 待处理":bill.status==="paused"?"已暂停":isInc?"自动入账开启":"自动扣款开启"}</div></div></div>{bill.lastError&&<div className="mt-2 text-[10px] text-[#a45145]">{bill.lastError}</div>}<div className="mt-3 flex gap-2"><button onClick={()=>submit(()=>{updateWalletBill(bill.id,{status:bill.status==="active"?"paused":"active"});if(bill.status!=="active")runDueWalletBills();})} className="ui-btn ui-btn-ghost flex-1">{bill.status==="active"?"暂停":bill.status==="overdue"?"重新处理":"恢复"}</button><button onClick={()=>submit(()=>removeWalletBill(bill.id))} className="ui-btn ui-btn-ghost text-[#999]">删除</button></div></Panel>;})}
+    {!state.bills.length&&<Panel><div className="py-5 text-center text-sm text-[#999]">把每月工资、生活费、房租、还款和固定订阅集中管理，打开钱包自动结算。</div></Panel>}
   </div>;
   if(tab==="calendar") return <div className="wallet-private-bank flex flex-col gap-3">
     <Panel>

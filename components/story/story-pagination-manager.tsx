@@ -37,6 +37,7 @@ type StoryPaginationManagerProps = {
   onSessionSelect: (sessionId: string) => void;
   onBranchCreate: (input: StoryBranchCreateInput) => void;
   onBranchDelete: (sessionIds: string[]) => void;
+  onBranchMerge: (sessionIds: string[]) => void;
   onSessionUpdate: (sessionId: string, updates: Partial<StorySession>) => void;
   onExportSession: (sessionId: string) => void;
   onExportAll: () => void;
@@ -87,8 +88,13 @@ export function StoryPaginationManager(props: StoryPaginationManagerProps) {
   const tags = mainSession?.catalogTags || [];
 
   useEffect(() => {
-    setDeleteSelection((current) => current.filter((id) => props.sessions.some((session) => session.id === id && (session.branchId || "main") !== "main")));
+    setDeleteSelection((current) => current.filter((id) => props.sessions.some((session) => session.id === id)));
   }, [props.sessions]);
+
+  const deletableSelection = useMemo(
+    () => deleteSelection.filter((id) => props.sessions.some((session) => session.id === id && (session.branchId || "main") !== "main")),
+    [deleteSelection, props.sessions],
+  );
 
   const openGroupModal = () => {
     setSelectedCharacterIds([]);
@@ -284,11 +290,26 @@ export function StoryPaginationManager(props: StoryPaginationManagerProps) {
                   <button type="button" onClick={openNewBranch}><PlusIcon width={14} />增加分线</button>
                   <button
                     type="button"
-                    disabled={!deleteSelection.length}
+                    disabled={deleteSelection.length < 2}
                     onClick={() => {
-                      if (!deleteSelection.length) return;
-                      if (window.confirm(`删除选中的 ${deleteSelection.length} 条分线？消息也会一并删除。`)) {
-                        props.onBranchDelete(deleteSelection);
+                      if (deleteSelection.length < 2) return;
+                      const selected = props.sessions.filter((item) => deleteSelection.includes(item.id));
+                      if (selected.length < 2) return;
+                      const target = selected.find((item) => (item.branchId || "main") === "main") || selected[0];
+                      const targetTitle = (target.branchId || "main") === "main" ? "主线剧情" : (target.branchName || "分线剧情");
+                      if (window.confirm(`将选中的 ${selected.length} 条剧情按时间顺序合并至「${targetTitle}」？被合并的其余分线将自动移除。`)) {
+                        props.onBranchMerge(selected.map((item) => item.id));
+                        setDeleteSelection([]);
+                      }
+                    }}
+                  >合并</button>
+                  <button
+                    type="button"
+                    disabled={!deletableSelection.length}
+                    onClick={() => {
+                      if (!deletableSelection.length) return;
+                      if (window.confirm(`删除选中的 ${deletableSelection.length} 条分线？消息也会一并删除。`)) {
+                        props.onBranchDelete(deletableSelection);
                         setDeleteSelection([]);
                       }
                     }}
@@ -301,11 +322,10 @@ export function StoryPaginationManager(props: StoryPaginationManagerProps) {
                   const isSelected = deleteSelection.includes(session.id);
                   return (
                     <div key={session.id} className="story-directory-row" data-active={session.id === props.activeSessionId ? "true" : undefined}>
-                      <label className="story-directory-check">
+                      <label className="story-directory-check" title={isMain ? "勾选后可将其他分线合并进主线（主线本身不会被删除）" : "勾选后可合并或删除分线"}>
                         <input
                           type="checkbox"
-                          disabled={isMain}
-                          checked={!isMain && isSelected}
+                          checked={isSelected}
                           onChange={(event) => setDeleteSelection((current) => event.target.checked ? [...current, session.id] : current.filter((id) => id !== session.id))}
                         />
                       </label>

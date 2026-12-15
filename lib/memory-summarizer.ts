@@ -225,3 +225,165 @@ export async function runSummarizationPipeline(
     console.log(`[MemorySummarizer] Summarized ${allEntries.length} entries`);
     return { success: true };
 }
+
+export type ManualExtractionFilter =
+    | { mode: "session"; targetKey: string }
+    | { mode: "recent_hours"; hours: number }
+    | { mode: "date_range"; startDate: string; endDate: string };
+
+export type ManualExtractionSessionOption = {
+    key: string;
+    label: string;
+    count: number;
+    latestAt: string;
+};
+
+function sessionKeyForEntry(entry: NativeTimelineEntry): { key: string; label: string } {
+    if (entry.sourceApp === "chat" && entry.sourceDetail === "group") {
+        const gid = entry.groupSessionId || entry.sessionId || "group";
+        return { key: `group:${gid}`, label: `群聊 · ${entry.groupName || "未命名群聊"}` };
+    }
+    if (entry.sourceApp === "chat" && entry.sourceDetail === "chat_offline") {
+        return { key: "chat:offline", label: "线下聊天记录" };
+    }
+    if (entry.sourceApp === "chat") {
+        return { key: "chat:direct", label: "私聊对话" };
+    }
+    const appLabels: Record<string, string> = {
+        moments: "朋友圈",
+        checkphone: "查手机",
+        diary: "手记与便签",
+        story: "剧情与小剧场",
+        vn: "漫卷",
+        map: "地图冒险",
+        game: "内置小游戏",
+        xiaohongshu: "小红书",
+        interview_magazine: "在场访谈",
+        cocreate: "共创",
+        life: "生活系统",
+        photo_wall: "照片墙",
+        watch: "一起看",
+        global_watch: "全局陪看",
+        memo: "备忘录",
+        custom_app: entry.customAppName ? `应用 · ${entry.customAppName}` : "自定义应用",
+    };
+    return { key: `app:${entry.sourceApp}`, label: appLabels[entry.sourceApp] || `应用 · ${entry.sourceApp}` };
+}
+
+/** 列出该角色可按会话/来源提炼的选项（基于真实未删短期时间线） */
+export function listManualExtractionSessions(characterId: string): ManualExtractionSessionOption[] {
+    const config = loadMemoryConfig();
+    const allEntries = filterTimelineByAllowedSources(
+        loadNativeTimeline(characterId, { memoryTarget: "long_term" }),
+        config.longTermAllowedSources ?? config.shortTermAllowedSources,
+    ).filter(entry => !isShortTermOnlyCustomAppEntry(entry) && entry.sourceDetail !== "life_shared_event");
+    const map = new Map<string, ManualExtractionSessionOption>();
+    for (const entry of allEntries) {
+        const { key, label } = sessionKeyForEntry(entry);
+        const existing = map.get(key);
+        if (!existing) {
+            map.set(key, { key, label, count: 1, latestAt: entry.timestamp });
+        } else {
+            existing.count += 1;
+            if (entry.timestamp > existing.latestAt) existing.latestAt = entry.timestamp;
+        }
+    }
+    return Array.from(map.values()).sort((a, b) => b.latestAt.localeCompare(a.latestAt));
+}
+
+/** 按会话 / 连续时间 / 指定日期范围预览命中的短期事件记录（不改自动总结进度、不删原文） */
+export function previewManualExtractionEntries(
+    characterId: string,
+    filter: ManualExtractionFilter,
+): NativeTimelineEntry[] {
+    const config = loadMemoryConfig();
+    const allEntries = filterTimelineByAllowedSources(
+        loadNativeTimeline(characterId, { memoryTarget: "long_term" }),
+        config.longTermAllowedSources ?? config.shortTermAllowedSources,
+    ).filter(entry => !isShortTermOnlyCustomAppEntry(entry) && entry.sourceDetail !== "life_shared_event");
+
+    if (filter.mode === "session") {
+        return allEntries.filter(entry => sessionKeyForEntry(entry).key === filter.targetKey);
+    }
+    if (filter.mode === "recent_hours") {
+        const hours = Math.max(1, Number(filter.hours) || 24);
+        const cutoffIso = new Date(Date.now() - hours * 3600_000).toISOString();
+        return allEntries.filter(entry => entry.timestamp >= cutoffIso);
+    }
+    const startMs = filter.startDate ? new Date(`${filter.startDate}T00:00:00`).getTime() : NaN;
+    const endMs = filter.endDate ? new Date(`${filter.endDate}T23:59:59.999`).getTime() : NaN;
+    return allEntries.filter(entry => {
+        const ts = Date.parse(entry.timestamp);
+        if (!Number.isFinite(ts)) return false;
+        if (Number.isFinite(startMs) && ts < startMs) return false;
+        if (Number.isFinite(endMs) && ts > endMs) return false;
+        return true;
+    });
+}
+
+/** 基于命中的事件生成可编辑的长期记忆草稿（不推进自动总结水位线、不删原文、不自动入库） */
+export async function generateManualExtractionDraft(
+    characterId: string,
+    characterName: string,
+    entries: NativeTimelineEntry[],
+): Promise<{
+    success: boolean;
+    draft?: string;
+    earliest?: string;
+    latest?: string;
+    dominantSource?: MemoryEntry["sourceApp"];
+    sourceSessionIds?: string[];
+    error?: string;
+}> {
+    if (entries.length === 0) {
+        return { success: false, error: "所选范围内没有命中的事件记录" };
+    }
+    const config = loadMemoryConfig();
+    const apiConfig = resolveAuxiliaryApiConfig("memorySummaryApiConfigId");
+    if (!apiConfig) {
+        return { success: false, error: "未配置记忆总结 API（请在绑定配置 → 辅助API绑定中设置）" };
+    }
+    const formatted = formatTimelineForSummarization(entries);
+    if (!formatted) return { success: false, error: "格式化事件数据失败" };
+    const { eventsText, earliest, latest } = formatted;
+    const promptTemplate = config.summarizationPrompt?.trim() || DEFAULT_SUMMARIZATION_PROMPT;
+    const summaryPrompt = promptTemplate
+        .replace(/\{\{char\}\}/gi, characterName)
+        .replace(/\{\{earliest\}\}/gi, earliest)
+        .replace(/\{\{latest\}\}/gi, latest)
+        .replace(/\{\{events\}\}/gi, eventsText);
+
+    const result = await simpleLLMCall(
+        apiConfig,
+        [{ role: "user", content: summaryPrompt }],
+        { temperature: 0.3, label: `记忆手动提炼·${characterName}` },
+    );
+    if (!result.content) {
+        return { success: false, error: result.error || "LLM 返回了空内容" };
+    }
+    if (result.wasTruncated) {
+        return { success: false, error: "提炼草稿疑似被截断，请缩小范围或提高模型输出上限后重试" };
+    }
+
+    const sourceCounts = new Map<string, number>();
+    for (const e of entries) {
+        sourceCounts.set(e.sourceApp, (sourceCounts.get(e.sourceApp) || 0) + 1);
+    }
+    let dominantSource = "chat";
+    let maxCount = 0;
+    for (const [src, count] of sourceCounts) {
+        if (count > maxCount) { dominantSource = src; maxCount = count; }
+    }
+    const sourceSessionIds = Array.from(new Set(
+        entries.map(entry => entry.sessionId).filter((sid): sid is string => Boolean(sid)),
+    ));
+
+    return {
+        success: true,
+        draft: result.content.trim(),
+        earliest,
+        latest,
+        dominantSource: dominantSource as MemoryEntry["sourceApp"],
+        sourceSessionIds,
+    };
+}

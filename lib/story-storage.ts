@@ -322,6 +322,8 @@ export type StoryCharacterSettings = {
   theaterSchemes?: StoryTailScheme[];
   floatingPhoneEnabled?: boolean;
   floatingPhoneInContext?: boolean;
+  /** 悬浮小手机缩放百分比（80–100，默认 100）。 */
+  floatingPhoneScale?: number;
 };
 
 export type StoryMemorySettings = {
@@ -823,6 +825,60 @@ export function deleteStorySessions(sessionIds: string[], options?: { allowMain?
     await storyDb.sessions.bulkDelete(deletable);
     if (messageIds.length) await storyDb.messages.bulkDelete(messageIds);
   }).catch(() => undefined);
+}
+
+/**
+ * 合并多条剧情分线（可含主线）：
+ * 若选中项包含主线，则统一合并进主线；否则合并进目录顺序中的第一条选中分线。
+ * 所有选中分线的消息按时间顺序合并到目标分线，其余被合并的非主线分线自动移除。
+ */
+export function mergeStoryBranches(sessionIds: string[], targetSessionId?: string): StorySession | null {
+  const uniqueIds = Array.from(new Set(sessionIds.filter(Boolean)));
+  if (uniqueIds.length < 2) return null;
+  const selectedSessions = uniqueIds
+    .map((id) => _sessionsCache.find((session) => session.id === id))
+    .filter((item): item is StorySession => Boolean(item));
+  if (selectedSessions.length < 2) return null;
+
+  const ownerKey = getStorySessionOwnerKey(selectedSessions[0]);
+  const sameOwnerSessions = selectedSessions.filter((session) => getStorySessionOwnerKey(session) === ownerKey);
+  if (sameOwnerSessions.length < 2) return null;
+
+  const mainCandidate = sameOwnerSessions.find((session) => (session.branchId || "main") === "main");
+  const explicitTarget = targetSessionId ? sameOwnerSessions.find((session) => session.id === targetSessionId) : undefined;
+  const target = mainCandidate || explicitTarget || sameOwnerSessions[0];
+  const absorbedIds = new Set(sameOwnerSessions.filter((session) => session.id !== target.id && (session.branchId || "main") !== "main").map((session) => session.id));
+  if (absorbedIds.size === 0) return null;
+
+  const involvedIds = new Set([target.id, ...absorbedIds]);
+  const mergedMessages = _messagesCache
+    .filter((message) => involvedIds.has(message.sessionId))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .map((message) => (message.sessionId === target.id ? message : { ...message, sessionId: target.id }));
+
+  _messagesCache = [
+    ..._messagesCache.filter((message) => !involvedIds.has(message.sessionId)),
+    ...mergedMessages,
+  ];
+  _sessionsCache = _sessionsCache.filter((session) => !absorbedIds.has(session.id));
+
+  const lastMsg = mergedMessages[mergedMessages.length - 1];
+  const now = new Date().toISOString();
+  const previewSource = lastMsg ? (lastMsg.renderedContent || lastMsg.rawContent) : "";
+  const preview = previewSource ? previewSource.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 64) : target.lastMessagePreview;
+  const updatedTarget = updateStorySession(target.id, {
+    lastMessageId: lastMsg?.id ?? target.lastMessageId,
+    lastMessagePreview: preview,
+    lastMessageAt: lastMsg?.createdAt ?? target.lastMessageAt,
+    updatedAt: now,
+  }) || target;
+
+  storyDb.transaction("rw", storyDb.sessions, storyDb.messages, async () => {
+    if (mergedMessages.length) await storyDb.messages.bulkPut(mergedMessages);
+    await storyDb.sessions.bulkDelete(Array.from(absorbedIds));
+  }).catch(() => undefined);
+
+  return updatedTarget;
 }
 
 function sanitizeStoryGroup(raw: unknown): StoryGroup | null {

@@ -9,7 +9,7 @@ import { loadMomentPosts, loadMomentComments } from "./moments-storage";
 import { loadCharacterMomentsProfileEvents } from "./character-moments-profile";
 import { loadCharacters } from "./character-storage";
 import { resolveUserIdentity } from "./settings-storage";
-import { loadMemoryConfig } from "./memory-storage";
+import { loadDismissedShortTermIds, loadMemoryConfig } from "./memory-storage";
 import type { MemoryConfig } from "./memory-types";
 import { estimateTokens } from "./token-counter";
 import { loadStoryProjectionEntries } from "./story-storage";
@@ -22,6 +22,8 @@ import { loadNoteReactionProjectionEntries } from "./personal-note-reaction-stor
 import { loadVirtualLifeState } from "./life/life-storage";
 import { loadPhotoWallState } from "./photo-wall-storage";
 import { loadMemoTimelineProjectionEntries } from "./memo-archive-storage";
+import { loadSmsProjectionEntries } from "./sms-storage";
+import { loadQuestionBoxProjectionEntries } from "./question-box-chat";
 import { asPlayerRecordSubject } from "./life/life-timeline-subject";
 import { canSeeLifeSceneMessage } from "./life/life-scene-visibility";
 import type { DiaryEntry, DiaryEntryBlock } from "./diary-entry-types";
@@ -1001,6 +1003,7 @@ export function loadNativeTimeline(
         });
     }
 
+ main
     // 购物/外卖惊喜送达防剧透投影：仅在包裹/外卖送达后才写入角色短期记忆。
     for (const shopEntry of loadShoppingProjectionEntries(characterId, { afterTimestamp: options?.afterTimestamp, userName })) {
         entries.push({
@@ -1013,9 +1016,43 @@ export function loadNativeTimeline(
         });
     }
 
+    // 独立 SMS 轻桥接：仅暴露角色已知号码与已观察到的短信状态，绝不剧透未识破的虚拟小号。
+    for (const smsEntry of loadSmsProjectionEntries(characterId, { afterTimestamp: options?.afterTimestamp, userName, charName: characterName })) {
+        entries.push({
+            id: smsEntry.id,
+            sourceApp: "chat",
+            sourceDetail: "system",
+            authorType: smsEntry.authorType,
+            timestamp: smsEntry.timestamp,
+            content: smsEntry.content,
+        });
+    }
+
+    // 革新版限时提问箱防剧透投影：未掉马前匿名，私聊核验认领后正式写入确认记录。
+    for (const qboxEntry of loadQuestionBoxProjectionEntries(characterId, { afterTimestamp: options?.afterTimestamp })) {
+        entries.push({
+            id: qboxEntry.id,
+            sourceApp: "chat",
+            sourceDetail: "anonymous_qa",
+            authorType: qboxEntry.authorType,
+            timestamp: qboxEntry.timestamp,
+            content: qboxEntry.content,
+        });
+    }
+
+    // 过滤已被用户在短期记忆里手动删除的事件来源，防止继续注入上下文或污染长期记忆生成
+    const dismissed = loadDismissedShortTermIds(characterId);
+    const filteredEntries = dismissed.length > 0
+        ? (() => {
+            const dismissedSet = new Set(dismissed);
+            return entries.filter(entry => !dismissedSet.has(entry.id));
+        })()
+        : entries;
+
+feat/batch4-and-extras
     // Sort by timestamp ascending
-    entries.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
-    return entries;
+    filteredEntries.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    return filteredEntries;
 }
 
 // Fixed order — lower = further from LLM output (appears higher in prompt)
@@ -1212,7 +1249,10 @@ export function prepareShortTermContext(
 
     // Activation context: full timeline for keyword matching (not truncated)
     const wbActivationContext = timeline.slice(-10).map(e => e.content).join("\n");
-    const budget = memConfig.shortTermTokenBudget;
+    const appTokenOverride = memConfig.shortTermAppTokenBudgets?.[appId];
+    const budget = typeof appTokenOverride === "number" && appTokenOverride > 0
+        ? appTokenOverride
+        : memConfig.shortTermTokenBudget;
     const currentTag = getFeatureTag(appId);
     const history = options?.history ?? [];
     // Offline/life callers often pass the online chat as `history`; keep those
@@ -1526,7 +1566,10 @@ export function prepareGroupShortTermContext(
     ].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
     const wbActivationContext = activationPool.slice(-10).map(item => item.content).join("\n");
 
-    const budget = memConfig.shortTermTokenBudget;
+    const groupTokenOverride = memConfig.shortTermAppTokenBudgets?.group_chat;
+    const budget = typeof groupTokenOverride === "number" && groupTokenOverride > 0
+        ? groupTokenOverride
+        : memConfig.shortTermTokenBudget;
 
     const raw: { tag: string; order: number; entries: NativeTimelineEntry[] }[] = [];
 

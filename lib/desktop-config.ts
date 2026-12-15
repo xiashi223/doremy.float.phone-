@@ -40,6 +40,7 @@ export type IconId =
   | "focuscompanion"
   | "wallet"
   | "anonymous_qa"
+  | "sms"
 ;
 
 // 桌面文件夹：以 folder: 前缀的 id 伪装成图标占一个格子参与拖拽/换页，
@@ -90,7 +91,7 @@ export const PAGE_2_DEFAULT: IconId[] = [
 ];
 
 // 第三页放系统/工具类应用；生活、档案、照片墙、一起看单独放到第四页，避免与已有图标/组件抢位置。
-export const PAGE_3_DEFAULT: IconId[] = ["worldbuilder", "qa", "resource_hub", "realitybridge", "mixology", "heartcraft", "focuscompanion", "wallet", "anonymous_qa"];
+export const PAGE_3_DEFAULT: IconId[] = ["worldbuilder", "qa", "resource_hub", "realitybridge", "mixology", "heartcraft", "focuscompanion", "wallet", "anonymous_qa", "sms"];
 export const PAGE_4_DEFAULT: IconId[] = ["life", "archive", "memo", "photowall", "watchtogether", "callstats"];
 
 export const DOCK_DEFAULT: IconId[] = ["settings", "theme", "resources", "characters"];
@@ -157,4 +158,5 @@ export const ICONS: Record<IconId, IconMeta> = {
   focuscompanion: { id: "focuscompanion", label: "专注", tone: "var(--c-icon-green)", placeholder: false },
   wallet: { id: "wallet", label: "钱包", tone: "var(--c-icon-amber)", placeholder: false },
   anonymous_qa: { id: "anonymous_qa", label: "匿名提问箱", tone: "var(--c-icon-lilac)", placeholder: false },
+  sms: { id: "sms", label: "信息", tone: "var(--c-icon-green)", placeholder: false },
 };

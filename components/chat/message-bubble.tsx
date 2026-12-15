@@ -35,6 +35,8 @@ import { ChatPluginSlot } from "@/components/chat/chat-plugin-slot";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { ListeningInviteCard } from "@/components/chat/listening-invite-card";
 import { LyricShareCard } from "@/components/chat/lyric-share-card";
+import { ThoughtBubbleIcon } from "@/components/chat/thought-bubble-icon";
+import { isUserThoughtSecret } from "@/lib/user-thought";
 import { CHAT_PLUGIN_SLOTS_CHANGED_EVENT, getChatPluginRuntime } from "@/lib/chat-plugin-runtime";
 
 interface MessageBubbleProps {
@@ -51,6 +53,14 @@ interface MessageBubbleProps {
     onMeetingInviteAction?: (msg: ChatMessage, action: "accept" | "decline") => void;
     displayContent?: string;
     defaultTranslationExpanded?: boolean;
+    /** 语音条：给了就是「单击转文字」，单击语音条调这个，不播放 */
+    onVoiceTap?: () => void;
+    /** 语音条：这个数一变就播放/停止一次，长按菜单里的「播放」用 */
+    voicePlayNonce?: number;
+    /** 语音条：这个数一变就强制重新合成一次音频（独立入口，避免普通播放重试白耗 TTS 额度） */
+    voiceResynthNonce?: number;
+    /** 语音条开始/停止播放时通知外面，长按菜单好显示「播放」还是「停止播放」 */
+    onVoicePlayingChange?: (playing: boolean) => void;
 }
 
 /** 聊天插件自定义消息气泡：把裸 DOM 容器交给注册了该 kind 的插件渲染 */
@@ -94,7 +104,7 @@ function PluginKindBubble({ msg, kind }: { msg: ChatMessage; kind: string }) {
  * Renders a message bubble based on its mediaType.
  * Falls back to ReactMarkdown for plain text messages.
  */
-export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charName, userName, onSystemMessage, groupSize, onShowDetail, characterId, onMusicPlay, onActionSelect, onMeetingInviteAction, displayContent, defaultTranslationExpanded = false }: MessageBubbleProps) {
+export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charName, userName, onSystemMessage, groupSize, onShowDetail, characterId, onMusicPlay, onActionSelect, onMeetingInviteAction, displayContent, defaultTranslationExpanded = false, onVoiceTap, voicePlayNonce, voiceResynthNonce, onVoicePlayingChange }: MessageBubbleProps) {
     switch (msg.mediaType) {
         case "red_packet":
             return <RedPacketBubble msg={msg} charName={charName} userName={userName} groupSize={groupSize} onShowDetail={onShowDetail} />;
@@ -135,9 +145,11 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
         case "moment_share":
             return <MomentShareBubble msg={msg} />;
         case "audio":
-            return <VoiceMessageBubble msg={msg} characterId={characterId} onUpdate={onUpdate} defaultTranslationExpanded={defaultTranslationExpanded} />;
+            return <VoiceMessageBubble msg={msg} characterId={characterId} onUpdate={onUpdate} defaultTranslationExpanded={defaultTranslationExpanded} onTap={onVoiceTap} playNonce={voicePlayNonce} resynthNonce={voiceResynthNonce} onPlayingChange={onVoicePlayingChange} />;
         case "meeting_invite":
             return <MeetingInviteBubble msg={msg} charName={charName} onAction={onMeetingInviteAction} />;
+        case "user_thought":
+            return <UserThoughtBubble msg={msg} displayContent={displayContent} defaultTranslationExpanded={defaultTranslationExpanded} />;
         default: {
             // 聊天插件自定义消息类型：mediaType = "plugin:<kind>"，由注册插件渲染
             if (msg.mediaType?.startsWith("plugin:")) {
@@ -180,6 +192,7 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
         if (prev.msg.mediaData?.listeningInvite?.coverUrl !== next.msg.mediaData?.listeningInvite?.coverUrl) return false;
         if (prev.msg.mediaData?.lyricShare?.text !== next.msg.mediaData?.lyricShare?.text) return false;
         if (prev.msg.mediaData?.momentShare?.body !== next.msg.mediaData?.momentShare?.body) return false;
+        if (prev.msg.mediaData?.thoughtSecret !== next.msg.mediaData?.thoughtSecret) return false;
         if (prev.msg.mediaUrl !== next.msg.mediaUrl) return false;
     }
     if (prev.charName !== next.charName) return false;
@@ -188,8 +201,43 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
     if (prev.characterId !== next.characterId) return false;
     if (prev.displayContent !== next.displayContent) return false;
     if (prev.defaultTranslationExpanded !== next.defaultTranslationExpanded) return false;
+    if (Boolean(prev.onVoiceTap) !== Boolean(next.onVoiceTap)) return false;
+    if (Boolean(prev.onVoicePlayingChange) !== Boolean(next.onVoicePlayingChange)) return false;
+    if (prev.voicePlayNonce !== next.voicePlayNonce) return false;
+    if (prev.voiceResynthNonce !== next.voiceResynthNonce) return false;
     return true;
 });
+
+function UserThoughtBubble({
+    msg,
+    displayContent,
+    defaultTranslationExpanded = false,
+}: {
+    msg: ChatMessage;
+    displayContent?: string;
+    defaultTranslationExpanded?: boolean;
+}) {
+    const secret = isUserThoughtSecret(msg);
+    const text = (displayContent ?? msg.content ?? msg.mediaData?.label ?? "").trim();
+    return (
+        <div className={`chat-user-thought-bubble${secret ? " is-secret" : ""}`} data-role={msg.role}>
+            <div className="chat-user-thought-head">
+                <ThoughtBubbleIcon size={14} className="chat-user-thought-icon" />
+                <span>{secret ? "心声 · 仅自己可见" : "心声"}</span>
+            </div>
+            <div className="chat-user-thought-body">
+                <BilingualTextBlock
+                    text={text}
+                    mode="markdown"
+                    defaultExpanded={defaultTranslationExpanded}
+                />
+            </div>
+            <span className="chat-user-thought-trail" aria-hidden="true">
+                <i /><i />
+            </span>
+        </div>
+    );
+}
 
 function MeetingInviteBubble({
     msg,
@@ -2769,13 +2817,37 @@ function synthesizeVoiceForMessage(msgId: string, characterId: string, speechTex
     return task;
 }
 
-function VoiceMessageBubble({ msg, characterId, onUpdate, defaultTranslationExpanded = false }: { msg: ChatMessage; characterId?: string; onUpdate?: (m: ChatMessage) => void; defaultTranslationExpanded?: boolean }) {
+function VoiceMessageBubble({
+    msg,
+    characterId,
+    onUpdate,
+    defaultTranslationExpanded = false,
+    onTap,
+    playNonce,
+    resynthNonce,
+    onPlayingChange,
+}: {
+    msg: ChatMessage;
+    characterId?: string;
+    onUpdate?: (m: ChatMessage) => void;
+    defaultTranslationExpanded?: boolean;
+    onTap?: () => void;
+    playNonce?: number;
+    resynthNonce?: number;
+    onPlayingChange?: (playing: boolean) => void;
+}) {
     const [playing, setPlaying] = useState(false);
     const [synthesizing, setSynthesizing] = useState(false);
-    const [synthFailed, setSynthFailed] = useState(false);
+    const [synthError, setSynthError] = useState<string | null>(null);
+    const [playError, setPlayError] = useState<string | null>(null);
     const audioRef = useRef<HTMLAudioElement | null>(null);
     const mountedRef = useRef(true);
+    const onPlayingChangeRef = useRef(onPlayingChange);
+    onPlayingChangeRef.current = onPlayingChange;
+    const lastPlayNonceRef = useRef(playNonce ?? 0);
+    const lastResynthNonceRef = useRef(resynthNonce ?? 0);
     useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
+    useEffect(() => { onPlayingChangeRef.current?.(playing); }, [playing]);
     const text = msg.mediaData?.label || "语音消息";
     const bilingual = splitBilingualText(text);
     const speechText = bilingual?.original || text;
@@ -2783,62 +2855,119 @@ function VoiceMessageBubble({ msg, characterId, onUpdate, defaultTranslationExpa
     const needsResynthesis = msg.role !== "user" && synthesizedFromText !== speechText;
     const duration = msg.mediaData?.voiceDuration || Math.max(2, Math.ceil(speechText.length / 4));
 
+    const stopCurrentAudio = () => {
+        if (!audioRef.current) return;
+        const active = audioRef.current;
+        audioRef.current = null;
+        try { active.pause(); active.removeAttribute("src"); active.load(); } catch { /* ignore */ }
+        setPlaying(false);
+    };
+
     const playSrc = async (src: string) => {
+        setPlayError(null);
         // 媒体库 ref 先解析成 object URL；旧的 base64/data URL 直接播。
-        const resolved = isMediaStoreRef(src) ? await loadMediaObjectUrl(src) : src;
-        if (!resolved) return;
+        let resolved: string | null = src;
+        let revokeAfter = false;
+        if (isMediaStoreRef(src)) {
+            resolved = await loadMediaObjectUrl(src).catch(() => null);
+            revokeAfter = Boolean(resolved);
+        }
+        if (!resolved) {
+            if (mountedRef.current) setPlayError("音频读取失败·点此重试");
+            return;
+        }
         // 必须用 <audio> 元素:iOS 静音拨键会掐掉 Web Audio 的输出(表现为全线
         // 无声),媒体元素不受影响。元素属于宿主页面,锁屏媒体卡片指向站点本身,
         // 点了只会回到 App;播完清 src 让卡片立即撤下。
         const audio = new Audio(resolved);
         audioRef.current = audio;
         setPlaying(true);
-        const finalize = () => {
+        let settled = false;
+        const finalize = (errorReason?: string) => {
+            if (settled) return;
+            settled = true;
             if (audioRef.current === audio) audioRef.current = null;
             try { audio.pause(); audio.removeAttribute("src"); audio.load(); } catch { /* ignore */ }
+            if (revokeAfter && resolved) { try { URL.revokeObjectURL(resolved); } catch { /* ignore */ } }
+            if (!mountedRef.current) return;
             setPlaying(false);
+            if (errorReason) setPlayError(errorReason);
         };
-        audio.onended = finalize;
-        audio.onerror = finalize;
-        audio.play().catch(finalize);
+        audio.onended = () => finalize();
+        audio.onerror = () => finalize("播放失败·点此重试");
+        audio.play().catch((err: unknown) => {
+            const name = err instanceof DOMException ? err.name : "";
+            const reason = name === "NotAllowedError" ? "浏览器拦截·点此重试" : "播放失败·点此重试";
+            finalize(reason);
+        });
     };
 
-    // 点击才合成（不再挂载即合成）：已有音频直接播；没有就现场合成一次，
-    // 合成结果已在任务内落库，之后任何时候点都是直接播放，不再消耗额度。
-    const handlePlay = () => {
+    const runSynthesize = (force = false) => {
         if (synthesizing) return;
-        if (playing && audioRef.current) {
-            const active = audioRef.current;
-            audioRef.current = null;
-            try { active.pause(); active.removeAttribute("src"); active.load(); } catch { /* ignore */ }
-            setPlaying(false);
+        if (msg.role === "user" || !characterId) return;
+        if (!force && msg.mediaUrl && !needsResynthesis) {
+            void playSrc(msg.mediaUrl);
             return;
         }
-        if (msg.mediaUrl && !needsResynthesis) {
-            playSrc(msg.mediaUrl);
-            return;
-        }
-        if (msg.role === "user" || !characterId) {
-            if (msg.mediaUrl) playSrc(msg.mediaUrl);
-            return;
-        }
+        stopCurrentAudio();
         setSynthesizing(true);
-        setSynthFailed(false);
+        setSynthError(null);
+        setPlayError(null);
         synthesizeVoiceForMessage(msg.id, characterId, speechText)
             .then((dataUrl) => {
                 if (onUpdate) onUpdate({ ...msg, mediaUrl: dataUrl, mediaData: { ...msg.mediaData, synthesizedFromText: speechText } });
                 if (!mountedRef.current) return;
                 setSynthesizing(false);
-                playSrc(dataUrl);
+                void playSrc(dataUrl);
             })
-            .catch(() => {
+            .catch((err: unknown) => {
                 if (!mountedRef.current) return;
                 setSynthesizing(false);
-                setSynthFailed(true);
+                const detail = err instanceof Error && err.message ? err.message.slice(0, 18) : "合成失败";
+                setSynthError(`${detail}·点此重试`);
             });
     };
 
+    // 点击优先播放已有音频（绝不因播放失败自动重花 TTS 额度）；没有音频时才合成一次。
+    const handlePlay = () => {
+        if (synthesizing) return;
+        if (playing && audioRef.current) {
+            stopCurrentAudio();
+            return;
+        }
+        if (msg.mediaUrl && !needsResynthesis) {
+            void playSrc(msg.mediaUrl);
+            return;
+        }
+        if (msg.role === "user" || !characterId) {
+            if (msg.mediaUrl) void playSrc(msg.mediaUrl);
+            else setPlayError("暂无可用音频");
+            return;
+        }
+        runSynthesize(false);
+    };
+
     useEffect(() => () => { audioRef.current?.pause(); }, []);
+
+    const handlePlayRef = useRef(handlePlay);
+    handlePlayRef.current = handlePlay;
+    useEffect(() => {
+        const next = playNonce ?? 0;
+        if (next > 0 && next !== lastPlayNonceRef.current) {
+            lastPlayNonceRef.current = next;
+            handlePlayRef.current();
+        }
+    }, [playNonce]);
+
+    const runResynthRef = useRef(() => runSynthesize(true));
+    runResynthRef.current = () => runSynthesize(true);
+    useEffect(() => {
+        const next = resynthNonce ?? 0;
+        if (next > 0 && next !== lastResynthNonceRef.current) {
+            lastResynthNonceRef.current = next;
+            runResynthRef.current();
+        }
+    }, [resynthNonce]);
 
     // Wave bars — slightly irregular heights so the idle state already looks intentional.
     const barCount = Math.min(Math.max(4, Math.round(duration / 2)), 9);
@@ -2849,7 +2978,7 @@ function VoiceMessageBubble({ msg, characterId, onUpdate, defaultTranslationExpa
     });
 
     return (
-        <div className="voice-msg-bubble" onClick={handlePlay}
+        <div className="voice-msg-bubble" onClick={onTap ? () => onTap() : handlePlay}
             style={{ minWidth: `${Math.min(60 + duration * 8, 220)}px` }}
         >
             <div className="voice-msg-icon-shell">
@@ -2872,7 +3001,7 @@ function VoiceMessageBubble({ msg, characterId, onUpdate, defaultTranslationExpa
                     />
                 ))}
             </div>
-            <span className="voice-msg-dur">{synthFailed ? "合成失败·点击重试" : `${duration}"`}</span>
+            <span className="voice-msg-dur" style={synthError || playError ? { color: "#d94d50" } : undefined} title={synthError || playError || undefined}>{synthError || playError || `${duration}"`}</span>
         </div>
     );
 }

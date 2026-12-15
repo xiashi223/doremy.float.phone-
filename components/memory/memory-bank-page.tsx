@@ -1,8 +1,10 @@
 "use client";
 
 import { Component, useState, useEffect, useCallback, useMemo, type CSSProperties, type ReactNode } from "react";
-import { Trash2, Zap, Clock, Users, Archive, AlertCircle, Search, Brain, FileText, MoreHorizontal, Plus, Edit3, X, Check, ChevronRight, Filter, type LucideIcon } from "lucide-react";
+import { Trash2, Zap, Clock, Users, Archive, AlertCircle, Search, Brain, FileText, MoreHorizontal, Plus, Edit3, X, Check, ChevronRight, Filter, Wrench, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/modal";
+import { MemoryRepairDialog } from "./memory-repair-dialog";
+import { MemoryRangeExtractModal } from "./memory-range-extract-modal";
 import { getMemoryEventSourceTag, MEMORY_SOURCE_TAG_ORDER, MemoryTimeline } from "./memory-timeline";
 import { Toggle } from "@/components/ui/form";
 import { loadCharacters } from "@/lib/character-storage";
@@ -22,6 +24,9 @@ import {
     getLastCoreSummarizedTimestamp,
     getEventCounter,
     loadMemorySummaryStatus,
+    dismissShortTermEventId,
+    loadDismissedShortTermIds,
+    restoreDismissedShortTermIds,
 } from "@/lib/memory-storage";
 import { hydrateChatStorage } from "@/lib/chat-storage";
 import { loadNativeTimeline, type NativeTimelineEntry } from "@/lib/short-term-assembler";
@@ -237,6 +242,7 @@ export function MemoryBankPage({
     const [rebuildingCore, setRebuildingCore] = useState(false);
     const [editingPrompt, setEditingPrompt] = useState<string | null>(null);
     const [editingCorePrompt, setEditingCorePrompt] = useState<string | null>(null);
+    const [repairDialogOpen, setRepairDialogOpen] = useState(false);
     const [confirmDeleteEntryId, setConfirmDeleteEntryId] = useState<string | null>(null);
     const [confirmClearAll, setConfirmClearAll] = useState(false);
     const [pickedCharId, setPickedCharId] = useState<string | null>(null);
@@ -244,6 +250,8 @@ export function MemoryBankPage({
     const [memoryEditor, setMemoryEditor] = useState<MemoryEditorState | null>(null);
     const [savingMemory, setSavingMemory] = useState(false);
     const [summarizeRangeOpen, setSummarizeRangeOpen] = useState(false);
+    const [rangeExtractOpen, setRangeExtractOpen] = useState(false);
+    const [dismissedShortTermCount, setDismissedShortTermCount] = useState(0);
     const [sourcePickerOpen, setSourcePickerOpen] = useState(false);
     const [activeTimelineTags, setActiveTimelineTags] = useState<Set<string>>(new Set());
 
@@ -360,6 +368,7 @@ export function MemoryBankPage({
         // Give the Shared Events tab its own window so a busy chat/photo timeline
         // cannot crowd out recent Life experiences or Photo Wall co-creations.
         setSharedEvents(sharedEvents.slice(-MEMORY_TIMELINE_ENTRY_CAP));
+        setDismissedShortTermCount(loadDismissedShortTermIds(charId).length);
         setLoading(false);
     }, []);
 
@@ -747,10 +756,39 @@ export function MemoryBankPage({
                     ) : activeTab === "short" ? (
                         /* ── Short-term: card view ── */
                         <>
+                            <div className="mem-entry-toolbar">
+                                <button
+                                    className="mem-entry-add-btn"
+                                    onClick={() => setRangeExtractOpen(true)}
+                                >
+                                    <Zap size={15} strokeWidth={1.8} />
+                                    <span>按范围提炼</span>
+                                </button>
+                                {dismissedShortTermCount > 0 && (
+                                    <button
+                                        className="mem-entry-clear-btn"
+                                        onClick={() => {
+                                            if (!selectedCharId) return;
+                                            restoreDismissedShortTermIds(selectedCharId);
+                                            loadDetailData(selectedCharId);
+                                            showNotice("已恢复已隐藏的短期事件");
+                                        }}
+                                    >
+                                        <span>恢复已删（{dismissedShortTermCount}）</span>
+                                    </button>
+                                )}
+                            </div>
                             <MemoryTimeline
                                 events={shortTermEvents}
                                 userName={resolveUserIdentity(selectedCharId!)?.name || "用户"}
                                 activeTags={activeTimelineTags}
+                                onDeleteEvent={(eventId) => {
+                                    if (!selectedCharId) return;
+                                    const nextIds = dismissShortTermEventId(selectedCharId, eventId);
+                                    setShortTermEvents(prev => prev.filter(item => item.id !== eventId));
+                                    setDismissedShortTermCount(nextIds.length);
+                                    showNotice("已移除该条短期事件，不再参与长期记忆总结");
+                                }}
                             />
                         </>
                     ) : activeTab === "shared" ? (
@@ -764,6 +802,13 @@ export function MemoryBankPage({
                                 events={sharedEvents}
                                 userName={resolveUserIdentity(selectedCharId!)?.name || "用户"}
                                 activeTags={activeTimelineTags}
+                                onDeleteEvent={(eventId) => {
+                                    if (!selectedCharId) return;
+                                    const nextIds = dismissShortTermEventId(selectedCharId, eventId);
+                                    setSharedEvents(prev => prev.filter(item => item.id !== eventId));
+                                    setDismissedShortTermCount(nextIds.length);
+                                    showNotice("已移除该条短期事件，不再参与长期记忆总结");
+                                }}
                             />
                         )
                     ) : activeTab === "core" ? (
@@ -922,6 +967,19 @@ export function MemoryBankPage({
                             setConfirmDeleteEntryId(null);
                         }}
                         onCancel={() => setConfirmDeleteEntryId(null)}
+                    />
+                )}
+
+                {rangeExtractOpen && selectedCharId && (
+                    <MemoryRangeExtractModal
+                        characterId={selectedCharId}
+                        characterName={selectedChar?.name ?? "角色"}
+                        onClose={() => setRangeExtractOpen(false)}
+                        onNotice={showNotice}
+                        onSaved={(entry) => {
+                            setLongTermEntries(prev => [...prev, entry]);
+                            loadCharacterList();
+                        }}
                     />
                 )}
 
@@ -1218,6 +1276,83 @@ export function MemoryBankPage({
                         step={MEMORY_TOKEN_BUDGET_STEP.coreMemoryTokenBudget}
                         onChange={value => saveBudget("coreMemoryTokenBudget", value)}
                     />
+                    <details className="px-4 pb-3 pt-1">
+                        <summary className="cursor-pointer select-none list-none flex items-center justify-between py-2 text-xs font-medium text-stone-600">
+                            <span className="inline-flex items-center gap-1.5">
+                                <SlidersHorizontal size={14} />
+                                分应用短期记忆 Token 截断量（独立覆盖）
+                            </span>
+                            <span className="text-[11px] text-stone-400">
+                                {Object.keys(config.shortTermAppTokenBudgets ?? {}).length > 0
+                                    ? `已单独配 ${Object.keys(config.shortTermAppTokenBudgets ?? {}).length} 项`
+                                    : "全部跟随默认"}
+                            </span>
+                        </summary>
+                        <div className="mt-2 flex flex-col gap-2 border-t border-stone-200/70 pt-2.5">
+                            <p className="m-0 text-[11px] text-stone-400 leading-relaxed">
+                                留空则跟随上方「短期记忆+最近上下文」默认值（{config.shortTermTokenBudget.toLocaleString()}）；填数字（1000–100000）即可为对应应用单独设定 Token 上限。
+                            </p>
+                            {([
+                                ["chat", "私聊"], ["group_chat", "群聊"], ["story", "剧情"], ["vn", "视觉小说"],
+                                ["interview_magazine", "在场访谈"], ["diary", "手记/日记"], ["moments", "朋友圈"],
+                                ["life", "生活系统"], ["checkphone", "查手机"], ["xiaohongshu", "小红书"],
+                                ["adventure", "地图冒险"], ["cocreate", "共创"], ["game", "游戏"],
+                                ["phone_widget", "桌面小组件"], ["custom_app", "自定义应用"],
+                            ] as const).map(([appKey, appLabel]) => {
+                                const map = config.shortTermAppTokenBudgets ?? {};
+                                const overrideVal = map[appKey];
+                                const isCustom = typeof overrideVal === "number" && overrideVal > 0;
+                                return (
+                                    <div key={appKey} className="flex items-center justify-between gap-2 text-xs">
+                                        <span className="text-stone-700">{appLabel}</span>
+                                        <div className="flex items-center gap-1.5">
+                                            {isCustom && (
+                                                <button
+                                                    type="button"
+                                                    className="text-[11px] text-stone-400 underline"
+                                                    onClick={() => {
+                                                        const nextMap = { ...map };
+                                                        delete nextMap[appKey];
+                                                        const next = { ...config, shortTermAppTokenBudgets: nextMap };
+                                                        setConfig(next);
+                                                        saveMemoryConfig(next);
+                                                    }}
+                                                >
+                                                    跟随默认
+                                                </button>
+                                            )}
+                                            <input
+                                                type="number"
+                                                inputMode="numeric"
+                                                min={MEMORY_TOKEN_BUDGET_MIN.shortTermTokenBudget}
+                                                max={MEMORY_TOKEN_BUDGET_MAX}
+                                                placeholder={`默认 ${config.shortTermTokenBudget}`}
+                                                defaultValue={isCustom ? String(overrideVal) : ""}
+                                                key={`${appKey}:${isCustom ? overrideVal : "default"}`}
+                                                onBlur={(e) => {
+                                                    const raw = e.target.value.trim();
+                                                    const nextMap = { ...map };
+                                                    if (!raw) {
+                                                        delete nextMap[appKey];
+                                                    } else {
+                                                        const parsed = Number(raw);
+                                                        if (!Number.isFinite(parsed)) return;
+                                                        nextMap[appKey] = Math.max(MEMORY_TOKEN_BUDGET_MIN.shortTermTokenBudget, Math.min(MEMORY_TOKEN_BUDGET_MAX, Math.round(parsed)));
+                                                    }
+                                                    const next = { ...config, shortTermAppTokenBudgets: nextMap };
+                                                    setConfig(next);
+                                                    saveMemoryConfig(next);
+                                                }}
+                                                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                                                className="w-28 rounded-lg border border-stone-200 bg-white px-2 py-1 text-right text-xs text-stone-700"
+                                                aria-label={`${appLabel}短期记忆 Token 截断量`}
+                                            />
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </details>
                 </div>
 
                 {/* Summarization interval */}
@@ -1282,6 +1417,29 @@ export function MemoryBankPage({
                         )}
                     </div>
                 </div>
+
+                <p className="menu-group-desc mx-2">数据维护</p>
+                <div className="menu-group">
+                    <button type="button" className="menu-item w-full text-left" onClick={() => setRepairDialogOpen(true)}>
+                        <MemorySettingsIcon icon={Wrench} color={BINDING_ACCENTS.memory} />
+                        <div className="menu-label-group">
+                            <span className="menu-label">记忆库体检与修复</span>
+                            <span className="menu-desc">扫描并清理已删角色残留、重复条目、损坏记录与卡死的总结进度</span>
+                        </div>
+                        <span className="menu-right">
+                            <ChevronRight size={18} className="text-stone-400" />
+                        </span>
+                    </button>
+                </div>
+                {repairDialogOpen && (
+                    <MemoryRepairDialog
+                        onClose={() => setRepairDialogOpen(false)}
+                        onRepaired={(msg) => {
+                            onNotice?.(msg);
+                            void loadCharacterList();
+                        }}
+                    />
+                )}
 
                 <p className="menu-group-desc mx-2">核心记忆提示词</p>
                 <div className="menu-group">
