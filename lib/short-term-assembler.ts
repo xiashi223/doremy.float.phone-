@@ -1377,20 +1377,36 @@ export function prepareShortTermContext(
 
     pool.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 
-    // Truncate from oldest until within budget
+    // 保护用户刚提交的当前线上/线下输入（history 尾部连续的 user 消息，含 offline_pending_*）：
+    // 即使单条输入很长或上下文预算紧张，也只裁旧上下文，绝不把当前待回复用户输入裁掉。
+    const protectedMsgIndices = new Set<number>();
+    for (let i = history.length - 1; i >= 0; i--) {
+        const msg = history[i];
+        if (isPromptHiddenChatMessage(msg, { includeNativeToolHistory: options?.includeNativeToolHistory })) continue;
+        if (msg.role === "user" || msg.id.startsWith("offline_pending_")) {
+            protectedMsgIndices.add(i);
+        } else {
+            break;
+        }
+    }
+
+    // Truncate from oldest non-protected items until within budget
     let total = pool.reduce((sum, p) => sum + p.tokens, 0);
-    let startIdx = 0;
+    const droppedPoolIndices = new Set<number>();
     if (budget > 0) {
-        while (total > budget && startIdx < pool.length) {
-            total -= pool[startIdx].tokens;
-            startIdx++;
+        for (let i = 0; i < pool.length && total > budget; i++) {
+            const item = pool[i];
+            if (item.kind === "history" && protectedMsgIndices.has(item.msgIdx)) continue;
+            total -= item.tokens;
+            droppedPoolIndices.add(i);
         }
     }
 
     // Determine survivors
     const survivingEntryIds = new Set<string>();
     const survivingMsgIndices = new Set<number>();
-    for (let i = startIdx; i < pool.length; i++) {
+    for (let i = 0; i < pool.length; i++) {
+        if (droppedPoolIndices.has(i)) continue;
         const p = pool[i];
         if (p.kind === "entry") survivingEntryIds.add(p.entryId);
         else survivingMsgIndices.add(p.msgIdx);
@@ -1635,17 +1651,32 @@ export function prepareGroupShortTermContext(
 
     pool.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 
+    // 群聊同样保护末尾刚提交的用户输入（含群聊线下 pending 输入），避免超预算被截断。
+    const protectedGroupMsgIndices = new Set<number>();
+    for (let i = history.length - 1; i >= 0; i--) {
+        const msg = history[i];
+        if (isPromptHiddenChatMessage(msg, { includeNativeToolHistory: options?.includeNativeToolHistory })) continue;
+        if (msg.role === "user" || msg.id.startsWith("offline_pending_")) {
+            protectedGroupMsgIndices.add(i);
+        } else {
+            break;
+        }
+    }
+
     let total = pool.reduce((sum, item) => sum + item.tokens, 0);
-    let startIdx = 0;
+    const droppedPoolIndices = new Set<number>();
     if (budget > 0) {
-        while (total > budget && startIdx < pool.length) {
-            total -= pool[startIdx].tokens;
-            startIdx++;
+        for (let i = 0; i < pool.length && total > budget; i++) {
+            const item = pool[i];
+            if (item.kind === "history" && protectedGroupMsgIndices.has(item.msgIdx)) continue;
+            total -= item.tokens;
+            droppedPoolIndices.add(i);
         }
     }
 
     const survivingMsgIndices = new Set<number>();
-    for (let i = startIdx; i < pool.length; i++) {
+    for (let i = 0; i < pool.length; i++) {
+        if (droppedPoolIndices.has(i)) continue;
         const item = pool[i];
         if (item.kind === "history") {
             survivingMsgIndices.add(item.msgIdx);
@@ -1661,7 +1692,8 @@ export function prepareGroupShortTermContext(
     });
 
     const unifiedRecentItems: UnifiedRecentItem[] = [];
-    for (let i = startIdx; i < pool.length; i++) {
+    for (let i = 0; i < pool.length; i++) {
+        if (droppedPoolIndices.has(i)) continue;
         const item = pool[i];
         if (item.kind === "entry") {
             const entry = entryMeta.get(item.entryId);

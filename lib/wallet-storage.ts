@@ -585,3 +585,39 @@ export function payWithWalletBalance(input: Omit<WalletPaymentInput, "accountId"
 export function payWithWalletCard(input: WalletPaymentInput): WalletPaymentResult {
   return payWithWalletAccount({ ...input, accountId: input.cardId || input.accountId });
 }
+
+/**
+ * 重置余额与流水（重新开档）：
+ * 换 AU / 改人设时一键重开账本，仅重置钱包余额、银行卡余额与钱包流水，不改动聊天记录与购物订单。
+ */
+export function resetWalletLedger(options?: {
+  initialBalance?: number;
+  resetCards?: boolean;
+  note?: string;
+}): WalletState {
+  const current = loadWalletState();
+  const now = new Date().toISOString();
+  const nextBalance = normalizeMoney(options?.initialBalance ?? DEFAULT_WALLET_BALANCE);
+  const nextCards = options?.resetCards
+    ? current.cards.map(card => ({ ...card, balance: 0, updatedAt: now }))
+    : current.cards;
+  const initTx: WalletTransaction = {
+    id: generateWalletId("wallet_reset"),
+    cardId: WALLET_BALANCE_ACCOUNT_ID,
+    accountType: "balance",
+    title: "重新开档 · 初始余额",
+    amount: nextBalance,
+    kind: "adjustment",
+    category: "初始化",
+    createdAt: now,
+    detail: cleanText(options?.note, 160) || "钱包重新开档，已清空旧流水（聊天与订单未受影响）",
+    balanceAfter: nextBalance,
+  };
+  return saveWalletState({
+    ...current,
+    balance: nextBalance,
+    cards: nextCards,
+    transactions: nextBalance > 0 ? [initTx] : [],
+    updatedAt: now,
+  });
+}

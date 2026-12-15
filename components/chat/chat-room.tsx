@@ -1689,6 +1689,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
     const [voiceTextIds, setVoiceTextIds] = useState<Set<string>>(new Set());
     const [voiceTapToText, setVoiceTapToText] = useState<boolean>(() => loadVoiceTapToText());
     const [voicePlayNonces, setVoicePlayNonces] = useState<Record<string, number>>({});
+    const [voiceResynthNonces, setVoiceResynthNonces] = useState<Record<string, number>>({});
     const [playingVoiceIds, setPlayingVoiceIds] = useState<Set<string>>(() => new Set());
     useEffect(() => {
         const sync = () => setVoiceTapToText(loadVoiceTapToText());
@@ -1705,6 +1706,9 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
     }, []);
     const triggerVoicePlay = useCallback((msgId: string) => {
         setVoicePlayNonces(prev => ({ ...prev, [msgId]: (prev[msgId] || 0) + 1 }));
+    }, []);
+    const triggerVoiceResynth = useCallback((msgId: string) => {
+        setVoiceResynthNonces(prev => ({ ...prev, [msgId]: (prev[msgId] || 0) + 1 }));
     }, []);
     const toggleUserThoughtSecret = useCallback((msg: ChatMessage) => {
         const nextSecret = !(msg.mediaData?.thoughtSecret === true);
@@ -5787,6 +5791,11 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                             {voiceTextIds.has(m.id) ? "收起文字" : "转文字"}
                         </button>
                     )}
+                    {m.mediaType === "audio" && m.role !== "user" && (
+                        <button onClick={() => { triggerVoiceResynth(m.id); setActiveMessageId(null); }} className="ctx-menu-btn">
+                            重新合成
+                        </button>
+                    )}
                     {m.mediaType === "user_thought" && (
                         <button onClick={() => { toggleUserThoughtSecret(m); setActiveMessageId(null); }} className="ctx-menu-btn">
                             {m.mediaData?.thoughtSecret ? "改为 TA 可感知" : "设为仅自己可见"}
@@ -7255,6 +7264,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                                                 defaultTranslationExpanded={session.collapseBilingualTranslation !== false ? false : true}
                                                 onVoiceTap={voiceTapToText && renderMsg.mediaType === "audio" && renderMsg.mediaData?.label ? () => toggleVoiceText(msg.id) : undefined}
                                                 voicePlayNonce={renderMsg.mediaType === "audio" ? voicePlayNonces[msg.id] : undefined}
+                                                voiceResynthNonce={renderMsg.mediaType === "audio" ? voiceResynthNonces[msg.id] : undefined}
                                                 onVoicePlayingChange={renderMsg.mediaType === "audio" ? (playing) => {
                                                     setPlayingVoiceIds(prev => {
                                                         const has = prev.has(msg.id);
