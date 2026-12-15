@@ -18,6 +18,7 @@ import { buildCharacterTimeContext, buildGroupTimeContext, type CharacterTimeCon
 import { formatShoppingPaymentRequestHistory } from "./shopping-payment-request";
 import { buildGroupAdminBracketText } from "./group-admin";
 import { musicListeningHistoryText } from "./music-listening";
+import { formatUserThoughtForHistory } from "./user-thought";
 
 export type LLMMessageRole = "system" | "user" | "assistant" | "tool";
 export type LLMToolCallPayload = { id: string; name: string; args: Record<string, unknown>; thoughtSignature?: string };
@@ -1281,6 +1282,8 @@ export function formatRichMediaForHistory(msg: ChatMessage, userName: string, ch
         case "decline_payment_request":
             if (isGroup && d?.claimer && d?.owner) return `[${d.claimer}拒绝了${d.owner}的代付]`;
             return "[拒绝代付]";
+        case "user_thought":
+            return formatUserThoughtForHistory(msg, userName);
         default:
             return msg.content;
     }

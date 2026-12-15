@@ -105,6 +105,58 @@ export async function generateDiaryEntryForCharacter(
   }
 }
 
+export async function generateDiaryEntryReply(
+  entry: DiaryEntry,
+  userMessage?: string,
+): Promise<string> {
+  const resolved = await resolveDiaryEntryGeneration(entry.characterId, [entry]);
+  const trimmedUserMsg = (userMessage || "").trim();
+  const existingThread = (entry.replies ?? [])
+    .slice(-12)
+    .map(item => `${item.author === "user" ? resolved.userName : resolved.character.name}：${item.content}`)
+    .join("\n");
+  const diarySummary = [
+    `日期：${entry.dateLabel || entry.createdAt}`,
+    `标题：${entry.title}`,
+    entry.weather ? `天气：${entry.weather}` : "",
+    entry.mood ? `心情：${entry.mood}` : "",
+    `正文：\n${entry.body}`,
+  ].filter(Boolean).join("\n");
+
+  const instruction = [
+    `现在${resolved.userName}翻到了你之前写的这篇日记，并在纸页旁留下了批注。`,
+    "请完全保持你的角色人设与口吻，用第一人称在这篇日记下方写一段自然的回应（像手写回信或页边批注，2～5 句即可，不要输出 JSON、标题栏或系统说明）。",
+    "",
+    "【原日记内容】",
+    diarySummary,
+    existingThread ? `\n【此前页边往来】\n${existingThread}` : "",
+    trimmedUserMsg
+      ? `\n【${resolved.userName}刚刚留下的话】\n${trimmedUserMsg}`
+      : `\n【${resolved.userName}翻看后没有写字，正等着你在这页日记下补写几句回响】`,
+  ].filter(Boolean).join("\n");
+
+  const messages: LLMMessage[] = [
+    ...resolved.messages,
+    { role: "user", content: instruction },
+  ];
+
+  const raw = await sendLLMRequest(
+    resolved.apiConfig,
+    resolved.preset,
+    messages,
+    resolved.regexes,
+    { characterName: `日记回复:${resolved.character.name}`, userName: resolved.userName },
+    { appId: "diary", appTags: ["diary", "entries", "reply"] },
+  );
+
+  const cleaned = String(raw || "")
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/^```[a-z]*\s*|```$/gi, "")
+    .trim();
+  if (!cleaned) throw new ChatEngineError("角色回复为空，请重试。");
+  return cleaned.slice(0, 1200);
+}
+
 export async function previewDiaryEntryPromptPayload(
   characterId: string,
   entries: DiaryEntry[],

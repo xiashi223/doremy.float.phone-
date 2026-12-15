@@ -30,6 +30,8 @@ import { sendBrowserNotification } from "@/lib/browser-notification";
 import { dispatchChatMessageNotice } from "@/lib/chat-notification-events";
 import { shouldSendChatInputOnEnter } from "@/lib/chat-input-keyboard";
 import { loadVoiceTapToText, VOICE_TAP_TO_TEXT_CHANGED_EVENT } from "@/lib/chat-voice-prefs";
+import { parseExplicitUserThoughtSyntax } from "@/lib/user-thought";
+import { ThoughtBubbleIcon } from "./thought-bubble-icon";
 import { useChatBottomReserve } from "./use-chat-bottom-reserve";
 import ReactMarkdown from "react-markdown";
 import rehypeRaw from "rehype-raw";
@@ -231,6 +233,7 @@ const CHAT_VISUAL_MEDIA_TYPES = new Set([
     "video",
     "quote",
     "media_file",
+    "user_thought",
 ]);
 
 const WEIXIN_CLOUD_DELETE_TIMEOUT_MS = 15000;
@@ -280,6 +283,7 @@ const CHAT_MEDIA_BUBBLE_TYPES = new Set([
     "moment_share",
     "app_card",
     "media_file",
+    "user_thought",
 ]);
 
 const STANDALONE_CARD_BUBBLE_STYLE = {
@@ -705,6 +709,8 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     muteUntilMs: number;
     isGenerating: boolean;
     theaterMode: boolean;
+    thoughtMode: boolean;
+    thoughtSecret: boolean;
     enterToSendEnabled: boolean;
     quotingMessage: ChatMessage | null;
     showEmojiPanel: boolean;
@@ -719,6 +725,9 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     onTogglePlusMenu: () => void;
     onToggleTheaterMode: () => void;
     onCloseTheaterMode: () => void;
+    onToggleThoughtMode: () => void;
+    onCloseThoughtMode: () => void;
+    onToggleThoughtSecret: () => void;
     onOpenRichModal: (modal: RichModalKind) => void;
     onOpenCustomPlusAction: (action: RegisteredCustomAppChatPlusAction) => void;
     onStartVideoCall: () => void;
@@ -737,6 +746,8 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     muteUntilMs,
     isGenerating,
     theaterMode,
+    thoughtMode,
+    thoughtSecret,
     enterToSendEnabled,
     quotingMessage,
     showEmojiPanel,
@@ -751,6 +762,9 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     onTogglePlusMenu,
     onToggleTheaterMode,
     onCloseTheaterMode,
+    onToggleThoughtMode,
+    onCloseThoughtMode,
+    onToggleThoughtSecret,
     onOpenRichModal,
     onOpenCustomPlusAction,
     onStartVideoCall,
@@ -850,6 +864,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>, label: "文件", onClick: () => onOpenRichModal("file") },
         { icon: <AlertCircle size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "系统指令", onClick: () => onOpenRichModal("system_instruction") },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /></svg>, label: "语音条", onClick: () => onOpenRichModal("voice_msg") },
+        { icon: <ThoughtBubbleIcon size={22} strokeWidth={1.55} color={thoughtMode ? "var(--c-icon-active)" : "var(--c-text)"} />, label: "用户心声", active: thoughtMode, onClick: onToggleThoughtMode },
         { icon: <Clapperboard size={22} strokeWidth={1.5} color={theaterMode ? "var(--c-icon-active)" : "var(--c-text)"} />, label: "番外指令模式", active: theaterMode, onClick: onToggleTheaterMode },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M23 7l-7 5 7 5V7z" /><rect x="1" y="5" width="15" height="14" rx="2" ry="2" /></svg>, label: "视频通话", onClick: onStartVideoCall },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /></svg>, label: "语音通话", onClick: onStartVoiceCall },
@@ -953,6 +968,28 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
 
     return (
         <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input">
+            {thoughtMode && (
+                <div className="chat-thought-mode-strip" role="status">
+                    <ThoughtBubbleIcon size={16} />
+                    <span>心声气泡</span>
+                    <button
+                        type="button"
+                        className="chat-thought-mode-toggle"
+                        onClick={onToggleThoughtSecret}
+                    >
+                        {thoughtSecret ? "仅自己可见" : "角色可感知心声"}
+                    </button>
+                    <button
+                        type="button"
+                        className="chat-theater-mode-close"
+                        onClick={onCloseThoughtMode}
+                        aria-label="关闭心声模式"
+                        title="关闭心声模式"
+                    >
+                        <X size={14} strokeWidth={2} />
+                    </button>
+                </div>
+            )}
             {theaterMode && (
                 <div className="chat-theater-mode-strip" role="status">
                     <span className="chat-theater-mode-icon" aria-hidden="true">
@@ -1026,7 +1063,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                 disabled={inputLocked}
                 placeholder={inputLocked
                     ? (isSpectator ? "围观中，你不在这个群里" : `禁言中，剩余${Math.ceil(muteRemainingMs / 60000)}分钟`)
-                    : (theaterMode ? "写下番外指令..." : undefined)}
+                    : (thoughtMode ? (thoughtSecret ? "写下仅自己可见的心声..." : "写下未说出口的心声...") : theaterMode ? "写下番外指令..." : undefined)}
             />
 
             <div className="chat-input-actions">
@@ -1398,6 +1435,8 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
     const [sleepNotice, setSleepNotice] = useState<{ pending: number; threshold: number } | null>(null);
     const [offlineMode, setOfflineMode] = useState(false);
     const [theaterMode, setTheaterMode] = useState(() => kvGet(CHAT_THEATER_MODE_PREFIX + session.id) === "1");
+    const [thoughtMode, setThoughtMode] = useState(false);
+    const [thoughtSecret, setThoughtSecret] = useState(false);
     const [offlineTurns, setOfflineTurns] = useState<ChatOfflineTurn[]>([]);
     const [offlineVisibleCount, setOfflineVisibleCount] = useState(OFFLINE_INITIAL_LOAD);
     const [pendingOfflineUserText, setPendingOfflineUserText] = useState("");
@@ -1477,6 +1516,8 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
 
     useEffect(() => {
         setTheaterMode(kvGet(CHAT_THEATER_MODE_PREFIX + session.id) === "1");
+        setThoughtMode(false);
+        setThoughtSecret(false);
         setShowMusicPanel(false);
         setProfileCharacter(null);
     }, [session.id]);
@@ -1664,6 +1705,13 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
     }, []);
     const triggerVoicePlay = useCallback((msgId: string) => {
         setVoicePlayNonces(prev => ({ ...prev, [msgId]: (prev[msgId] || 0) + 1 }));
+    }, []);
+    const toggleUserThoughtSecret = useCallback((msg: ChatMessage) => {
+        const nextSecret = !(msg.mediaData?.thoughtSecret === true);
+        const nextData = { ...(msg.mediaData || {}), thoughtSecret: nextSecret };
+        updateMessageMediaData(msg.id, nextData);
+        setMessages(prev => prev.map(item => (item.id === msg.id ? { ...item, mediaData: nextData } : item)));
+        showChatToast(nextSecret ? "已设为仅自己可见" : "已改为角色可感知心声");
     }, []);
     const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
     const [editingContent, setEditingContent] = useState("");
@@ -4640,6 +4688,30 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
             pendingReplyRequestRef.current = null;
             // A newly committed user turn invalidates any server-side fallback for the older turn.
             void cancelBailoutKey("reply:" + session.id);
+            // 用户心声气泡：开启心声模式或输入 [心声:...] / （心声：...）时发出
+            const explicitThought = !isQuoting ? parseExplicitUserThoughtSyntax(currentText) : null;
+            const isThoughtMsg = !isQuoting && (thoughtMode || Boolean(explicitThought));
+            if (isThoughtMsg) {
+                const thoughtContent = explicitThought ?? currentText;
+                const secret = thoughtMode && thoughtSecret;
+                const thoughtMsg = pushChatMessage({
+                    sessionId: session.id,
+                    role: "user",
+                    content: thoughtContent,
+                    mediaType: "user_thought",
+                    mediaData: secret ? { thoughtSecret: true } : undefined,
+                });
+                setMessages(prev => [...prev, thoughtMsg]);
+                if (secret) {
+                    showChatToast("已记下私密心声，仅自己可见");
+                    return;
+                }
+                if (shouldSuppressLifeSleepReply(thoughtContent)) { setPendingGenerate(false); return; }
+                setPendingGenerate(true);
+                if (options?.autoReply) void triggerAIResponse();
+                return;
+            }
+
             // 掷骰子：整条消息就是骰子图标时，发骰子气泡（内容仅图标），
             // 点数由系统旁白公布——避免结果挂在 user 消息上被角色模仿格式
             const diceOnly = !isQuoting && isDiceOnlyMessage(currentText);
@@ -5713,6 +5785,11 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                     {m.mediaType === "audio" && m.mediaData?.label && (
                         <button onClick={() => { toggleVoiceText(m.id); setActiveMessageId(null); }} className="ctx-menu-btn">
                             {voiceTextIds.has(m.id) ? "收起文字" : "转文字"}
+                        </button>
+                    )}
+                    {m.mediaType === "user_thought" && (
+                        <button onClick={() => { toggleUserThoughtSecret(m); setActiveMessageId(null); }} className="ctx-menu-btn">
+                            {m.mediaData?.thoughtSecret ? "改为 TA 可感知" : "设为仅自己可见"}
                         </button>
                     )}
                     {m.role === "user" && (
@@ -7406,6 +7483,8 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
 	                muteUntilMs={session.isGroup && session.groupMutes?.[GROUP_SELF_KEY] ? new Date(session.groupMutes[GROUP_SELF_KEY]).getTime() : 0}
 	                isGenerating={isGenerating}
 	                theaterMode={theaterMode}
+	                thoughtMode={thoughtMode}
+	                thoughtSecret={thoughtSecret}
 	                enterToSendEnabled={enterToSendEnabled}
 	                quotingMessage={quotingMessage}
                 showEmojiPanel={showEmojiPanel}
@@ -7420,6 +7499,9 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
 	                onTogglePlusMenu={() => { setShowPlusMenu(!showPlusMenu); setShowEmojiPanel(false); setShowStickerPanel(false); }}
 	                onToggleTheaterMode={toggleTheaterMode}
 	                onCloseTheaterMode={closeTheaterMode}
+	                onToggleThoughtMode={() => { setShowPlusMenu(false); setThoughtMode(v => !v); }}
+	                onCloseThoughtMode={() => setThoughtMode(false)}
+	                onToggleThoughtSecret={() => setThoughtSecret(v => !v)}
 	                onOpenRichModal={(modal) => { setShowPlusMenu(false); setRichModal(modal); }}
                 onOpenCustomPlusAction={handleOpenCustomPlusAction}
                 onStartVideoCall={() => { cancelFollowUp(session.id); setShowPlusMenu(false); startCall({ sessionId: session.id, characterId: session.isGroup ? "" : (resolveSessionCharacterId(session) || ""), kind: "video", initiator: "user" }); }}

@@ -165,6 +165,7 @@ export type ChatMessage = {
         | "system_instruction"
         | "group_admin_notice"
         | "media_file"
+        | "user_thought"
         | `plugin:${string}`; // 聊天插件自定义消息类型（由注册该 kind 的插件渲染气泡）
     /**
      * 消息来源。call = 通话屏产生的消息（通话中的对话轮、用户从通话界面发的）。
@@ -293,6 +294,8 @@ export type ChatMessage = {
         callStartMarker?: boolean;
         /** 用户手动标记的「通话结尾」(右键菜单)。 */
         callEndMarker?: boolean;
+        /** 用户心声气泡：true 表示仅自己可见，不传入 AI 上下文 */
+        thoughtSecret?: boolean;
         /**
          * 通话语音留档引用（media-store://…）。通话屏把角色这句的原音存进媒体库后写在
          * 这里，供「通话统计」直接复听原音，不必重新合成（音色/语气才和当时一致）。
@@ -771,6 +774,10 @@ export function getChatMessagePreview(msg: ChatMessage): string {
         const appName = msg.mediaData?.appName || "APP";
         const title = msg.mediaData?.appCardTitle || msg.mediaData?.appCardSummary || msg.content;
         return title ? `[${appName}] ${title}` : `[${appName}]`;
+    }
+    if (msg.mediaType === "user_thought") {
+        const text = (msg.content || msg.mediaData?.label || "").trim();
+        return text ? `💭 ${text}` : "💭 [心声]";
     }
 
     if (msg.mediaType) return MEDIA_PREVIEW_MAP[msg.mediaType] || `[${msg.mediaType}]`;

@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { BookOpenText, ChevronLeft, Eye, NotebookPen, Settings2, StickyNote } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { BookOpenText, ChevronLeft, Eye, GripHorizontal, NotebookPen, Settings2, StickyNote } from "lucide-react";
+import { loadDiaryHomeCardOrder, saveDiaryHomeCardOrder } from "@/lib/diary-entry-storage";
 import { resolveUserIdentity } from "@/lib/settings-storage";
 
 import { DiaryEntriesApp } from "./diary-entries-app";
@@ -16,15 +17,186 @@ type DiaryAppProps = {
 };
 
 type DiaryView = "home" | "entries" | "notewall" | "diary" | "reactions" | "auto-peek";
+type HomeCardId = "entries" | "diary" | "reactions" | "auto-peek" | "notewall";
 
 const NOTE_WALL_UI_ENABLED = false;
+const DEFAULT_HOME_ORDER: HomeCardId[] = NOTE_WALL_UI_ENABLED
+  ? ["entries", "diary", "reactions", "auto-peek", "notewall"]
+  : ["entries", "diary", "reactions", "auto-peek"];
+
+type HomeCardDef = {
+  id: HomeCardId;
+  view: Exclude<DiaryView, "home">;
+  label: string;
+  title: string;
+  desc: string;
+  weather: string;
+  toneClass: string;
+  icon: ReactNode;
+};
 
 export function DiaryApp({ onClose, onNotice }: DiaryAppProps) {
   const [view, setView] = useState<DiaryView>("home");
+  const [cardOrder, setCardOrder] = useState<HomeCardId[]>(() =>
+    loadDiaryHomeCardOrder(DEFAULT_HOME_ORDER) as HomeCardId[],
+  );
+  const [draggingId, setDraggingId] = useState<HomeCardId | null>(null);
+  const [overId, setOverId] = useState<HomeCardId | null>(null);
+
+  const dragRef = useRef<{
+    id: HomeCardId;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    timer: number | null;
+    active: boolean;
+    targetId: HomeCardId | null;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+
   const todayLabel = new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "2-digit",
   }).format(new Date()).toUpperCase();
+
+  const cardDefs = useMemo<Record<HomeCardId, HomeCardDef>>(() => ({
+    entries: {
+      id: "entries",
+      view: "entries",
+      label: "DIARY",
+      title: "角色日记",
+      desc: "角色写下的纸页、批注与片段",
+      weather: "SUNNY 24C / HUM 62%",
+      toneClass: "diary-feature-card-entry",
+      icon: <BookOpenText size={20} strokeWidth={1.55} />,
+    },
+    diary: {
+      id: "diary",
+      view: "diary",
+      label: "MY NOTE",
+      title: "我的日记",
+      desc: "写给自己的日常、心事与纸页",
+      weather: "WARM 23C / BREEZE 08",
+      toneClass: "diary-feature-card-primary",
+      icon: <NotebookPen size={20} strokeWidth={1.55} />,
+    },
+    reactions: {
+      id: "reactions",
+      view: "reactions",
+      label: "PEEK LOG",
+      title: "他的偷看观后感",
+      desc: "TA 偷偷翻看日记后记下的心声",
+      weather: "SOFT 21C / DUSK 18:40",
+      toneClass: "diary-feature-card-peek",
+      icon: <Eye size={20} strokeWidth={1.55} />,
+    },
+    "auto-peek": {
+      id: "auto-peek",
+      view: "auto-peek",
+      label: "SCHEDULE",
+      title: "主动偷看设置",
+      desc: "定时偷看频率与角色权限管理",
+      weather: "QUIET 20C / SYNC ON",
+      toneClass: "diary-feature-card-schedule",
+      icon: <Settings2 size={20} strokeWidth={1.55} />,
+    },
+    notewall: {
+      id: "notewall",
+      view: "notewall",
+      label: "NOTES",
+      title: "便签墙",
+      desc: "公开贴上的心情和留言",
+      weather: "CLOUDY 22C / HUM 68%",
+      toneClass: "diary-feature-card-primary",
+      icon: <StickyNote size={20} strokeWidth={1.55} />,
+    },
+  }), []);
+
+  const reorderCards = useCallback((sourceId: HomeCardId, targetId: HomeCardId) => {
+    if (sourceId === targetId) return;
+    setCardOrder(prev => {
+      const from = prev.indexOf(sourceId);
+      const to = prev.indexOf(targetId);
+      if (from < 0 || to < 0 || from === to) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      saveDiaryHomeCardOrder(next);
+      return next;
+    });
+  }, []);
+
+  const clearDragState = useCallback(() => {
+    const session = dragRef.current;
+    if (session?.timer !== null && session?.timer !== undefined) {
+      window.clearTimeout(session.timer);
+    }
+    dragRef.current = null;
+    setDraggingId(null);
+    setOverId(null);
+  }, []);
+
+  useEffect(() => () => clearDragState(), [clearDragState]);
+
+  const handleCardPointerDown = (event: PointerEvent<HTMLButtonElement>, id: HomeCardId) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    clearDragState();
+    const el = event.currentTarget;
+    const pointerId = event.pointerId;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const timer = window.setTimeout(() => {
+      const current = dragRef.current;
+      if (!current || current.pointerId !== pointerId) return;
+      current.active = true;
+      current.timer = null;
+      setDraggingId(id);
+      try { el.setPointerCapture(pointerId); } catch {}
+      try { navigator.vibrate?.(16); } catch {}
+    }, 340);
+    dragRef.current = { id, pointerId, startX, startY, timer, active: false, targetId: null };
+  };
+
+  const handleCardPointerMove = (event: PointerEvent<HTMLButtonElement>) => {
+    const session = dragRef.current;
+    if (!session || session.pointerId !== event.pointerId) return;
+    if (!session.active) {
+      if (Math.hypot(event.clientX - session.startX, event.clientY - session.startY) > 10) {
+        clearDragState();
+      }
+      return;
+    }
+    event.preventDefault();
+    const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-diary-home-card]");
+    const hitId = hit?.dataset.diaryHomeCard as HomeCardId | undefined;
+    if (hitId && hitId !== session.id) {
+      session.targetId = hitId;
+      setOverId(hitId);
+    } else {
+      session.targetId = null;
+      setOverId(null);
+    }
+  };
+
+  const handleCardPointerUp = (event: PointerEvent<HTMLButtonElement>) => {
+    const session = dragRef.current;
+    if (!session || session.pointerId !== event.pointerId) return;
+    const wasActive = session.active;
+    const sourceId = session.id;
+    const targetId = session.targetId;
+    clearDragState();
+    if (wasActive) {
+      suppressClickRef.current = true;
+      window.setTimeout(() => { suppressClickRef.current = false; }, 160);
+      if (targetId && targetId !== sourceId) {
+        reorderCards(sourceId, targetId);
+      }
+    }
+  };
+
+  const handleCardPointerCancel = () => {
+    clearDragState();
+  };
 
   if (NOTE_WALL_UI_ENABLED && view === "notewall") {
     return <NoteWallApp onBack={() => setView("home")} onNotice={onNotice} />;
@@ -47,6 +219,11 @@ export function DiaryApp({ onClose, onNotice }: DiaryAppProps) {
     return <PersonalNotesPage key={`diary:${identityId ?? ""}`} identityId={identityId} onBack={() => setView("home")} onNotice={onNotice} />;
   }
 
+  const orderedCards = cardOrder
+    .filter(id => NOTE_WALL_UI_ENABLED || id !== "notewall")
+    .map(id => cardDefs[id])
+    .filter(Boolean);
+
   return (
     <section className="diary-app">
       <header className="diary-app-header">
@@ -55,69 +232,57 @@ export function DiaryApp({ onClose, onNotice }: DiaryAppProps) {
         </button>
         <div>
           <h1>手记</h1>
-          <p>记录角色留下的话</p>
+          <p>{draggingId ? "拖动到目标卡片松手即可换位" : "记录你与角色留下的话 · 长按卡片可排序"}</p>
         </div>
         <span className="diary-header-spacer" />
       </header>
 
-      <main className="diary-home">
-        <button type="button" className="diary-feature-card diary-feature-card-entry" onClick={() => setView("entries")}>
-          <span className="diary-feature-punches diary-feature-punches-left" aria-hidden="true" />
-          <span className="diary-feature-punches diary-feature-punches-right" aria-hidden="true" />
-          <span className="diary-feature-card-head">
-            <span className="diary-feature-label">DIARY</span>
-            <span className="diary-feature-number">{todayLabel}</span>
-          </span>
-          <span className="diary-feature-main">
-            <span className="diary-feature-icon">
-              <BookOpenText size={20} strokeWidth={1.55} />
-            </span>
-            <span>
-              <strong>角色日记</strong>
-              <em>角色写下的纸页和片段</em>
-            </span>
-          </span>
-          <span className="diary-feature-bottom" aria-hidden="true">
-            <span className="diary-feature-barcode" />
-            <span className="diary-feature-weather">SUNNY 24C / HUM 62%</span>
-          </span>
-        </button>
-
-        <div className="personal-notes-home-group">
-          <button type="button" className="note-reaction-home-link" onClick={() => setView("diary")}>
-            <NotebookPen size={19} strokeWidth={1.6} />我的日记
-          </button>
-          <button type="button" className="note-reaction-home-link" onClick={() => setView("reactions")}>
-            <Eye size={19} strokeWidth={1.65} />他的偷看观后感
-          </button>
-          <button type="button" className="note-reaction-home-link" onClick={() => setView("auto-peek")}>
-            <Settings2 size={19} strokeWidth={1.6} />主动偷看设置
-          </button>
-        </div>
-
-        {NOTE_WALL_UI_ENABLED ? (
-          <button type="button" className="diary-feature-card diary-feature-card-primary" onClick={() => setView("notewall")}>
-            <span className="diary-feature-punches diary-feature-punches-left" aria-hidden="true" />
-            <span className="diary-feature-punches diary-feature-punches-right" aria-hidden="true" />
-            <span className="diary-feature-card-head">
-              <span className="diary-feature-label">NOTES</span>
-              <span className="diary-feature-number">{todayLabel}</span>
-            </span>
-            <span className="diary-feature-main">
-              <span className="diary-feature-icon">
-                <StickyNote size={20} strokeWidth={1.55} />
+      <main className={`diary-home ${draggingId ? "is-card-sorting" : ""}`}>
+        {orderedCards.map((card, index) => {
+          const isDragging = draggingId === card.id;
+          const isDropTarget = overId === card.id && draggingId !== null && draggingId !== card.id;
+          return (
+            <button
+              key={card.id}
+              type="button"
+              data-diary-home-card={card.id}
+              className={`diary-feature-card ${card.toneClass}${isDragging ? " is-sorting-source" : ""}${isDropTarget ? " is-sorting-target" : ""}`}
+              onPointerDown={(e) => handleCardPointerDown(e, card.id)}
+              onPointerMove={handleCardPointerMove}
+              onPointerUp={handleCardPointerUp}
+              onPointerCancel={handleCardPointerCancel}
+              onContextMenu={(e) => e.preventDefault()}
+              onClick={() => {
+                if (suppressClickRef.current) return;
+                setView(card.view);
+              }}
+            >
+              <span className="diary-feature-punches diary-feature-punches-left" aria-hidden="true" />
+              <span className="diary-feature-punches diary-feature-punches-right" aria-hidden="true" />
+              <span className="diary-feature-card-head">
+                <span className="diary-feature-label">{card.label}</span>
+                <span className="diary-feature-number">
+                  {index === 0 ? todayLabel : `NO.0${index + 1}`}
+                </span>
               </span>
-              <span>
-                <strong>便签墙</strong>
-                <em>公开贴上的心情和留言</em>
+              <span className="diary-feature-main">
+                <span className="diary-feature-icon">
+                  {card.icon}
+                </span>
+                <span>
+                  <strong>{card.title}</strong>
+                  <em>{card.desc}</em>
+                </span>
               </span>
-            </span>
-            <span className="diary-feature-bottom" aria-hidden="true">
-              <span className="diary-feature-barcode" />
-              <span className="diary-feature-weather">CLOUDY 22C / HUM 68%</span>
-            </span>
-          </button>
-        ) : null}
+              <span className="diary-feature-bottom" aria-hidden="true">
+                <span className="diary-feature-barcode" />
+                <span className="diary-feature-weather">
+                  {isDragging ? <GripHorizontal size={13} /> : card.weather}
+                </span>
+              </span>
+            </button>
+          );
+        })}
       </main>
     </section>
   );

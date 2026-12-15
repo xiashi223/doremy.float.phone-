@@ -35,6 +35,8 @@ import { ChatPluginSlot } from "@/components/chat/chat-plugin-slot";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { ListeningInviteCard } from "@/components/chat/listening-invite-card";
 import { LyricShareCard } from "@/components/chat/lyric-share-card";
+import { ThoughtBubbleIcon } from "@/components/chat/thought-bubble-icon";
+import { isUserThoughtSecret } from "@/lib/user-thought";
 import { CHAT_PLUGIN_SLOTS_CHANGED_EVENT, getChatPluginRuntime } from "@/lib/chat-plugin-runtime";
 
 interface MessageBubbleProps {
@@ -144,6 +146,8 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
             return <VoiceMessageBubble msg={msg} characterId={characterId} onUpdate={onUpdate} defaultTranslationExpanded={defaultTranslationExpanded} onTap={onVoiceTap} playNonce={voicePlayNonce} onPlayingChange={onVoicePlayingChange} />;
         case "meeting_invite":
             return <MeetingInviteBubble msg={msg} charName={charName} onAction={onMeetingInviteAction} />;
+        case "user_thought":
+            return <UserThoughtBubble msg={msg} displayContent={displayContent} defaultTranslationExpanded={defaultTranslationExpanded} />;
         default: {
             // 聊天插件自定义消息类型：mediaType = "plugin:<kind>"，由注册插件渲染
             if (msg.mediaType?.startsWith("plugin:")) {
@@ -186,6 +190,7 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
         if (prev.msg.mediaData?.listeningInvite?.coverUrl !== next.msg.mediaData?.listeningInvite?.coverUrl) return false;
         if (prev.msg.mediaData?.lyricShare?.text !== next.msg.mediaData?.lyricShare?.text) return false;
         if (prev.msg.mediaData?.momentShare?.body !== next.msg.mediaData?.momentShare?.body) return false;
+        if (prev.msg.mediaData?.thoughtSecret !== next.msg.mediaData?.thoughtSecret) return false;
         if (prev.msg.mediaUrl !== next.msg.mediaUrl) return false;
     }
     if (prev.charName !== next.charName) return false;
@@ -199,6 +204,37 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
     if (prev.voicePlayNonce !== next.voicePlayNonce) return false;
     return true;
 });
+
+function UserThoughtBubble({
+    msg,
+    displayContent,
+    defaultTranslationExpanded = false,
+}: {
+    msg: ChatMessage;
+    displayContent?: string;
+    defaultTranslationExpanded?: boolean;
+}) {
+    const secret = isUserThoughtSecret(msg);
+    const text = (displayContent ?? msg.content ?? msg.mediaData?.label ?? "").trim();
+    return (
+        <div className={`chat-user-thought-bubble${secret ? " is-secret" : ""}`} data-role={msg.role}>
+            <div className="chat-user-thought-head">
+                <ThoughtBubbleIcon size={14} className="chat-user-thought-icon" />
+                <span>{secret ? "心声 · 仅自己可见" : "心声"}</span>
+            </div>
+            <div className="chat-user-thought-body">
+                <BilingualTextBlock
+                    text={text}
+                    mode="markdown"
+                    defaultExpanded={defaultTranslationExpanded}
+                />
+            </div>
+            <span className="chat-user-thought-trail" aria-hidden="true">
+                <i /><i />
+            </span>
+        </div>
+    );
+}
 
 function MeetingInviteBubble({
     msg,
