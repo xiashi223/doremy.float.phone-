@@ -13,6 +13,7 @@ import {
 import { getThemeAssetDataUrl } from "@/lib/theme-storage";
 import { PersonalNoteActionDialog, type NoteAction } from "./personal-note-actions";
 import { useDiaryPaperFont } from "./use-diary-paper-font";
+import { DiaryTranslateBar } from "./diary-translate-bar";
 
 type Draft = Omit<PersonalNote, "updatedAt">;
 
@@ -253,6 +254,14 @@ export function PersonalNotesPage({
                 placeholder="写下今天的事…"
                 onChange={event => setDraft({ ...draft, body: event.target.value })}
               />
+              {draft.body.trim() && (
+                <DiaryTranslateBar
+                  compact
+                  entryKey={`my_diary:${draft.id}`}
+                  title={draft.title}
+                  body={draft.body}
+                />
+              )}
               {error && <p className="personal-notes-error" role="alert">{error}</p>}
             </div>
             {existing && (

@@ -11,6 +11,7 @@ import { prepareShortTermContext } from "./short-term-assembler";
 import { formatDiaryEntryContext, parseDiaryEntryContent, type ParsedDiaryEntry } from "./diary-entry-utils";
 import type { DiaryEntry, DiaryEntryTrigger } from "./diary-entry-types";
 import { beginDiaryGeneration, endDiaryGeneration } from "./diary-generating-tracker";
+import { loadCharacterDiaryStyle } from "./diary-translation";
 
 type ResolvedDiaryEntryGeneration = {
   character: Character;
@@ -78,7 +79,18 @@ async function resolveDiaryEntryGeneration(
     diaryEntryContext: formatDiaryEntryContext(entries),
   });
 
-  return { character, apiConfig, preset, regexes, messages, userName };
+  const characterDiaryStyle = loadCharacterDiaryStyle(character.id);
+  const styledMessages: LLMMessage[] = characterDiaryStyle
+    ? [
+      ...messages,
+      {
+        role: "system",
+        content: `【角色独立日记风格】写这篇日记时，请额外遵循以下文风/习惯要求：${characterDiaryStyle}`,
+      },
+    ]
+    : messages;
+
+  return { character, apiConfig, preset, regexes, messages: styledMessages, userName };
 }
 
 export async function generateDiaryEntryForCharacter(

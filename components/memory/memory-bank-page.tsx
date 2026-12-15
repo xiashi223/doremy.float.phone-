@@ -4,6 +4,7 @@ import { Component, useState, useEffect, useCallback, useMemo, type CSSPropertie
 import { Trash2, Zap, Clock, Users, Archive, AlertCircle, Search, Brain, FileText, MoreHorizontal, Plus, Edit3, X, Check, ChevronRight, Filter, Wrench, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/modal";
 import { MemoryRepairDialog } from "./memory-repair-dialog";
+import { MemoryRangeExtractModal } from "./memory-range-extract-modal";
 import { getMemoryEventSourceTag, MEMORY_SOURCE_TAG_ORDER, MemoryTimeline } from "./memory-timeline";
 import { Toggle } from "@/components/ui/form";
 import { loadCharacters } from "@/lib/character-storage";
@@ -23,6 +24,9 @@ import {
     getLastCoreSummarizedTimestamp,
     getEventCounter,
     loadMemorySummaryStatus,
+    dismissShortTermEventId,
+    loadDismissedShortTermIds,
+    restoreDismissedShortTermIds,
 } from "@/lib/memory-storage";
 import { hydrateChatStorage } from "@/lib/chat-storage";
 import { loadNativeTimeline, type NativeTimelineEntry } from "@/lib/short-term-assembler";
@@ -246,6 +250,8 @@ export function MemoryBankPage({
     const [memoryEditor, setMemoryEditor] = useState<MemoryEditorState | null>(null);
     const [savingMemory, setSavingMemory] = useState(false);
     const [summarizeRangeOpen, setSummarizeRangeOpen] = useState(false);
+    const [rangeExtractOpen, setRangeExtractOpen] = useState(false);
+    const [dismissedShortTermCount, setDismissedShortTermCount] = useState(0);
     const [sourcePickerOpen, setSourcePickerOpen] = useState(false);
     const [activeTimelineTags, setActiveTimelineTags] = useState<Set<string>>(new Set());
 
@@ -362,6 +368,7 @@ export function MemoryBankPage({
         // Give the Shared Events tab its own window so a busy chat/photo timeline
         // cannot crowd out recent Life experiences or Photo Wall co-creations.
         setSharedEvents(sharedEvents.slice(-MEMORY_TIMELINE_ENTRY_CAP));
+        setDismissedShortTermCount(loadDismissedShortTermIds(charId).length);
         setLoading(false);
     }, []);
 
@@ -749,10 +756,39 @@ export function MemoryBankPage({
                     ) : activeTab === "short" ? (
                         /* ── Short-term: card view ── */
                         <>
+                            <div className="mem-entry-toolbar">
+                                <button
+                                    className="mem-entry-add-btn"
+                                    onClick={() => setRangeExtractOpen(true)}
+                                >
+                                    <Zap size={15} strokeWidth={1.8} />
+                                    <span>按范围提炼</span>
+                                </button>
+                                {dismissedShortTermCount > 0 && (
+                                    <button
+                                        className="mem-entry-clear-btn"
+                                        onClick={() => {
+                                            if (!selectedCharId) return;
+                                            restoreDismissedShortTermIds(selectedCharId);
+                                            loadDetailData(selectedCharId);
+                                            showNotice("已恢复已隐藏的短期事件");
+                                        }}
+                                    >
+                                        <span>恢复已删（{dismissedShortTermCount}）</span>
+                                    </button>
+                                )}
+                            </div>
                             <MemoryTimeline
                                 events={shortTermEvents}
                                 userName={resolveUserIdentity(selectedCharId!)?.name || "用户"}
                                 activeTags={activeTimelineTags}
+                                onDeleteEvent={(eventId) => {
+                                    if (!selectedCharId) return;
+                                    const nextIds = dismissShortTermEventId(selectedCharId, eventId);
+                                    setShortTermEvents(prev => prev.filter(item => item.id !== eventId));
+                                    setDismissedShortTermCount(nextIds.length);
+                                    showNotice("已移除该条短期事件，不再参与长期记忆总结");
+                                }}
                             />
                         </>
                     ) : activeTab === "shared" ? (
@@ -766,6 +802,13 @@ export function MemoryBankPage({
                                 events={sharedEvents}
                                 userName={resolveUserIdentity(selectedCharId!)?.name || "用户"}
                                 activeTags={activeTimelineTags}
+                                onDeleteEvent={(eventId) => {
+                                    if (!selectedCharId) return;
+                                    const nextIds = dismissShortTermEventId(selectedCharId, eventId);
+                                    setSharedEvents(prev => prev.filter(item => item.id !== eventId));
+                                    setDismissedShortTermCount(nextIds.length);
+                                    showNotice("已移除该条短期事件，不再参与长期记忆总结");
+                                }}
                             />
                         )
                     ) : activeTab === "core" ? (
@@ -924,6 +967,19 @@ export function MemoryBankPage({
                             setConfirmDeleteEntryId(null);
                         }}
                         onCancel={() => setConfirmDeleteEntryId(null)}
+                    />
+                )}
+
+                {rangeExtractOpen && selectedCharId && (
+                    <MemoryRangeExtractModal
+                        characterId={selectedCharId}
+                        characterName={selectedChar?.name ?? "角色"}
+                        onClose={() => setRangeExtractOpen(false)}
+                        onNotice={showNotice}
+                        onSaved={(entry) => {
+                            setLongTermEntries(prev => [...prev, entry]);
+                            loadCharacterList();
+                        }}
                     />
                 )}
 

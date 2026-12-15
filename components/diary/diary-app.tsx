@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { BookOpenText, ChevronLeft, Eye, GripHorizontal, NotebookPen, Settings2, StickyNote } from "lucide-react";
+import { BookHeart, BookOpenText, ChevronLeft, Eye, GripHorizontal, NotebookPen, Settings2, StickyNote } from "lucide-react";
 import { loadDiaryHomeCardOrder, saveDiaryHomeCardOrder } from "@/lib/diary-entry-storage";
 import { resolveUserIdentity } from "@/lib/settings-storage";
 
@@ -10,19 +10,20 @@ import { NoteWallApp } from "./note-wall-app";
 import { PersonalNoteReactionHistory } from "./personal-note-actions";
 import { PersonalNoteTimerPanel } from "./personal-note-timer-panel";
 import { PersonalNotesPage } from "./personal-notes-page";
+import { DiaryExchangePage } from "./diary-exchange-page";
 
 type DiaryAppProps = {
   onClose: () => void;
   onNotice?: (message: string) => void;
 };
 
-type DiaryView = "home" | "entries" | "notewall" | "diary" | "reactions" | "auto-peek";
-type HomeCardId = "entries" | "diary" | "reactions" | "auto-peek" | "notewall";
+type DiaryView = "home" | "entries" | "exchange" | "notewall" | "diary" | "reactions" | "auto-peek";
+type HomeCardId = "entries" | "exchange" | "diary" | "reactions" | "auto-peek" | "notewall";
 
 const NOTE_WALL_UI_ENABLED = false;
 const DEFAULT_HOME_ORDER: HomeCardId[] = NOTE_WALL_UI_ENABLED
-  ? ["entries", "diary", "reactions", "auto-peek", "notewall"]
-  : ["entries", "diary", "reactions", "auto-peek"];
+  ? ["entries", "diary", "exchange", "reactions", "auto-peek", "notewall"]
+  : ["entries", "diary", "exchange", "reactions", "auto-peek"];
 
 type HomeCardDef = {
   id: HomeCardId;
@@ -79,6 +80,16 @@ export function DiaryApp({ onClose, onNotice }: DiaryAppProps) {
       weather: "WARM 23C / BREEZE 08",
       toneClass: "diary-feature-card-primary",
       icon: <NotebookPen size={20} strokeWidth={1.55} />,
+    },
+    exchange: {
+      id: "exchange",
+      view: "exchange",
+      label: "EXCHANGE",
+      title: "交换日记",
+      desc: "与角色轮流执笔的合写笔记本",
+      weather: "COZY 22C / PEN PASS",
+      toneClass: "diary-feature-card-entry",
+      icon: <BookHeart size={20} strokeWidth={1.55} />,
     },
     reactions: {
       id: "reactions",
@@ -204,6 +215,10 @@ export function DiaryApp({ onClose, onNotice }: DiaryAppProps) {
 
   if (view === "entries") {
     return <DiaryEntriesApp onBack={() => setView("home")} onNotice={onNotice} />;
+  }
+
+  if (view === "exchange") {
+    return <DiaryExchangePage onBack={() => setView("home")} onNotice={onNotice} />;
   }
 
   if (view === "auto-peek") {

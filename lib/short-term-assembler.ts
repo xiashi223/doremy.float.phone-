@@ -9,7 +9,7 @@ import { loadMomentPosts, loadMomentComments } from "./moments-storage";
 import { loadCharacterMomentsProfileEvents } from "./character-moments-profile";
 import { loadCharacters } from "./character-storage";
 import { resolveUserIdentity } from "./settings-storage";
-import { loadMemoryConfig } from "./memory-storage";
+import { loadDismissedShortTermIds, loadMemoryConfig } from "./memory-storage";
 import type { MemoryConfig } from "./memory-types";
 import { estimateTokens } from "./token-counter";
 import { loadStoryProjectionEntries } from "./story-storage";
@@ -1000,9 +1000,18 @@ export function loadNativeTimeline(
         });
     }
 
+    // 过滤已被用户在短期记忆里手动删除的事件来源，防止继续注入上下文或污染长期记忆生成
+    const dismissed = loadDismissedShortTermIds(characterId);
+    const filteredEntries = dismissed.length > 0
+        ? (() => {
+            const dismissedSet = new Set(dismissed);
+            return entries.filter(entry => !dismissedSet.has(entry.id));
+        })()
+        : entries;
+
     // Sort by timestamp ascending
-    entries.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
-    return entries;
+    filteredEntries.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    return filteredEntries;
 }
 
 // Fixed order — lower = further from LLM output (appears higher in prompt)

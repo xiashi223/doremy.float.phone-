@@ -32,6 +32,14 @@ import {
 import type { DiaryEntry, DiaryEntryBlock, DiaryEntryTimerSettings, DiaryEntryTrigger } from "@/lib/diary-entry-types";
 import { getThemeAssetDataUrl, saveThemeAssetFromBlob } from "@/lib/theme-storage";
 import { downloadDiaryEntriesZip, downloadDiaryEntry, type DiaryExportFormat } from "@/lib/diary-entry-export";
+import {
+  DIARY_TRANSLATE_PRESETS,
+  loadAllCharacterDiaryStyles,
+  loadDiaryTranslatePrefs,
+  saveCharacterDiaryStyle,
+  saveDiaryTranslatePrefs,
+} from "@/lib/diary-translation";
+import { DiaryTranslateBar } from "./diary-translate-bar";
 
 const DIARY_USER_FONT_FAMILY = "AIPhoneDiaryEntryUserFont";
 const DIARY_USER_FONT_STYLE_ID = "ai-phone-diary-entry-user-font-face";
@@ -1127,6 +1135,24 @@ function DiaryEntryTimerSettingsPanel({ characters, settings, generatingCharacte
   onClose: () => void;
 }) {
   const busy = generatingCharacterIds.length > 0;
+  const [styleCharId, setStyleCharId] = useState<string>(() => characters[0]?.id || "");
+  const [stylesMap, setStylesMap] = useState<Record<string, string>>(() => loadAllCharacterDiaryStyles());
+  const [styleDraft, setStyleDraft] = useState<string>(() => (characters[0]?.id ? loadAllCharacterDiaryStyles()[characters[0].id] || "" : ""));
+  const [styleSavedTip, setStyleSavedTip] = useState(false);
+  const [translatePrefs, setTranslatePrefs] = useState(() => loadDiaryTranslatePrefs());
+
+  const handlePickStyleChar = (id: string) => {
+    setStyleCharId(id);
+    setStyleDraft(stylesMap[id] || "");
+    setStyleSavedTip(false);
+  };
+  const handleSaveCharStyle = () => {
+    if (!styleCharId) return;
+    const next = saveCharacterDiaryStyle(styleCharId, styleDraft);
+    setStylesMap(next);
+    setStyleSavedTip(true);
+    window.setTimeout(() => setStyleSavedTip(false), 1800);
+  };
 
   const toggleTimerCharacter = (characterId: string) => {
     onChange({
@@ -1186,6 +1212,79 @@ function DiaryEntryTimerSettingsPanel({ characters, settings, generatingCharacte
             disabled={busy}
             onToggle={toggleTimerCharacter}
           />
+        </section>
+
+        <section className="diary-entry-character-section" style={{ marginTop: 14, paddingTop: 12, borderTop: "1px dashed rgba(120,102,82,0.22)" }}>
+          <div className="diary-entry-section-title">
+            <strong>角色独立日记风格</strong>
+            <span>{styleSavedTip ? "已保存" : "可选提示词"}</span>
+          </div>
+          {characters.length > 0 ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6 }}>
+              <select
+                value={styleCharId}
+                onChange={e => handlePickStyleChar(e.target.value)}
+                className="ui-select"
+              >
+                {characters.map(c => (
+                  <option key={c.id} value={c.id}>{c.name}{stylesMap[c.id] ? " · 已自定义" : ""}</option>
+                ))}
+              </select>
+              <textarea
+                rows={3}
+                maxLength={600}
+                value={styleDraft}
+                onChange={e => setStyleDraft(e.target.value)}
+                placeholder="例如：习惯用短句和涂改、爱写天气与琐碎吐槽、偶尔夹几句英文或母语词…（留空则按角色默认人设）"
+                className="ui-textarea"
+                style={{ fontSize: 12.5 }}
+              />
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                {styleDraft && (
+                  <button type="button" className="ui-btn ui-btn-ghost text-xs" onClick={() => { setStyleDraft(""); if (styleCharId) setStylesMap(saveCharacterDiaryStyle(styleCharId, "")); }}>清空</button>
+                )}
+                <button type="button" className="ui-btn ui-btn-primary text-xs" onClick={handleSaveCharStyle}>保存角色风格</button>
+              </div>
+            </div>
+          ) : <p className="diary-entry-empty-line">暂无角色。</p>}
+        </section>
+
+        <section className="diary-entry-character-section" style={{ marginTop: 14, paddingTop: 12, borderTop: "1px dashed rgba(120,102,82,0.22)" }}>
+          <div className="diary-entry-section-title">
+            <strong>手记全局默认翻译目标</strong>
+            <span>我的/角色/交换日记通用</span>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6 }}>
+            <select
+              value={translatePrefs.defaultPresetId}
+              onChange={e => {
+                const next = saveDiaryTranslatePrefs({ ...translatePrefs, defaultPresetId: e.target.value });
+                setTranslatePrefs(next);
+              }}
+              className="ui-select"
+            >
+              {DIARY_TRANSLATE_PRESETS.map(item => (
+                <option key={item.id} value={item.id}>{item.label}</option>
+              ))}
+              <option value="custom">自定义语种 / 整活腔调…</option>
+            </select>
+            {translatePrefs.defaultPresetId === "custom" && (
+              <input
+                type="text"
+                maxLength={60}
+                value={translatePrefs.customTargetLabel}
+                placeholder="例如：日剧翻译腔 / 火星文 / 古风文言 / 粤语"
+                onChange={e => {
+                  const next = saveDiaryTranslatePrefs({ ...translatePrefs, customTargetLabel: e.target.value });
+                  setTranslatePrefs(next);
+                }}
+                className="ui-input"
+              />
+            )}
+            <p style={{ margin: 0, fontSize: 11.5, opacity: 0.72, lineHeight: 1.5 }}>
+              点开任意日记详情点击「翻译本篇」时默认使用此语种，也可在单篇随时切换。译文自动本地缓存，不重复消耗 API。
+            </p>
+          </div>
         </section>
       </section>
     </div>
@@ -1365,6 +1464,12 @@ function DiaryEntryDetail({
               </section>
             ))}
           </div>
+          <DiaryTranslateBar
+            entryKey={`char_diary:${entry.id}`}
+            title={entry.title}
+            body={entry.body || entry.blocks.map(blockPlainText).filter(Boolean).join("\n\n")}
+            characterId={entry.characterId}
+          />
           <nav className="diary-entry-reading-nav"><button type="button" onClick={onPrevious} disabled={readingIndex <= 0}>上一篇</button><span>{readingIndex >= 0 ? readingIndex + 1 : 0} / {readingCount}</span><button type="button" onClick={onNext} disabled={readingIndex < 0 || readingIndex >= readingCount - 1}>下一篇</button></nav>
           <div className="diary-entry-detail-actions">
             <button type="button" onClick={onToggleFavorite} aria-pressed={Boolean(entry.isFavorite)}><Heart size={15} fill={entry.isFavorite ? "currentColor" : "none"} />{entry.isFavorite ? "已珍藏" : "珍藏"}</button>
