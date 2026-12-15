@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ImagePlus, Palette, Trash2, Type } from "lucide-react";
+import { Code2, ImagePlus, Palette, Trash2, Type } from "lucide-react";
 import { ContentDialog } from "@/components/ui/modal";
 import { ColorInput, Select, Slider } from "@/components/ui/form";
 import type { ReadingAppearance } from "@/lib/reading-appearance";
-import { READING_FONT_OPTIONS } from "@/lib/reading-appearance";
+import { loadReadingCustomCss, READING_FONT_OPTIONS, saveReadingCustomCss } from "@/lib/reading-appearance";
 
 type Props = {
     appearance: ReadingAppearance;
@@ -25,6 +25,7 @@ export function ReadingAppearanceDialog({ appearance, backgroundUrl, onClose, on
     const [clearCustomFont, setClearCustomFont] = useState(false);
     const [saving, setSaving] = useState(false);
     const [previewUrl, setPreviewUrl] = useState<string | null>(backgroundUrl);
+    const [customCss, setCustomCss] = useState<string>(() => loadReadingCustomCss());
     const fileRef = useRef<HTMLInputElement>(null);
     const fontFileRef = useRef<HTMLInputElement>(null);
 
@@ -49,6 +50,7 @@ export function ReadingAppearanceDialog({ appearance, backgroundUrl, onClose, on
     const handleSave = async () => {
         try {
             setSaving(true);
+            saveReadingCustomCss(customCss);
             await onSave(draft, { backgroundFile, clearBackground, customFontFile, clearCustomFont });
             onClose();
         } catch (err) {
@@ -205,6 +207,21 @@ export function ReadingAppearanceDialog({ appearance, backgroundUrl, onClose, on
                             setBackgroundFile(file);
                             setClearBackground(false);
                         }}
+                    />
+                </section>
+
+                <section className="reading-settings-group">
+                    <div className="reading-settings-heading">
+                        <Code2 size={15} />
+                        <span>阅读自定义 CSS</span>
+                    </div>
+                    <textarea
+                        className="ui-textarea w-full text-xs"
+                        rows={4}
+                        value={customCss}
+                        onChange={(e) => setCustomCss(e.target.value)}
+                        placeholder="可在此自定义阅读器样式，例如调整批注卡片或正文排版…"
+                        disabled={saving}
                     />
                 </section>
             </div>

@@ -7,6 +7,10 @@ export type Book = {
     format: "txt" | "epub" | "pdf";
     totalChapters: number;
     createdAt: string;
+    /** 书架置顶 */
+    pinned?: boolean;
+    /** 是否设置了自定义封面图 */
+    hasCustomCover?: boolean;
 };
 
 export type BookChapter = {

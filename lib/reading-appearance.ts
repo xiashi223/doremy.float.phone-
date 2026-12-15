@@ -22,7 +22,9 @@ export const READING_FONT_OPTIONS: Array<{ id: ReadingFontFamilyId; label: strin
 ];
 
 const APPEARANCE_STORAGE_KEY = "ai_phone_reading_appearance_v1";
+const READING_CUSTOM_CSS_KEY = "ai_phone_reading_custom_css_v1";
 registerKvMigration(APPEARANCE_STORAGE_KEY);
+registerKvMigration(READING_CUSTOM_CSS_KEY);
 const BG_DB_NAME = "reading-appearance-assets";
 const BG_STORE_NAME = "assets";
 const BG_KEY = "shared-background";
@@ -149,4 +151,46 @@ export async function loadReadingCustomFont(): Promise<Blob | null> {
     } catch {
         return null;
     }
+}
+
+export async function saveReadingCover(bookId: string, blob: Blob | null): Promise<void> {
+    const db = await openBackgroundDb();
+    const key = `cover:${bookId}`;
+    await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(BG_STORE_NAME, "readwrite");
+        const store = tx.objectStore(BG_STORE_NAME);
+        if (blob) store.put(blob, key);
+        else store.delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+}
+
+export async function loadReadingCover(bookId: string): Promise<Blob | null> {
+    try {
+        const db = await openBackgroundDb();
+        const key = `cover:${bookId}`;
+        const blob = await new Promise<Blob | null>((resolve, reject) => {
+            const tx = db.transaction(BG_STORE_NAME, "readonly");
+            const req = tx.objectStore(BG_STORE_NAME).get(key);
+            req.onsuccess = () => resolve((req.result as Blob) || null);
+            req.onerror = () => reject(req.error);
+        });
+        db.close();
+        return blob;
+    } catch {
+        return null;
+    }
+}
+
+export function loadReadingCustomCss(): string {
+    if (!canUseStorage()) return "";
+    return kvGet(READING_CUSTOM_CSS_KEY) || "";
+}
+
+export function saveReadingCustomCss(css: string): void {
+    if (!canUseStorage()) return;
+    kvSet(READING_CUSTOM_CSS_KEY, css);
+    window.dispatchEvent(new CustomEvent("reading-custom-css-changed"));
 }
