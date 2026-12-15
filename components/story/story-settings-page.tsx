@@ -51,6 +51,7 @@ type StorySettingsPageProps = {
   onSessionSelect: (sessionId: string) => void;
   onBranchCreate: (input: StoryBranchCreateInput) => void;
   onBranchDelete: (sessionIds: string[]) => void;
+  onBranchMerge: (sessionIds: string[]) => void;
   onSessionUpdate: (sessionId: string, updates: Partial<StorySession>) => void;
   onExportSession: (sessionId: string) => void;
   onExportAll: () => void;
@@ -585,6 +586,7 @@ export function StorySettingsPage(props: StorySettingsPageProps) {
           onSessionSelect={props.onSessionSelect}
           onBranchCreate={props.onBranchCreate}
           onBranchDelete={props.onBranchDelete}
+          onBranchMerge={props.onBranchMerge}
           onSessionUpdate={props.onSessionUpdate}
           onExportSession={props.onExportSession}
           onExportAll={props.onExportAll}
@@ -809,9 +811,23 @@ export function StorySettingsPage(props: StorySettingsPageProps) {
           <SchemeEditor label="小剧场方案" schemes={repo.theaterSchemes} activeId={normalized.activeTheaterSchemeId!} tag="story_theater" contextNote="默认不进上下文" onChange={(schemes, activeTheaterSchemeId) => { patchRepo({ theaterSchemes: schemes }); patchSettings({ activeTheaterSchemeId }); }} />
         </SettingCard>
 
-        <SettingCard title="悬浮小手机" hint="开启后剧情正文右侧出现手机悬浮球">
-          <ToggleRow title="启用悬浮小手机" detail="居中打开窄版小手机，显示与当前角色的线上聊天记录" checked={Boolean(normalized.floatingPhoneEnabled)} onChange={(value) => patchSettings({ floatingPhoneEnabled: value })} />
+        <SettingCard title="悬浮小手机" hint="开启后剧情正文右侧出现可拖动手机悬浮球，小手机窗口支持 80%–100% 缩放与自由拖动">
+          <ToggleRow title="启用悬浮小手机" detail="打开窄版小手机，显示与当前角色的线上聊天记录" checked={Boolean(normalized.floatingPhoneEnabled)} onChange={(value) => patchSettings({ floatingPhoneEnabled: value })} />
           <ToggleRow title="聊天记录衔接剧情上下文" detail="生成剧情时带入小手机最近的线上消息" checked={Boolean(normalized.floatingPhoneInContext)} onChange={(value) => patchSettings({ floatingPhoneInContext: value })} />
+          {normalized.floatingPhoneEnabled ? (
+            <label className="story-auto-reading-speed">
+              <span><strong>小手机窗口缩放</strong><small>{Math.min(100, Math.max(80, normalized.floatingPhoneScale ?? 100))}%</small></span>
+              <input
+                type="range"
+                min={80}
+                max={100}
+                step={5}
+                value={Math.min(100, Math.max(80, normalized.floatingPhoneScale ?? 100))}
+                onChange={(event) => patchSettings({ floatingPhoneScale: Number(event.target.value) })}
+              />
+              <div><small>80%</small><small>90%</small><small>100%</small></div>
+            </label>
+          ) : null}
         </SettingCard>
 
         <SettingCard title="标签与高级设置">

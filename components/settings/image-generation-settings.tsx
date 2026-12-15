@@ -12,6 +12,7 @@ import {
 import { loadCharacters } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
 import { getChatImageFromIndexedDB, saveChatImageToIndexedDB } from "@/lib/chat-asset-storage";
+import { DEFAULT_FACE_CROP, normalizeFaceCrop, type FaceCropRect } from "@/lib/face-crop";
 import { fileToUserAvatarDataUrl } from "@/lib/user-avatar-image";
 import {
     fetchImageGenerationModels,
@@ -73,7 +74,7 @@ export function ImageGenerationSettings() {
     const [userReferencePreview, setUserReferencePreview] = useState<string | null>(null);
     const [selectedCharacterId, setSelectedCharacterId] = useState<string | null>(null);
     const [cropCharacterId, setCropCharacterId] = useState<string | null>(null);
-    const [cropDraft, setCropDraft] = useState({ x: 0.27, y: 0.12, size: 0.46 });
+    const [cropDraft, setCropDraft] = useState<FaceCropRect>(DEFAULT_FACE_CROP);
     const [cropViewport, setCropViewport] = useState({ width: 0, height: 0 });
     const cropContainerRef = useRef<HTMLDivElement | null>(null);
     const cropDragRef = useRef<{ pointerId: number; startX: number; startY: number; cropX: number; cropY: number } | null>(null);
@@ -382,7 +383,7 @@ export function ImageGenerationSettings() {
     const uploadReference = async (characterId: string, file: File) => {
         const assetId = await saveChatImageToIndexedDB(file);
         const current = settings.characterReferences?.[characterId];
-        const faceCrop = current?.faceCrop || { x: 0.27, y: 0.12, size: 0.46 };
+        const faceCrop = normalizeFaceCrop(current?.faceCrop);
         persist({
             ...settings,
             characterReferences: {
@@ -419,7 +420,7 @@ export function ImageGenerationSettings() {
     };
 
     const openFaceCrop = (characterId: string) => {
-        const crop = settings.characterReferences?.[characterId]?.faceCrop || { x: 0.27, y: 0.12, size: 0.46 };
+        const crop = normalizeFaceCrop(settings.characterReferences?.[characterId]?.faceCrop);
         setCropDraft(crop);
         setCropViewport({ width: 0, height: 0 });
         setCropCharacterId(characterId);
@@ -445,10 +446,9 @@ export function ImageGenerationSettings() {
     const handleCropPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
         const drag = cropDragRef.current;
         if (!drag || drag.pointerId !== event.pointerId || !cropViewport.width || !cropViewport.height) return;
-        const side = cropDraft.size * Math.min(cropViewport.width, cropViewport.height);
-        const maxX = Math.max(0, 1 - side / cropViewport.width);
-        const maxY = Math.max(0, 1 - side / cropViewport.height);
-        setCropDraft(current => ({
+        const maxX = Math.max(0, 1 - cropDraft.width);
+        const maxY = Math.max(0, 1 - cropDraft.height);
+        setCropDraft(current => normalizeFaceCrop({
             ...current,
             x: Math.max(0, Math.min(maxX, drag.cropX + (event.clientX - drag.startX) / cropViewport.width)),
             y: Math.max(0, Math.min(maxY, drag.cropY + (event.clientY - drag.startY) / cropViewport.height)),
@@ -1248,8 +1248,8 @@ export function ImageGenerationSettings() {
                                     style={{
                                         left: cropDraft.x * cropViewport.width,
                                         top: cropDraft.y * cropViewport.height,
-                                        width: cropDraft.size * Math.min(cropViewport.width, cropViewport.height),
-                                        height: cropDraft.size * Math.min(cropViewport.width, cropViewport.height),
+                                        width: cropDraft.width * cropViewport.width,
+                                        height: cropDraft.height * cropViewport.height,
                                     }}
                                     onPointerDown={handleCropPointerDown}
                                     onPointerMove={handleCropPointerMove}
@@ -1260,17 +1260,32 @@ export function ImageGenerationSettings() {
                                 </button>
                             )}
                         </div>
-                        <label className="flex items-center gap-3 menu-desc">
-                            选区大小
-                            <input
-                                type="range"
-                                min="18"
-                                max="80"
-                                value={Math.round(cropDraft.size * 100)}
-                                onChange={(event) => setCropDraft(current => ({ ...current, size: Number(event.target.value) / 100 }))}
-                                className="flex-1"
-                            />
-                        </label>
+                        <div className="flex flex-col gap-2">
+                            <label className="flex items-center gap-3 menu-desc">
+                                <span className="w-16 shrink-0">选区宽度</span>
+                                <input
+                                    type="range"
+                                    min="18"
+                                    max="95"
+                                    value={Math.round(cropDraft.width * 100)}
+                                    onChange={(event) => setCropDraft(current => normalizeFaceCrop({ ...current, width: Number(event.target.value) / 100 }))}
+                                    className="flex-1"
+                                />
+                                <span className="w-9 text-right tabular-nums">{Math.round(cropDraft.width * 100)}%</span>
+                            </label>
+                            <label className="flex items-center gap-3 menu-desc">
+                                <span className="w-16 shrink-0">选区高度</span>
+                                <input
+                                    type="range"
+                                    min="18"
+                                    max="95"
+                                    value={Math.round(cropDraft.height * 100)}
+                                    onChange={(event) => setCropDraft(current => normalizeFaceCrop({ ...current, height: Number(event.target.value) / 100 }))}
+                                    className="flex-1"
+                                />
+                                <span className="w-9 text-right tabular-nums">{Math.round(cropDraft.height * 100)}%</span>
+                            </label>
+                        </div>
                     </div>
                 </ContentDialog>
             )}

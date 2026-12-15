@@ -63,6 +63,7 @@ import {
   type MediaMaintenanceState,
 } from "@/lib/media-maintenance";
 import { clearStorageCategory, scanStorageSpace, type StorageCategoryId, type StorageCategoryStat } from "@/lib/storage-space";
+import { ImageBackupPanel } from "./image-backup-panel";
 import { isAndroidBrowser, isIOSBrowser } from "@/lib/download-utils";
 import type { BackupManifest, DataModuleId, DataSnapshot, ImportResult, ModuleStats } from "@/lib/data-management/types";
 
@@ -792,6 +793,8 @@ export function DataManagement({ onNotice }: DataManagementProps) {
           ))}
         </div>
       </div>
+
+      <ImageBackupPanel onNotice={notify} />
 
       <div className="data-section">
         <DataSectionTitle>Export & Import</DataSectionTitle>

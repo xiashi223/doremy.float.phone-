@@ -3,7 +3,12 @@ import { jsonrepair } from "jsonrepair";
 import { loadCharacters } from "./character-storage";
 import type { Character } from "./character-types";
 import type { UserIdentity } from "@/components/settings/user-identity";
-import { previewMessagesForApi, sendLLMRequest, ChatEngineError } from "./chat-engine";
+import { previewMessagesForApi, sendLLMRequest, sendLLMStreamRequest, ChatEngineError } from "./chat-engine";
+import {
+  buildGuestRecentMemorySnippet,
+  INTERVIEW_PER_CHARACTER_IDENTITY_ID,
+  loadInterviewRuntimeOptions,
+} from "./interview-magazine-recent-memory";
 import { assemblePromptPayload, type LLMMessage } from "./llm-prompt-assembler";
 import { MacroEngine } from "./macro-engine";
 import { normalizeUserNameToMacro } from "./user-macro";
@@ -33,6 +38,10 @@ import {
 type InterviewGuestContext = {
   character: Character;
   characterSnapshot: InterviewCharacterSnapshot;
+  userIdentity: UserIdentity | null;
+  userSnapshot: InterviewUserSnapshot | null;
+  userName: string;
+  recentMemoryText: string;
   worldBooks: WorldBookConfig[];
   worldBookSnapshot: InterviewWorldBookSnapshot[];
   apiConfig: ApiConfig;
@@ -48,6 +57,8 @@ type InterviewContext = {
   userIdentity: UserIdentity | null;
   userSnapshot: InterviewUserSnapshot | null;
   userName: string;
+  multiIdentityMode: boolean;
+  includeRecentMemory: boolean;
   guestNames: string[];
   guestListText: string;
   worldBooks: WorldBookConfig[];
@@ -252,9 +263,18 @@ export function loadInterviewContext(characterId: string): InterviewContext {
   return loadInterviewContextForGuests([characterId]);
 }
 
-export function loadInterviewContextForGuests(characterIds: string[], userIdentityId?: string): InterviewContext {
+export function loadInterviewContextForGuests(
+  characterIds: string[],
+  userIdentityId?: string,
+  options?: { includeRecentMemory?: boolean },
+): InterviewContext {
   const ids = normalizeCharacterIds(characterIds);
   if (ids.length === 0) throw new ChatEngineError("请选择至少一位有效角色。");
+  const runtimeOpts = loadInterviewRuntimeOptions();
+  const includeRecentMemory = options?.includeRecentMemory ?? runtimeOpts.includeRecentMemory;
+  const multiIdentityMode = userIdentityId === INTERVIEW_PER_CHARACTER_IDENTITY_ID;
+  const sharedIdentity = multiIdentityMode ? null : resolveInterviewUserIdentity(ids, userIdentityId);
+
   const allCharacters = loadCharacters();
   const bindings = loadBindingConfig();
   const presets = loadPresets();
@@ -284,9 +304,20 @@ export function loadInterviewContextForGuests(characterIds: string[], userIdenti
       .map((regexId) => allRegexes.find((group) => group.id === regexId))
       .filter(Boolean) as RegexConfig[];
 
+    const guestIdentity = multiIdentityMode
+      ? (resolveUserIdentity(id, INTERVIEW_MAGAZINE_APP_ID) ?? resolveUserIdentity(id) ?? resolveInterviewUserIdentity([id]))
+      : sharedIdentity;
+    const guestUserSnapshot = snapshotUserIdentity(guestIdentity);
+    const guestUserName = guestUserSnapshot?.name || "用户";
+    const recentMemoryText = buildGuestRecentMemorySnippet(id, character.name, guestUserName, includeRecentMemory);
+
     return {
       character,
       characterSnapshot: snapshotCharacter(character),
+      userIdentity: guestIdentity,
+      userSnapshot: guestUserSnapshot,
+      userName: guestUserName,
+      recentMemoryText,
       worldBooks,
       worldBookSnapshot: snapshotWorldBooks(worldBooks),
       apiConfig,
@@ -296,8 +327,8 @@ export function loadInterviewContextForGuests(characterIds: string[], userIdenti
   });
 
   const primaryGuest = guests[0];
-  const userIdentity = resolveInterviewUserIdentity(ids, userIdentityId);
-  const userSnapshot = snapshotUserIdentity(userIdentity);
+  const uniqueUserNames = Array.from(new Set(guests.map((g) => g.userName).filter(Boolean)));
+  const combinedUserName = uniqueUserNames.length > 1 ? uniqueUserNames.join(" / ") : (primaryGuest.userName || "用户");
   const guestNames = guests.map((guest) => guest.character.name);
   const guestSnapshots = guests.map((guest) => ({
     characterId: guest.character.id,
@@ -311,9 +342,11 @@ export function loadInterviewContextForGuests(characterIds: string[], userIdenti
     primaryGuest,
     character: primaryGuest.character,
     characterSnapshot: primaryGuest.characterSnapshot,
-    userIdentity,
-    userSnapshot,
-    userName: userSnapshot?.name || "用户",
+    userIdentity: primaryGuest.userIdentity,
+    userSnapshot: primaryGuest.userSnapshot,
+    userName: combinedUserName,
+    multiIdentityMode,
+    includeRecentMemory,
     guestNames,
     guestListText: joinChineseNames(guestNames),
     worldBooks: primaryGuest.worldBooks,
@@ -397,8 +430,23 @@ function buildHostBriefing(params: {
     "</guest_background>",
     "",
     "<user_profile>",
-    formatUserSnapshot(context.userSnapshot),
+    context.multiIdentityMode && context.guests.length > 1
+      ? context.guests
+          .map((guest) => `【与 ${guest.character.name} 绑定的共同受访者身份】\n${formatUserSnapshot(guest.userSnapshot)}`)
+          .join("\n\n")
+      : formatUserSnapshot(context.userSnapshot),
     "</user_profile>",
+    ...(context.includeRecentMemory && context.guests.some((guest) => Boolean(guest.recentMemoryText))
+      ? [
+          "",
+          "<recent_memory>",
+          context.guests
+            .filter((guest) => Boolean(guest.recentMemoryText))
+            .map((guest) => `【${guest.character.name} 与 ${guest.userName} 的最近记忆】\n${guest.recentMemoryText}`)
+            .join("\n\n"),
+          "</recent_memory>",
+        ]
+      : []),
     "",
     "<transcript>",
     formatInterviewTranscript(transcript, context.character.name, context.userName, getCharacterNameMap(context)),
@@ -543,14 +591,24 @@ export async function generateCharacterInterviewAnswer(params: {
   transcript: InterviewMessage[];
   round: number;
   lastUserAnswer?: string;
+  includeRecentMemory?: boolean;
+  onStreamDelta?: (partialText: string) => void;
 }): Promise<string> {
-  const context = loadInterviewContextForGuests(normalizeCharacterIds(params.characterIds), params.userIdentityId);
+  const context = loadInterviewContextForGuests(
+    normalizeCharacterIds(params.characterIds),
+    params.userIdentityId,
+    { includeRecentMemory: params.includeRecentMemory },
+  );
   const guest = findGuestContext(context, params.characterId);
-  const transcript = formatInterviewTranscript(params.transcript, guest.character.name, context.userName, getCharacterNameMap(context));
+  const transcript = formatInterviewTranscript(params.transcript, guest.character.name, guest.userName, getCharacterNameMap(context));
   const characterAnswerHistory = params.transcript
     .filter((message) => message.role === "character" && (!message.speakerCharacterId || message.speakerCharacterId === guest.character.id))
     .map((message) => message.content)
     .join("\n\n");
+
+  const transcriptWithRecentMemory = guest.recentMemoryText
+    ? `【你与 ${guest.userName} 最近发生的事（供采访自然呼应，勿生硬背诵）】\n${guest.recentMemoryText}\n\n【本期现场采访实录】\n${transcript}`
+    : transcript;
 
   const llmMessages = assemblePromptPayload({
     character: guest.character,
@@ -558,10 +616,10 @@ export async function generateCharacterInterviewAnswer(params: {
     preset: guest.preset,
     worldBooks: guest.worldBooks,
     regexes: guest.regexes,
-    userIdentity: context.userIdentity,
+    userIdentity: guest.userIdentity,
     appId: INTERVIEW_MAGAZINE_APP_ID,
     appTags: ["interview_magazine", "answer"],
-    worldBookActivationContext: `${params.theme}\n${params.question}\n${transcript}`,
+    worldBookActivationContext: `${params.theme}\n${params.question}\n${transcriptWithRecentMemory}`,
     interviewTheme: params.theme,
     interviewHostName: INTERVIEW_MAGAZINE_HOST_NAME,
     interviewGuests: context.guestListText,
@@ -569,23 +627,83 @@ export async function generateCharacterInterviewAnswer(params: {
     interviewCurrentGuest: guest.character.name,
     interviewOtherGuests: getOtherGuestNames(context, guest.character.id),
     interviewQuestion: params.question,
-    interviewTranscript: transcript,
+    interviewTranscript: transcriptWithRecentMemory,
     interviewPhase: "嘉宾回答主持人问题",
     interviewRound: String(params.round),
     interviewUserAnswer: params.lastUserAnswer || "",
     interviewCharacterAnswerHistory: characterAnswerHistory,
   });
 
-  const raw = await sendLLMRequest(
-    guest.apiConfig,
-    guest.preset,
-    llmMessages,
-    guest.regexes,
-    { characterName: guest.character.name, userName: context.userName },
-    { appId: INTERVIEW_MAGAZINE_APP_ID, appTags: ["interview_magazine", "answer"] },
-  );
+  const raw = params.onStreamDelta
+    ? await sendLLMStreamRequest(
+        guest.apiConfig,
+        guest.preset,
+        llmMessages,
+        guest.regexes,
+        { characterName: guest.character.name, userName: guest.userName },
+        (partial) => params.onStreamDelta?.(cleanText(partial, 1000)),
+        { appId: INTERVIEW_MAGAZINE_APP_ID, appTags: ["interview_magazine", "answer"] },
+      )
+    : await sendLLMRequest(
+        guest.apiConfig,
+        guest.preset,
+        llmMessages,
+        guest.regexes,
+        { characterName: guest.character.name, userName: guest.userName },
+        { appId: INTERVIEW_MAGAZINE_APP_ID, appTags: ["interview_magazine", "answer"] },
+      );
 
   return cleanText(raw, 1000) || "（沉默了一会儿）这个问题，我需要从一个很小的地方说起。";
+}
+
+export async function generateParallelCharacterInterviewAnswers(params: {
+  theme: string;
+  characterIds: string[];
+  primaryTargetCharacterId: string;
+  userIdentityId?: string;
+  question: string;
+  transcript: InterviewMessage[];
+  round: number;
+  lastUserAnswer?: string;
+  includeRecentMemory?: boolean;
+  onStreamGuestDelta?: (characterId: string, characterName: string, partialText: string) => void;
+}): Promise<Array<{ characterId: string; characterName: string; answer: string }>> {
+  const ids = normalizeCharacterIds(params.characterIds);
+  const orderedIds = [
+    params.primaryTargetCharacterId,
+    ...ids.filter((id) => id !== params.primaryTargetCharacterId),
+  ].filter((id) => ids.includes(id));
+  const context = loadInterviewContextForGuests(orderedIds, params.userIdentityId, {
+    includeRecentMemory: params.includeRecentMemory,
+  });
+
+  const tasks = orderedIds.map(async (charId, idx) => {
+    const guest = findGuestContext(context, charId);
+    const targetedQuestion = idx === 0
+      ? params.question
+      : `${params.question}（主持人刚刚先点名问了 ${context.guests[0]?.character.name}，作为同场受访嘉宾，也请你结合自己的视角或感受谈谈你的回答）`;
+    const answer = await generateCharacterInterviewAnswer({
+      theme: params.theme,
+      characterIds: orderedIds,
+      characterId: charId,
+      userIdentityId: params.userIdentityId,
+      question: targetedQuestion,
+      transcript: params.transcript,
+      round: params.round,
+      lastUserAnswer: params.lastUserAnswer,
+      includeRecentMemory: params.includeRecentMemory,
+      onStreamDelta: params.onStreamGuestDelta
+        ? (partial) => params.onStreamGuestDelta?.(charId, guest.character.name, partial)
+        : undefined,
+    });
+    return {
+      characterId: charId,
+      characterName: guest.character.name,
+      answer,
+    };
+  });
+
+  return Promise.all(tasks);
 }
 
 export async function previewInterviewMagazinePromptPayload(params: {

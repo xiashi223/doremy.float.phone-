@@ -1506,6 +1506,34 @@
   background: var(--c-calendar-surface-2);
 }
 
+/* ── 中国法定节假日与调休角标（休 / 班） ── */
+.calendar-month-cell,
+.calendar-strip-cell {
+  position: relative;
+}
+.calendar-china-badge {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 2px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  background: rgba(16, 185, 129, 0.16);
+  color: #059669;
+  pointer-events: none;
+}
+.calendar-china-badge[data-work="true"] {
+  background: rgba(244, 63, 94, 0.14);
+  color: #e11d48;
+}
+
 /* ── 动效降级 ── */
 @media (prefers-reduced-motion: reduce) {
   .calendar-icon-btn:active,

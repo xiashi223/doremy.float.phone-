@@ -1,8 +1,9 @@
 "use client";
 
 import { Component, useState, useEffect, useCallback, useMemo, type CSSProperties, type ReactNode } from "react";
-import { Trash2, Zap, Clock, Users, Archive, AlertCircle, Search, Brain, FileText, MoreHorizontal, Plus, Edit3, X, Check, ChevronRight, Filter, type LucideIcon } from "lucide-react";
+import { Trash2, Zap, Clock, Users, Archive, AlertCircle, Search, Brain, FileText, MoreHorizontal, Plus, Edit3, X, Check, ChevronRight, Filter, Wrench, type LucideIcon } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/modal";
+import { MemoryRepairDialog } from "./memory-repair-dialog";
 import { getMemoryEventSourceTag, MEMORY_SOURCE_TAG_ORDER, MemoryTimeline } from "./memory-timeline";
 import { Toggle } from "@/components/ui/form";
 import { loadCharacters } from "@/lib/character-storage";
@@ -237,6 +238,7 @@ export function MemoryBankPage({
     const [rebuildingCore, setRebuildingCore] = useState(false);
     const [editingPrompt, setEditingPrompt] = useState<string | null>(null);
     const [editingCorePrompt, setEditingCorePrompt] = useState<string | null>(null);
+    const [repairDialogOpen, setRepairDialogOpen] = useState(false);
     const [confirmDeleteEntryId, setConfirmDeleteEntryId] = useState<string | null>(null);
     const [confirmClearAll, setConfirmClearAll] = useState(false);
     const [pickedCharId, setPickedCharId] = useState<string | null>(null);
@@ -1282,6 +1284,29 @@ export function MemoryBankPage({
                         )}
                     </div>
                 </div>
+
+                <p className="menu-group-desc mx-2">数据维护</p>
+                <div className="menu-group">
+                    <button type="button" className="menu-item w-full text-left" onClick={() => setRepairDialogOpen(true)}>
+                        <MemorySettingsIcon icon={Wrench} color={BINDING_ACCENTS.memory} />
+                        <div className="menu-label-group">
+                            <span className="menu-label">记忆库体检与修复</span>
+                            <span className="menu-desc">扫描并清理已删角色残留、重复条目、损坏记录与卡死的总结进度</span>
+                        </div>
+                        <span className="menu-right">
+                            <ChevronRight size={18} className="text-stone-400" />
+                        </span>
+                    </button>
+                </div>
+                {repairDialogOpen && (
+                    <MemoryRepairDialog
+                        onClose={() => setRepairDialogOpen(false)}
+                        onRepaired={(msg) => {
+                            onNotice?.(msg);
+                            void loadCharacterList();
+                        }}
+                    />
+                )}
 
                 <p className="menu-group-desc mx-2">核心记忆提示词</p>
                 <div className="menu-group">

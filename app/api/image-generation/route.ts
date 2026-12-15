@@ -375,8 +375,20 @@ async function runImageGeneration(input: ImageGenerationRequest): Promise<{ stat
     }
 
     if (extracted.kind === "url") {
-      const downloaded = await fetchImageUrl(extracted.url);
-      return { status: 200, body: { ...downloaded, revisedPrompt: extracted.revisedPrompt } };
+      try {
+        const downloaded = await fetchImageUrl(extracted.url);
+        return { status: 200, body: { ...downloaded, revisedPrompt: extracted.revisedPrompt } };
+      } catch (downloadErr) {
+        const downloadMsg = downloadErr instanceof Error ? downloadErr.message : String(downloadErr);
+        return {
+          status: 200,
+          body: {
+            recoveredUrl: extracted.url,
+            revisedPrompt: extracted.revisedPrompt,
+            downloadError: downloadMsg,
+          },
+        };
+      }
     }
 
     return {
