@@ -152,6 +152,18 @@ export function saveCharacterWorldGroups(groups: CharacterWorldGroup[]): void {
     dispatchUpdated();
 }
 
+/** 按给定顺序重排世界卷宗 */
+export function reorderCharacterWorldGroups(orderedIds: string[]): void {
+    const groups = loadCharacterWorldGroups();
+    const rank = new Map(orderedIds.map((id, idx) => [id, idx]));
+    const sorted = [...groups].sort((a, b) => {
+        const ra = rank.has(a.id) ? rank.get(a.id)! : orderedIds.length + groups.indexOf(a);
+        const rb = rank.has(b.id) ? rank.get(b.id)! : orderedIds.length + groups.indexOf(b);
+        return ra - rb;
+    });
+    saveCharacterWorldGroups(sorted);
+}
+
 export function createCharacterWorldGroup(name: string): CharacterWorldGroup {
     const groups = loadCharacterWorldGroups();
     const now = new Date().toISOString();

@@ -8,6 +8,10 @@ export const ICON_LAYOUT_STORAGE_KEY = "ai_phone_icon_layout_v2";
 export const ICON_LAYOUT_STORAGE_KEY_V1 = "ai_phone_icon_layout_v1";
 export const DOCK_LAYOUT_STORAGE_KEY = "ai_phone_dock_layout_v1";
 export const DESKTOP_FOLDERS_STORAGE_KEY = "ai_phone_desktop_folders_v1";
+export const HIDDEN_DESKTOP_ICONS_STORAGE_KEY = "ai_phone_hidden_desktop_icons_v1";
+
+/** 不可从桌面隐藏的系统核心图标（防止设置被藏掉后无法管理） */
+export const UNREMOVABLE_DESKTOP_ICON_IDS = new Set<DesktopIconId>(["settings"]);
 
 /** Max icons the dock can hold. Dragging a page icon in is rejected once full. */
 export const DOCK_MAX = 4;
@@ -16,6 +20,7 @@ registerKvMigration(ICON_LAYOUT_STORAGE_KEY);
 registerKvMigration(ICON_LAYOUT_STORAGE_KEY_V1);
 registerKvMigration(DOCK_LAYOUT_STORAGE_KEY);
 registerKvMigration(DESKTOP_FOLDERS_STORAGE_KEY);
+registerKvMigration(HIDDEN_DESKTOP_ICONS_STORAGE_KEY);
 
 export type DesktopPageKey = `page${number}`;
 
@@ -341,4 +346,32 @@ export function writeDockLayout(dock: DesktopIconId[]): DesktopIconId[] {
   const normalized = normalizeDock(dock);
   kvSet(DOCK_LAYOUT_STORAGE_KEY, JSON.stringify(normalized));
   return normalized;
+}
+
+/** 读取用户手动隐藏的桌面内置图标集合（settings 永不隐藏） */
+export function loadHiddenDesktopIcons(): Set<DesktopIconId> {
+  const raw = kvGet(HIDDEN_DESKTOP_ICONS_STORAGE_KEY);
+  if (!raw) return new Set();
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return new Set();
+    const out = new Set<DesktopIconId>();
+    for (const item of parsed) {
+      if (typeof item === "string" && !UNREMOVABLE_DESKTOP_ICON_IDS.has(item as DesktopIconId)) {
+        out.add(item as DesktopIconId);
+      }
+    }
+    return out;
+  } catch {
+    return new Set();
+  }
+}
+
+export function writeHiddenDesktopIcons(hidden: Iterable<DesktopIconId>): Set<DesktopIconId> {
+  const out = new Set<DesktopIconId>();
+  for (const id of hidden) {
+    if (!UNREMOVABLE_DESKTOP_ICON_IDS.has(id)) out.add(id);
+  }
+  kvSet(HIDDEN_DESKTOP_ICONS_STORAGE_KEY, JSON.stringify([...out]));
+  return out;
 }

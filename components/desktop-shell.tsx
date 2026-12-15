@@ -149,6 +149,9 @@ import {
   writeDockLayout,
   loadDesktopFolders,
   writeDesktopFolders,
+  loadHiddenDesktopIcons,
+  writeHiddenDesktopIcons,
+  UNREMOVABLE_DESKTOP_ICON_IDS,
   DOCK_LAYOUT_STORAGE_KEY,
   DOCK_MAX,
   type DesktopFolderMap,
@@ -494,6 +497,7 @@ function migrateNewLifestyleAppsToPageFour(
   widgets: WidgetInstance[],
   dock: DesktopIconId[],
   folders: DesktopFolderMap,
+  hiddenIds: Set<DesktopIconId> = new Set(),
 ): DesktopLayout {
   if (kvGet(NEW_LIFESTYLE_APPS_PAGE_MIGRATION_KEY) === "1") return layout;
   const movedIds = new Set<DesktopIconId>(["life", "archive", "photowall", "watchtogether"]);
@@ -506,7 +510,7 @@ function migrateNewLifestyleAppsToPageFour(
   const widgetOcc = buildWidgetOccupancy(widgets.filter(widget => widget.page === 4));
   const usedCells = new Set((next.page4 ?? []).map(icon => `${icon.row},${icon.col}`));
   for (const id of ["life", "archive", "photowall", "watchtogether"] as const) {
-    if (dock.includes(id) || folderMembers.has(id)) continue;
+    if (dock.includes(id) || folderMembers.has(id) || hiddenIds.has(id)) continue;
     const desired = id === "life" ? { row: 3, col: 2 }
       : id === "archive" ? { row: 3, col: 3 }
       : id === "photowall" ? { row: 4, col: 2 }
@@ -531,12 +535,13 @@ function migrateHeartcraftIcon(
   widgets: WidgetInstance[],
   dock: DesktopIconId[],
   folders: DesktopFolderMap,
+  hiddenIds: Set<DesktopIconId> = new Set(),
 ): DesktopLayout {
   if (kvGet(HEARTCRAFT_ICON_MIGRATION_KEY) === "1") return layout;
   const folderMembers = new Set(Object.values(folders).flatMap(folder => folder.icons));
   const already = getDesktopPageKeysForState(layout, widgets)
     .some(pageKey => (layout[pageKey] ?? []).some(icon => icon.id === "heartcraft"));
-  if (already || dock.includes("heartcraft") || folderMembers.has("heartcraft")) {
+  if (already || dock.includes("heartcraft") || folderMembers.has("heartcraft") || hiddenIds.has("heartcraft")) {
     kvSet(HEARTCRAFT_ICON_MIGRATION_KEY, "1");
     return layout;
   }
@@ -558,12 +563,13 @@ function migrateFocusCompanionIcon(
   widgets: WidgetInstance[],
   dock: DesktopIconId[],
   folders: DesktopFolderMap,
+  hiddenIds: Set<DesktopIconId> = new Set(),
 ): DesktopLayout {
   if (kvGet(FOCUS_COMPANION_ICON_MIGRATION_KEY) === "1") return layout;
   const folderMembers = new Set(Object.values(folders).flatMap(folder => folder.icons));
   const already = getDesktopPageKeysForState(layout, widgets)
     .some(pageKey => (layout[pageKey] ?? []).some(icon => icon.id === "focuscompanion"));
-  if (already || dock.includes("focuscompanion") || folderMembers.has("focuscompanion")) {
+  if (already || dock.includes("focuscompanion") || folderMembers.has("focuscompanion") || hiddenIds.has("focuscompanion")) {
     kvSet(FOCUS_COMPANION_ICON_MIGRATION_KEY, "1");
     return layout;
   }
@@ -580,11 +586,11 @@ function migrateFocusCompanionIcon(
 }
 
 const MEMO_ICON_MIGRATION_KEY = "ai_phone_memo_archive_icon_v1";
-function migrateMemoArchiveIcon(layout: DesktopLayout, widgets: WidgetInstance[], dock: DesktopIconId[], folders: DesktopFolderMap): DesktopLayout {
+function migrateMemoArchiveIcon(layout: DesktopLayout, widgets: WidgetInstance[], dock: DesktopIconId[], folders: DesktopFolderMap, hiddenIds: Set<DesktopIconId> = new Set()): DesktopLayout {
   if (kvGet(MEMO_ICON_MIGRATION_KEY) === "1") return layout;
   const folderMembers = new Set(Object.values(folders).flatMap(folder => folder.icons));
   const already = getDesktopPageKeysForState(layout, widgets).some(pageKey => (layout[pageKey] ?? []).some(icon => icon.id === "memo"));
-  if (already || dock.includes("memo") || folderMembers.has("memo")) { kvSet(MEMO_ICON_MIGRATION_KEY, "1"); return layout; }
+  if (already || dock.includes("memo") || folderMembers.has("memo") || hiddenIds.has("memo")) { kvSet(MEMO_ICON_MIGRATION_KEY, "1"); return layout; }
   const next = cloneDesktopLayout(layout, widgets);
   ensureDesktopPage(next, "page4" as DesktopPageKey);
   const occupied = buildWidgetOccupancy(widgets.filter(widget => widget.page === 4));
@@ -703,8 +709,27 @@ function migratePageV1(raw: unknown, defaults: IconId[], pageWidgets: WidgetInst
   return result;
 }
 
-function normalizeLayout(raw: unknown, widgets: WidgetInstance[], dockIds: Set<DesktopIconId> = new Set(), folders: DesktopFolderMap = {}): DesktopLayout {
-  if (!raw || typeof raw !== "object") return createDefaultDesktopIconLayout(widgets);
+function stripHiddenIconsFromLayout(
+  layout: DesktopLayout,
+  widgets: WidgetInstance[],
+  hiddenIds: Set<DesktopIconId>,
+): DesktopLayout {
+  if (hiddenIds.size === 0) return layout;
+  const next = cloneDesktopLayout(layout, widgets);
+  let changed = false;
+  for (const pageKey of getDesktopPageKeysForState(next, widgets)) {
+    const before = next[pageKey] ?? [];
+    const after = before.filter(ic => !hiddenIds.has(ic.id));
+    if (after.length !== before.length) {
+      next[pageKey] = after;
+      changed = true;
+    }
+  }
+  return changed ? trimEmptyTrailingPages(next, widgets) : layout;
+}
+
+function normalizeLayout(raw: unknown, widgets: WidgetInstance[], dockIds: Set<DesktopIconId> = new Set(), folders: DesktopFolderMap = {}, hiddenIds: Set<DesktopIconId> = new Set()): DesktopLayout {
+  if (!raw || typeof raw !== "object") return stripHiddenIconsFromLayout(createDefaultDesktopIconLayout(widgets), widgets, hiddenIds);
   const candidate = raw as Record<string, unknown>;
   const folderIds = new Set(Object.keys(folders));
   const maxPage = Math.max(
@@ -715,13 +740,13 @@ function normalizeLayout(raw: unknown, widgets: WidgetInstance[], dockIds: Set<D
   const layout = {} as DesktopLayout;
   for (let page = 1; page <= maxPage; page += 1) {
     const pageKey = getDesktopPageKey(page);
-    // Icons that live in the dock must never also appear on a page.
+    // Icons that live in the dock or were hidden by the user must never appear on a page.
     layout[pageKey] = normalizePageV2(candidate[pageKey], widgets.filter(w => w.page === page), folderIds)
-      .filter((ic) => !dockIds.has(ic.id));
+      .filter((ic) => !dockIds.has(ic.id) && !hiddenIds.has(ic.id));
   }
 
   // Ensure all default icons exist somewhere across desktop pages (but not ones
-  // the user has moved into the dock). DOCK_DEFAULT 也纳入兜底：若某默认 dock
+  // the user has moved into the dock or explicitly hidden). DOCK_DEFAULT 也纳入兜底：若某默认 dock
   // 图标（如设置）既不在任何页面也不在 dock（如恢复默认/导入主题后 dock 未含它），
   // 就近放回页面，防止图标彻底丢失。
   // 「已放置」包括藏在文件夹里的图标，否则重启后文件夹成员会被兜底复制一份铺回桌面。
@@ -735,7 +760,7 @@ function normalizeLayout(raw: unknown, widgets: WidgetInstance[], dockIds: Set<D
   const allDefaults = [...PAGE_1_DEFAULT, ...PAGE_2_DEFAULT, ...PAGE_3_DEFAULT, ...PAGE_4_DEFAULT, ...DOCK_DEFAULT];
 
   for (const id of allDefaults) {
-    if (allPlaced.has(id) || dockIds.has(id)) continue;
+    if (allPlaced.has(id) || dockIds.has(id) || hiddenIds.has(id)) continue;
     const primaryPage = PAGE_1_DEFAULT.includes(id) ? 1 : PAGE_2_DEFAULT.includes(id) ? 2 : PAGE_3_DEFAULT.includes(id) ? 3 : PAGE_4_DEFAULT.includes(id) ? 4 : 1;
     // placeIconOnAvailablePage 页满会顺延到下一页乃至新开一页——
     // 曾经这里只在现有页里找空格，页面被图标和组件占满时就静默放弃，
@@ -760,6 +785,7 @@ function sanitizeDesktopFolders(
   layout: DesktopLayout,
   dock: DesktopIconId[],
   widgets: WidgetInstance[],
+  hiddenIds: Set<DesktopIconId> = new Set(),
 ): { folders: DesktopFolderMap; layout: DesktopLayout; changed: boolean } {
   const placedOutside = new Set<DesktopIconId>([
     ...getDesktopIconLayoutItems(layout).map(ic => ic.id),
@@ -784,6 +810,7 @@ function sanitizeDesktopFolders(
   for (const [folderId, folder] of Object.entries(folders)) {
     const members = folder.icons.filter(id =>
       !placedOutside.has(id)
+      && !hiddenIds.has(id)
       && !isFolderIconId(id)
       && (id in ICONS || extraIconIds.has(id)));
     if (members.length !== folder.icons.length) changed = true;
@@ -1366,6 +1393,8 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   const [dock, setDock] = useState<DesktopIconId[]>(DOCK_DEFAULT);
   // 桌面文件夹：tile 在 layout 里占格子，这张表管名字和成员
   const [folders, setFolders] = useState<DesktopFolderMap>({});
+  // 用户手动隐藏的内置图标集合（settings 永不隐藏）
+  const [hiddenIcons, setHiddenIcons] = useState<Set<DesktopIconId>>(() => new Set());
   const [openFolderId, setOpenFolderId] = useState<string | null>(null);
   const [folderPageIndex, setFolderPageIndex] = useState(0);
   // 拖拽悬停到某图标中心足够久 → 该图标高亮为“松手成组”目标
@@ -1528,7 +1557,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     return [...WIDGET_CATALOG, ...diyEntries];
   }, [diyTemplates]);
 
-  const [widgetPickerTab, setWidgetPickerTab] = useState<"standard" | "freestyle">("standard");
+  const [widgetPickerTab, setWidgetPickerTab] = useState<"standard" | "freestyle" | "hidden">("standard");
   const [showDesktopCustomizer, setShowDesktopCustomizer] = useState(false);
   const pageKeys = useMemo(() => getDesktopPageKeysForState(layout, widgets), [layout, widgets]);
   const pageCount = pageKeys.length;
@@ -1682,6 +1711,8 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   dockRef.current = dock;
   const foldersRef = useRef(folders);
   foldersRef.current = folders;
+  const hiddenIconsRef = useRef(hiddenIcons);
+  hiddenIconsRef.current = hiddenIcons;
 
   const activeIconSkins = useMemo(() => resolveActiveIconSkins(draftTheme), [draftTheme]);
   const themeAssetKey = useMemo(() => collectThemeAssetIds(draftTheme).sort().join("|"), [draftTheme]);
@@ -1817,20 +1848,25 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       // Reload widgets + layout after hydration
       const hydratedWidgets = loadWidgets();
       setWidgets(hydratedWidgets);
+      const hydratedHidden = loadHiddenDesktopIcons();
+      hiddenIconsRef.current = hydratedHidden;
+      setHiddenIcons(hydratedHidden);
       // Dock loads first so page normalization can keep the two disjoint.
-      const hydratedDock = loadDockLayout();
+      const rawHydratedDock = loadDockLayout();
+      const hydratedDock = rawHydratedDock.filter(id => !hydratedHidden.has(id));
+      if (hydratedDock.length !== rawHydratedDock.length) writeDockLayout(hydratedDock);
       setDock(hydratedDock);
       const dockIds = new Set<DesktopIconId>(hydratedDock);
       const hydratedFolders = loadDesktopFolders();
       const rawV2 = kvGet(ICON_LAYOUT_STORAGE_KEY);
       if (rawV2) {
         try {
-          const normalized = normalizeLayout(JSON.parse(rawV2), hydratedWidgets, dockIds, hydratedFolders);
-          const sane = sanitizeDesktopFolders(hydratedFolders, normalized, hydratedDock, hydratedWidgets);
-          const migratedLayout = migrateNewLifestyleAppsToPageFour(sane.layout, hydratedWidgets, hydratedDock, sane.folders);
-          const withHeartcraft = migrateHeartcraftIcon(migratedLayout, hydratedWidgets, hydratedDock, sane.folders);
-          const withFocus = migrateFocusCompanionIcon(withHeartcraft, hydratedWidgets, hydratedDock, sane.folders);
-          const withMemo = migrateMemoArchiveIcon(withFocus, hydratedWidgets, hydratedDock, sane.folders);
+          const normalized = normalizeLayout(JSON.parse(rawV2), hydratedWidgets, dockIds, hydratedFolders, hydratedHidden);
+          const sane = sanitizeDesktopFolders(hydratedFolders, normalized, hydratedDock, hydratedWidgets, hydratedHidden);
+          const migratedLayout = migrateNewLifestyleAppsToPageFour(sane.layout, hydratedWidgets, hydratedDock, sane.folders, hydratedHidden);
+          const withHeartcraft = migrateHeartcraftIcon(migratedLayout, hydratedWidgets, hydratedDock, sane.folders, hydratedHidden);
+          const withFocus = migrateFocusCompanionIcon(withHeartcraft, hydratedWidgets, hydratedDock, sane.folders, hydratedHidden);
+          const withMemo = migrateMemoArchiveIcon(withFocus, hydratedWidgets, hydratedDock, sane.folders, hydratedHidden);
           const withQuestionnaire = migrateQuestionnaireIcon(withMemo, hydratedWidgets, hydratedDock, sane.folders);
           setFolders(sane.folders);
           setLayout(withQuestionnaire);
@@ -1849,15 +1885,15 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
           const w1 = hydratedWidgets.filter(w => w.page === 1);
           const w2 = hydratedWidgets.filter(w => w.page === 2);
           setLayout({
-            page1: migratePageV1(parsed.page1, PAGE_1_DEFAULT, w1).filter(ic => !dockIds.has(ic.id)),
-            page2: migratePageV1(parsed.page2, PAGE_2_DEFAULT, w2).filter(ic => !dockIds.has(ic.id)),
+            page1: migratePageV1(parsed.page1, PAGE_1_DEFAULT, w1).filter(ic => !dockIds.has(ic.id) && !hydratedHidden.has(ic.id)),
+            page2: migratePageV1(parsed.page2, PAGE_2_DEFAULT, w2).filter(ic => !dockIds.has(ic.id) && !hydratedHidden.has(ic.id)),
           } as DesktopLayout);
           kvRemove(ICON_LAYOUT_STORAGE_KEY_V1);
           setDesktopReady(true);
           return;
         } catch {}
       }
-      setLayout(createDefaultDesktopIconLayout(hydratedWidgets));
+      setLayout(stripHiddenIconsFromLayout(createDefaultDesktopIconLayout(hydratedWidgets), hydratedWidgets, hydratedHidden));
       setDesktopReady(true);
     });
   }, []);
@@ -1875,10 +1911,11 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
         writeDockLayout(nextDock);
       }
       const dockIds = new Set<DesktopIconId>(nextDock);
+      const hiddenIds = hiddenIconsRef.current;
       setLayout(prev => {
-        const normalized = normalizeLayout(prev, widgetsRef.current, dockIds, foldersRef.current);
+        const normalized = normalizeLayout(prev, widgetsRef.current, dockIds, foldersRef.current, hiddenIds);
         // 成员被卸载的文件夹要摘人/解散（sanitize 内会连带调整布局）
-        const sane = sanitizeDesktopFolders(foldersRef.current, normalized, nextDock, widgetsRef.current);
+        const sane = sanitizeDesktopFolders(foldersRef.current, normalized, nextDock, widgetsRef.current, hiddenIds);
         if (sane.changed) {
           setFolders(sane.folders);
           writeDesktopFolders(sane.folders);
@@ -1909,9 +1946,10 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
         writeDockLayout(nextDock);
       }
       const dockIds = new Set<DesktopIconId>(nextDock);
+      const hiddenIds = hiddenIconsRef.current;
       setLayout(prev => {
-        const normalized = normalizeLayout(prev, widgetsRef.current, dockIds, foldersRef.current);
-        const sane = sanitizeDesktopFolders(foldersRef.current, normalized, nextDock, widgetsRef.current);
+        const normalized = normalizeLayout(prev, widgetsRef.current, dockIds, foldersRef.current, hiddenIds);
+        const sane = sanitizeDesktopFolders(foldersRef.current, normalized, nextDock, widgetsRef.current, hiddenIds);
         if (sane.changed) {
           setFolders(sane.folders);
           writeDesktopFolders(sane.folders);
@@ -3321,7 +3359,6 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     setEditMode(false);
     setShowDesktopCustomizer(false);
     setShowWidgetPicker(false);
-    setShowWidgetPicker(false);
     setDragItem(null);
     setDropTarget(null);
     editDragRef.current = null;
@@ -3332,6 +3369,82 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     kvSet(DOCK_LAYOUT_STORAGE_KEY, JSON.stringify(dockRef.current));
     writeDesktopFolders(foldersRef.current);
     saveWidgets(widgetsRef.current);
+  }
+
+  function hideDesktopIcon(iconId: DesktopIconId) {
+    if (!(iconId in ICONS) || UNREMOVABLE_DESKTOP_ICON_IDS.has(iconId)) return;
+    const nextHidden = writeHiddenDesktopIcons([...hiddenIconsRef.current, iconId]);
+    hiddenIconsRef.current = nextHidden;
+    setHiddenIcons(nextHidden);
+    const nextDock = dockRef.current.filter(id => id !== iconId);
+    if (nextDock.length !== dockRef.current.length) {
+      dockRef.current = nextDock;
+      setDock(nextDock);
+      writeDockLayout(nextDock);
+    }
+    const currentWidgets = widgetsRef.current;
+    const stripped = stripHiddenIconsFromLayout(layoutRef.current, currentWidgets, nextHidden);
+    const sane = sanitizeDesktopFolders(foldersRef.current, stripped, nextDock, currentWidgets, nextHidden);
+    if (sane.changed) {
+      foldersRef.current = sane.folders;
+      setFolders(sane.folders);
+      writeDesktopFolders(sane.folders);
+      setOpenFolderId(curr => (curr && !sane.folders[curr] ? null : curr));
+    }
+    layoutRef.current = sane.layout;
+    setLayout(sane.layout);
+    kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(sane.layout));
+    setNotice(`已隐藏「${ICONS[iconId as IconId].label}」，可在编辑模式「添加 → 已隐藏」恢复`);
+  }
+
+  function restoreHiddenIcon(iconId: DesktopIconId) {
+    if (!hiddenIconsRef.current.has(iconId)) return;
+    const nextSet = new Set(hiddenIconsRef.current);
+    nextSet.delete(iconId);
+    const persisted = writeHiddenDesktopIcons(nextSet);
+    hiddenIconsRef.current = persisted;
+    setHiddenIcons(persisted);
+    const currentWidgets = widgetsRef.current;
+    const nextLayout = cloneDesktopLayout(layoutRef.current, currentWidgets);
+    const alreadyPlaced = new Set<DesktopIconId>([
+      ...getDesktopIconLayoutItems(nextLayout).map(ic => ic.id),
+      ...dockRef.current,
+      ...Object.values(foldersRef.current).flatMap(f => f.icons),
+    ]);
+    if (!alreadyPlaced.has(iconId)) {
+      placeIconOnAvailablePage(nextLayout, currentWidgets, { id: iconId, row: 1, col: 1 }, currentPage);
+    }
+    const trimmed = trimEmptyTrailingPages(nextLayout, currentWidgets);
+    layoutRef.current = trimmed;
+    setLayout(trimmed);
+    kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(trimmed));
+    const label = iconId in ICONS ? ICONS[iconId as IconId].label : String(iconId);
+    setNotice(`已恢复「${label}」到桌面`);
+  }
+
+  function restoreAllHiddenIcons() {
+    const ids = [...hiddenIconsRef.current];
+    if (ids.length === 0) return;
+    const empty = writeHiddenDesktopIcons([]);
+    hiddenIconsRef.current = empty;
+    setHiddenIcons(empty);
+    const currentWidgets = widgetsRef.current;
+    const nextLayout = cloneDesktopLayout(layoutRef.current, currentWidgets);
+    const alreadyPlaced = new Set<DesktopIconId>([
+      ...getDesktopIconLayoutItems(nextLayout).map(ic => ic.id),
+      ...dockRef.current,
+      ...Object.values(foldersRef.current).flatMap(f => f.icons),
+    ]);
+    for (const id of ids) {
+      if (alreadyPlaced.has(id) || !(id in ICONS)) continue;
+      placeIconOnAvailablePage(nextLayout, currentWidgets, { id, row: 1, col: 1 }, currentPage);
+      alreadyPlaced.add(id);
+    }
+    const trimmed = trimEmptyTrailingPages(nextLayout, currentWidgets);
+    layoutRef.current = trimmed;
+    setLayout(trimmed);
+    kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(trimmed));
+    setNotice(`已恢复 ${ids.length} 个隐藏应用到桌面`);
   }
 
   /** 文件夹只剩 ≤1 个成员就地解散：剩下的图标顶回 tile 的格子 */
@@ -4229,12 +4342,13 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     const folderMemberIds = new Set<DesktopIconId>(Object.values(nextFolders).flatMap(f => f.icons));
     // dock：恢复默认/新包传入的优先；旧包保留当前。新布局里明确摆放的
     // 和收进文件夹的图标从 dock 去重（一个图标只能存在于一处）。
+    const hiddenIds = hiddenIconsRef.current;
     const placedIds = new Set<DesktopIconId>(getDesktopIconLayoutItems(next.iconLayout).map(ic => ic.id));
-    const nextDock = normalizeDock(next.dock ?? dockRef.current).filter(id => !placedIds.has(id) && !folderMemberIds.has(id));
-    const normalizedLayout = normalizeLayout(next.iconLayout, normalizedWidgets, new Set(nextDock), nextFolders);
+    const nextDock = normalizeDock(next.dock ?? dockRef.current).filter(id => !placedIds.has(id) && !folderMemberIds.has(id) && !hiddenIds.has(id));
+    const normalizedLayout = normalizeLayout(next.iconLayout, normalizedWidgets, new Set(nextDock), nextFolders, hiddenIds);
     // 文件夹一致性收拾（空夹解散、成员与页面/dock 去重、无 tile 的夹补 tile）
-    const sane = sanitizeDesktopFolders(nextFolders, normalizedLayout, nextDock, normalizedWidgets);
-    // 损失对账：导入前拥有、导入后哪儿都不在的已知图标，就近铺回页面
+    const sane = sanitizeDesktopFolders(nextFolders, normalizedLayout, nextDock, normalizedWidgets, hiddenIds);
+    // 损失对账：导入前拥有、导入后哪儿都不在的已知图标，就近铺回页面（用户主动隐藏的不补回）
     const extraIconIds = getExtraDesktopIconIds();
     const placedAfter = new Set<DesktopIconId>([
       ...getDesktopIconLayoutItems(sane.layout).map(ic => ic.id),
@@ -4242,7 +4356,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
       ...Object.values(sane.folders).flatMap(f => f.icons),
     ]);
     for (const id of ownedBefore) {
-      if (placedAfter.has(id)) continue;
+      if (placedAfter.has(id) || hiddenIds.has(id)) continue;
       if (!(id in ICONS) && !extraIconIds.has(id)) continue;
       placeIconOnAvailablePage(sane.layout, normalizedWidgets, { id, row: 1, col: 1 }, 1);
     }
@@ -5750,6 +5864,29 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                                       </span>
                                     ) : null}
                                   </span>
+                                  {editMode && !isDragging && !customApp && !isMixShortcut && !UNREMOVABLE_DESKTOP_ICON_IDS.has(iconId) && (
+                                    <span
+                                      role="button"
+                                      tabIndex={0}
+                                      className="icon-hide-btn"
+                                      aria-label={`隐藏${icon.label}`}
+                                      title={`隐藏${icon.label}`}
+                                      onPointerDown={(e) => e.stopPropagation()}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        hideDesktopIcon(iconId);
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter" || e.key === " ") {
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          hideDesktopIcon(iconId);
+                                        }
+                                      }}
+                                    >
+                                      −
+                                    </span>
+                                  )}
                                   <span className="icon-label">{icon.label}</span>
                                 </button>
                               );
@@ -5907,6 +6044,29 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                             <CustomAppGlyph seed={customApp?.name || icon.label} className="icon-glyph" />
                           )}
                         </span>
+                        {editMode && !isDragging && !customApp && !isMixShortcut && !UNREMOVABLE_DESKTOP_ICON_IDS.has(iconId) && (
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            className="icon-hide-btn"
+                            aria-label={`隐藏${icon.label}`}
+                            title={`隐藏${icon.label}`}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              hideDesktopIcon(iconId);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                hideDesktopIcon(iconId);
+                              }
+                            }}
+                          >
+                            −
+                          </span>
+                        )}
                         <span className="icon-label">{icon.label}</span>
                       </button>
                     );
@@ -5927,7 +6087,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                 <div className="widget-picker-sheet" onClick={e => e.stopPropagation()}>
                   <div className="wm-header" style={{ position: 'relative', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span className="ts-16 font-medium text-[var(--c-text-title)] flex items-center gap-2">
-                      <LayoutGrid size={18} /> 添加组件
+                      <LayoutGrid size={18} /> 添加组件与应用
                     </span>
                     <button className="ui-bare-btn text-[var(--c-icon)]" onClick={() => setShowWidgetPicker(false)}>✕</button>
                   </div>
@@ -5936,10 +6096,11 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                     {[
                       { id: "standard", label: "全局套件" },
                       { id: "freestyle", label: "自由艺术" },
+                      { id: "hidden", label: hiddenIcons.size > 0 ? `已隐藏 (${hiddenIcons.size})` : "已隐藏" },
                     ].map(tab => (
                       <button
                         key={tab.id}
-                        onClick={() => setWidgetPickerTab(tab.id as "standard" | "freestyle")}
+                        onClick={() => setWidgetPickerTab(tab.id as "standard" | "freestyle" | "hidden")}
                         className={`flex-1 flex justify-center py-1.5 rounded-full text-[calc(13px*var(--app-text-scale,1))] font-medium transition-colors ${widgetPickerTab === tab.id ? 'bg-gray-800 text-white' : 'bg-gray-100 text-gray-600'}`}
                       >
                         {tab.label}
@@ -6020,6 +6181,66 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                       </div>
                     );
                   })}
+                    {widgetPickerTab === "hidden" && (
+                      <div className="w-full px-1 pb-2" style={{ gridColumn: "1 / -1" }}>
+                        {hiddenIcons.size === 0 ? (
+                          <div className="py-8 px-4 text-center text-[calc(13px*var(--app-text-scale,1))] text-[var(--c-text-secondary)] leading-relaxed">
+                            还没有隐藏的内置应用。<br />
+                            在桌面编辑模式下点击内置图标左上角的「−」即可隐藏（「设置」不可隐藏）。
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex items-center justify-between mb-3 px-1">
+                              <span className="text-[calc(12px*var(--app-text-scale,1))] text-[var(--c-text-secondary)]">
+                                点击图标即可恢复到当前桌面页
+                              </span>
+                              <button
+                                type="button"
+                                className="px-3 py-1 rounded-full text-[calc(12px*var(--app-text-scale,1))] font-medium bg-gray-800 text-white"
+                                onClick={restoreAllHiddenIcons}
+                              >
+                                全部恢复
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-4 gap-3">
+                              {[...hiddenIcons].map((iconId) => {
+                                const icon = getDesktopIconMeta(iconId);
+                                if (!icon) return null;
+                                const builtinIconId = icon.id as IconId;
+                                const iconSkinId = activeIconSkins[iconId];
+                                const iconSkinUrl = iconSkinId ? themeAssets[iconSkinId] ?? null : null;
+                                const hasImageIcon = Boolean(iconSkinUrl);
+                                return (
+                                  <button
+                                    key={iconId}
+                                    type="button"
+                                    className="flex flex-col items-center gap-1.5 py-2 px-1 rounded-2xl hover:bg-black/5 transition-colors"
+                                    onClick={() => restoreHiddenIcon(iconId)}
+                                  >
+                                    <span
+                                      className={hasImageIcon ? "icon-glyph-box icon-glyph-box-skin" : "icon-glyph-box"}
+                                      style={hasImageIcon ? { width: 48, height: 48 } : { width: 48, height: 48, "--icon-tone": icon.tone } as React.CSSProperties}
+                                      aria-hidden
+                                    >
+                                      {iconSkinUrl ? (
+                                        <span className="icon-skin-layer" style={{ backgroundImage: `url("${iconSkinUrl}")` }} />
+                                      ) : null}
+                                      <IconGlyph
+                                        id={builtinIconId}
+                                        className={hasImageIcon ? "icon-glyph icon-glyph-hidden" : "icon-glyph"}
+                                      />
+                                    </span>
+                                    <span className="text-[calc(11px*var(--app-text-scale,1))] text-[var(--c-text)] truncate max-w-full">
+                                      {icon.label}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

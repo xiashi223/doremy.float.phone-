@@ -1199,7 +1199,10 @@ export function prepareShortTermContext(
 
     // Activation context: full timeline for keyword matching (not truncated)
     const wbActivationContext = timeline.slice(-10).map(e => e.content).join("\n");
-    const budget = memConfig.shortTermTokenBudget;
+    const appTokenOverride = memConfig.shortTermAppTokenBudgets?.[appId];
+    const budget = typeof appTokenOverride === "number" && appTokenOverride > 0
+        ? appTokenOverride
+        : memConfig.shortTermTokenBudget;
     const currentTag = getFeatureTag(appId);
     const history = options?.history ?? [];
     // Offline/life callers often pass the online chat as `history`; keep those
@@ -1496,7 +1499,10 @@ export function prepareGroupShortTermContext(
     ].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
     const wbActivationContext = activationPool.slice(-10).map(item => item.content).join("\n");
 
-    const budget = memConfig.shortTermTokenBudget;
+    const groupTokenOverride = memConfig.shortTermAppTokenBudgets?.group_chat;
+    const budget = typeof groupTokenOverride === "number" && groupTokenOverride > 0
+        ? groupTokenOverride
+        : memConfig.shortTermTokenBudget;
 
     const raw: { tag: string; order: number; entries: NativeTimelineEntry[] }[] = [];
 

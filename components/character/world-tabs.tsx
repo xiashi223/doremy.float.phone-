@@ -16,6 +16,7 @@ export function WorldTabStrip({
   onSelect,
   onOpenEditor,
   onOpenCreate,
+  onReorder,
 }: {
   groups: CharacterWorldGroup[];
   currentWorldId: string;
@@ -26,12 +27,29 @@ export function WorldTabStrip({
   /** 再次点按当前激活的 tab → 打开卷宗编辑 */
   onOpenEditor: () => void;
   onOpenCreate: () => void;
+  /** 拖拽 tab 调整卷宗顺序 */
+  onReorder?: (orderedIds: string[]) => void;
 }) {
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [overId, setOverId] = useState<string | null>(null);
+
+  const moveTab = (fromId: string, toId: string) => {
+    if (!onReorder || !fromId || !toId || fromId === toId) return;
+    const ids = groups.map(g => g.id);
+    const fromIdx = ids.indexOf(fromId);
+    const toIdx = ids.indexOf(toId);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const next = [...ids];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    onReorder(next);
+  };
+
   return (
     <div className="wt-strip" role="tablist" aria-label="世界卷宗">
       {groups.map(group => {
         const active = group.id === currentWorldId;
-        const dropping = group.id === dropTargetWorldId;
+        const dropping = group.id === dropTargetWorldId || (Boolean(draggingId) && overId === group.id && draggingId !== group.id);
         return (
           <button
             key={group.id}
@@ -39,9 +57,27 @@ export function WorldTabStrip({
             role="tab"
             aria-selected={active}
             data-world-tab-id={group.id}
+            draggable={Boolean(onReorder) && groups.length > 1}
+            onDragStart={() => setDraggingId(group.id)}
+            onDragOver={(e) => {
+              if (!draggingId || draggingId === group.id) return;
+              e.preventDefault();
+              setOverId(group.id);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (draggingId) moveTab(draggingId, group.id);
+              setDraggingId(null);
+              setOverId(null);
+            }}
+            onDragEnd={() => {
+              setDraggingId(null);
+              setOverId(null);
+            }}
             className={`wt-tab ${active ? "wt-tab-active" : ""} ${dropping ? "wt-tab-drop" : ""}`}
+            style={draggingId === group.id ? { opacity: 0.55 } : undefined}
             onClick={() => (active ? onOpenEditor() : onSelect(group.id))}
-            title={active ? "点按编辑这份卷宗" : `打开「${group.name}」`}
+            title={active ? "点按编辑这份卷宗（拖动可排序）" : `打开「${group.name}」（拖动可排序）`}
           >
             <span className="wt-tab-name">{group.name}</span>
             <span className="wt-tab-count">{memberCounts.get(group.id) ?? 0}</span>
@@ -59,12 +95,20 @@ export function WorldTabStrip({
 /** 卷宗编辑：改名 / 世界观描述 / 删除（角色并回默认世界） */
 export function WorldCaseSheet({
   group,
+  canMoveLeft = false,
+  canMoveRight = false,
+  onMoveLeft,
+  onMoveRight,
   onRename,
   onUpdateDescription,
   onDelete,
   onClose,
 }: {
   group: CharacterWorldGroup;
+  canMoveLeft?: boolean;
+  canMoveRight?: boolean;
+  onMoveLeft?: () => void;
+  onMoveRight?: () => void;
   onRename: (name: string) => void;
   onUpdateDescription: (description: string) => void;
   onDelete: () => void;
@@ -102,6 +146,13 @@ export function WorldCaseSheet({
           onChange={e => setDescription(e.target.value)}
           placeholder="写下这个世界的背景、时代、阵营边界、共同常识或角色互动前提…"
         />
+        {(onMoveLeft || onMoveRight) && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+            <span className="wt-paper-label" style={{ margin: 0 }}>卷宗排序</span>
+            <button type="button" className="wt-btn" disabled={!canMoveLeft} onClick={onMoveLeft}>← 前移</button>
+            <button type="button" className="wt-btn" disabled={!canMoveRight} onClick={onMoveRight}>后移 →</button>
+          </div>
+        )}
         <div className="wt-paper-actions">
           {!isDefault && (
             confirmDelete ? (

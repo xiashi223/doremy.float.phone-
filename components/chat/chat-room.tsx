@@ -29,6 +29,7 @@ import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { sendBrowserNotification } from "@/lib/browser-notification";
 import { dispatchChatMessageNotice } from "@/lib/chat-notification-events";
 import { shouldSendChatInputOnEnter } from "@/lib/chat-input-keyboard";
+import { loadVoiceTapToText, VOICE_TAP_TO_TEXT_CHANGED_EVENT } from "@/lib/chat-voice-prefs";
 import { useChatBottomReserve } from "./use-chat-bottom-reserve";
 import ReactMarkdown from "react-markdown";
 import rehypeRaw from "rehype-raw";
@@ -1645,6 +1646,25 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
         }
     };
     const [voiceTextIds, setVoiceTextIds] = useState<Set<string>>(new Set());
+    const [voiceTapToText, setVoiceTapToText] = useState<boolean>(() => loadVoiceTapToText());
+    const [voicePlayNonces, setVoicePlayNonces] = useState<Record<string, number>>({});
+    const [playingVoiceIds, setPlayingVoiceIds] = useState<Set<string>>(() => new Set());
+    useEffect(() => {
+        const sync = () => setVoiceTapToText(loadVoiceTapToText());
+        window.addEventListener(VOICE_TAP_TO_TEXT_CHANGED_EVENT, sync);
+        return () => window.removeEventListener(VOICE_TAP_TO_TEXT_CHANGED_EVENT, sync);
+    }, []);
+    const toggleVoiceText = useCallback((msgId: string) => {
+        setVoiceTextIds(prev => {
+            const next = new Set(prev);
+            if (next.has(msgId)) next.delete(msgId);
+            else next.add(msgId);
+            return next;
+        });
+    }, []);
+    const triggerVoicePlay = useCallback((msgId: string) => {
+        setVoicePlayNonces(prev => ({ ...prev, [msgId]: (prev[msgId] || 0) + 1 }));
+    }, []);
     const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
     const [editingContent, setEditingContent] = useState("");
     const [editingResponseBatchId, setEditingResponseBatchId] = useState<string | null>(null);
@@ -5685,8 +5705,15 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                     <button onClick={() => (m.role === "assistant" ? handleEditResponseStart(m) : handleEditMessageStart(m))} className="ctx-menu-btn">
                         {m.role === "assistant" && (m.rawResponseText || m.editableResponseText) ? "编辑回复" : "编辑"}
                     </button>
+                    {m.mediaType === "audio" && (voiceTapToText || playingVoiceIds.has(m.id)) && (
+                        <button onClick={() => { triggerVoicePlay(m.id); setActiveMessageId(null); }} className="ctx-menu-btn">
+                            {playingVoiceIds.has(m.id) ? "停止播放" : "播放语音"}
+                        </button>
+                    )}
                     {m.mediaType === "audio" && m.mediaData?.label && (
-                        <button onClick={() => { setVoiceTextIds(prev => { const next = new Set(prev); if (next.has(m.id)) next.delete(m.id); else next.add(m.id); return next; }); setActiveMessageId(null); }} className="ctx-menu-btn">转文字</button>
+                        <button onClick={() => { toggleVoiceText(m.id); setActiveMessageId(null); }} className="ctx-menu-btn">
+                            {voiceTextIds.has(m.id) ? "收起文字" : "转文字"}
+                        </button>
                     )}
                     {m.role === "user" && (
                         <button onClick={() => handleRetractMessage(storedMessageId)} className="ctx-menu-btn">撤回消息</button>
@@ -7149,6 +7176,18 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                                                 onActionSelect={(text) => chatTextInputRef.current?.appendText(text)}
                                                 onMeetingInviteAction={handleMeetingInviteAction}
                                                 defaultTranslationExpanded={session.collapseBilingualTranslation !== false ? false : true}
+                                                onVoiceTap={voiceTapToText && renderMsg.mediaType === "audio" && renderMsg.mediaData?.label ? () => toggleVoiceText(msg.id) : undefined}
+                                                voicePlayNonce={renderMsg.mediaType === "audio" ? voicePlayNonces[msg.id] : undefined}
+                                                onVoicePlayingChange={renderMsg.mediaType === "audio" ? (playing) => {
+                                                    setPlayingVoiceIds(prev => {
+                                                        const has = prev.has(msg.id);
+                                                        if (has === playing) return prev;
+                                                        const next = new Set(prev);
+                                                        if (playing) next.add(msg.id);
+                                                        else next.delete(msg.id);
+                                                        return next;
+                                                    });
+                                                } : undefined}
                                             />
                                         </div>
                                         </div>}

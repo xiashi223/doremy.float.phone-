@@ -27,6 +27,7 @@ import {
   loadCharacterWorldGroups,
   moveCharacterToWorld,
   renameCharacterWorldGroup,
+  reorderCharacterWorldGroups,
   updateCharacterWorldDescription,
   CHARACTER_WORLDS_UPDATED_EVENT,
   DEFAULT_CHARACTER_WORLD_ID,
@@ -38,7 +39,7 @@ import { loadMomentsConfig, saveMomentsConfig } from "@/lib/moments-storage";
 import type { CanvasBgItem } from "@/lib/character-types";
 import { PageShell } from "@/components/ui/page-shell";
 import { ConfirmDialog } from "@/components/ui/modal";
-import { AlertCircle, History } from "lucide-react";
+import { AlertCircle, Copy, History, Upload } from "lucide-react";
 import {
   backupCharacterVersion,
   clearCharacterVersions,
@@ -353,6 +354,58 @@ export function PhoneCharacterApp({ onClose, onNotice }: PhoneCharacterAppProps)
               }
               setView({ type: "list", id: null, isEditing: false });
               onNotice("已删除档案");
+            }}
+            onDuplicate={() => {
+              const original = view.id ? characters.find((c) => c.id === view.id) : null;
+              if (!original) return;
+              const copy = createCharacter({
+                name: `${original.name || "未命名"} 副本`,
+                avatar: original.avatar,
+                polaroidStyle: original.polaroidStyle,
+                polaroidSize: original.polaroidSize,
+                polaroidImageX: original.polaroidImageX,
+                polaroidImageY: original.polaroidImageY,
+                polaroidImageZoom: original.polaroidImageZoom,
+                persona: original.persona,
+                personality: original.personality,
+                briefPersona: original.briefPersona,
+                timeZone: original.timeZone,
+                tags: [...(original.tags || [])],
+              });
+              if (copy.briefPersona) copy.briefPersonaUpdatedAt = copy.updatedAt;
+              if (original.canvasX !== undefined && original.canvasY !== undefined) {
+                copy.canvasX = original.canvasX + 36;
+                copy.canvasY = original.canvasY + 36;
+                copy.canvasRot = original.canvasRot;
+                copy.canvasZIndex = (original.canvasZIndex ?? 0) + 1;
+              }
+              const index = characters.findIndex((c) => c.id === original.id);
+              const next = [...characters];
+              next.splice(index < 0 ? next.length : index + 1, 0, copy);
+              updateChars(next);
+              const worldId = getCharacterWorldGroupId(original.id);
+              if (worldId) {
+                moveCharacterToWorld(copy.id, worldId);
+                setWorldGroups(loadCharacterWorldGroups());
+              }
+              setView({ type: "detail", id: copy.id, isEditing: false });
+              onNotice(`已复制为「${copy.name}」`);
+            }}
+            onOverwriteImport={(data) => {
+              const existing = view.id ? characters.find((c) => c.id === view.id) : null;
+              if (!existing) return;
+              const nextVersion = backupCharacterVersion(existing, "manual", "覆盖导入前自动备份");
+              const updated: Character = {
+                ...existing,
+                ...data,
+                avatar: data.avatar ?? existing.avatar,
+                id: existing.id,
+                wechatID: existing.wechatID,
+                createdAt: existing.createdAt,
+                updatedAt: new Date().toISOString(),
+              };
+              updateChars(characters.map((c) => (c.id === existing.id ? updated : c)));
+              onNotice(`已备份旧卡并覆盖导入（当前 V${nextVersion}）`);
             }}
             onExportJson={() => {
               const c = view.id ? characters.find(x => x.id === view.id) : null;
@@ -1138,6 +1191,7 @@ function CharListView({
         onSelect={selectWorld}
         onOpenEditor={() => setShowWorldEditor(true)}
         onOpenCreate={() => setShowNewWorld(true)}
+        onReorder={reorderCharacterWorldGroups}
       />
       <div
         ref={canvasElRef}
@@ -1440,20 +1494,34 @@ function CharListView({
       )}
 
       {/* 世界卷宗编辑 */}
-      {showWorldEditor && currentGroup && (
-        <WorldCaseSheet
-          group={currentGroup}
-          onRename={name => renameCharacterWorldGroup(currentGroup.id, name)}
-          onUpdateDescription={description => updateCharacterWorldDescription(currentGroup.id, description)}
-          onDelete={() => {
-            deleteCharacterWorldGroup(currentGroup.id);
-            setShowWorldEditor(false);
-            selectWorld(DEFAULT_CHARACTER_WORLD_ID);
-            onNotice("卷宗已删除，角色并回默认世界");
-          }}
-          onClose={() => setShowWorldEditor(false)}
-        />
-      )}
+      {showWorldEditor && currentGroup && (() => {
+        const idx = worldGroups.findIndex(g => g.id === currentGroup.id);
+        const moveCurrent = (delta: -1 | 1) => {
+          const targetIdx = idx + delta;
+          if (idx < 0 || targetIdx < 0 || targetIdx >= worldGroups.length) return;
+          const ids = worldGroups.map(g => g.id);
+          [ids[idx], ids[targetIdx]] = [ids[targetIdx], ids[idx]];
+          reorderCharacterWorldGroups(ids);
+        };
+        return (
+          <WorldCaseSheet
+            group={currentGroup}
+            canMoveLeft={idx > 0}
+            canMoveRight={idx >= 0 && idx < worldGroups.length - 1}
+            onMoveLeft={() => moveCurrent(-1)}
+            onMoveRight={() => moveCurrent(1)}
+            onRename={name => renameCharacterWorldGroup(currentGroup.id, name)}
+            onUpdateDescription={description => updateCharacterWorldDescription(currentGroup.id, description)}
+            onDelete={() => {
+              deleteCharacterWorldGroup(currentGroup.id);
+              setShowWorldEditor(false);
+              selectWorld(DEFAULT_CHARACTER_WORLD_ID);
+              onNotice("卷宗已删除，角色并回默认世界");
+            }}
+            onClose={() => setShowWorldEditor(false)}
+          />
+        );
+      })()}
 
       {/* 新建卷宗 */}
       {showNewWorld && (
@@ -1853,6 +1921,8 @@ function CharArchiveView({
   onSave,
   onRestoreVersion,
   onDelete,
+  onDuplicate,
+  onOverwriteImport,
   onExportJson,
   onExportPng,
   onNotice = () => { },
@@ -1867,6 +1937,8 @@ function CharArchiveView({
   onSave?: (data: CharacterImportData, createVersion: boolean) => void;
   onRestoreVersion?: (version: CharacterVersion) => void;
   onDelete: () => void | Promise<void>;
+  onDuplicate?: () => void;
+  onOverwriteImport?: (data: CharacterImportData) => void;
   onExportJson: () => void;
   onExportPng: () => Promise<void>;
   onNotice?: (text: string) => void;
@@ -1907,6 +1979,33 @@ function CharArchiveView({
   const [urlInput, setUrlInput] = useState("");
   const [avatarBusy, setAvatarBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const overwriteImportRef = useRef<HTMLInputElement>(null);
+
+  async function handleOverwriteImportFile(file: File) {
+    if (!onOverwriteImport) return;
+    try {
+      let imported: CharacterImportData | null = null;
+      if (file.name.toLowerCase().endsWith(".png") || file.type === "image/png") {
+        const buf = await file.arrayBuffer();
+        imported = parseCharacterFromPng(buf);
+      } else {
+        const text = await file.text();
+        imported = parseCharacterFromJson(text);
+      }
+      if (!imported) {
+        onNotice("无法识别角色卡文件（仅支持本应用的 JSON 或 PNG 角色卡）");
+        return;
+      }
+      if (!confirm(`确定用「${imported.name || file.name}」覆盖当前角色「${char.name}」的设定吗？\n（会自动备份旧版本，聊天记录与记忆保留）`)) return;
+      onOverwriteImport(imported);
+    } catch (err) {
+      if (err instanceof Error && err.message === CHAR_BLOCKED_FIELDS) {
+        onNotice("该角色卡包含不支持的导入字段，已拦截");
+      } else {
+        onNotice(err instanceof Error ? err.message : "覆盖导入失败");
+      }
+    }
+  }
 
   // Ctrl+滚轮缩放：React 把 wheel 注册成被动监听，onWheel 里 preventDefault 不生效，
   // 页面会跟着一起缩放。这里挂原生非被动监听。
@@ -2574,6 +2673,22 @@ function CharArchiveView({
               </>
             ) : !dummy && !isEditing ? (
               <>
+                {isExisting && onOverwriteImport && (
+                  <>
+                    <button className="char-archive-btn" onClick={() => overwriteImportRef.current?.click()} title="导入 JSON/PNG 覆盖当前角色卡（保留聊天与记忆）">OVERWRITE</button>
+                    <input
+                      ref={overwriteImportRef}
+                      type="file"
+                      accept=".json,.png,application/json,image/png"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (file) void handleOverwriteImportFile(file);
+                      }}
+                    />
+                  </>
+                )}
                 <button className="char-archive-btn" onClick={onExportPng}>EXPORT IMG</button>
                 <button className="char-archive-btn" onClick={onExportJson}>EXPORT JSON</button>
                 <button className="char-archive-btn char-archive-btn-danger" onClick={() => setConfirmDelete(true)}>DELETE</button>
@@ -2599,6 +2714,26 @@ function CharArchiveView({
       className="bg-[var(--c-page-body-bg)]"
       rightAction={!isEditing ? (
         <div className="flex items-center gap-2">
+          {isExisting && onDuplicate && (
+            <button
+              className="char-action-btn"
+              onClick={onDuplicate}
+              aria-label="复制角色副本"
+              title="复制副本"
+            >
+              <Copy size={18} />
+            </button>
+          )}
+          {isExisting && onOverwriteImport && (
+            <button
+              className="char-action-btn"
+              onClick={() => overwriteImportRef.current?.click()}
+              aria-label="覆盖导入角色卡"
+              title="覆盖导入 JSON/PNG"
+            >
+              <Upload size={18} />
+            </button>
+          )}
           {isExisting && (
             <button
               className="char-action-btn"

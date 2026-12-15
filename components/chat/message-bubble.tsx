@@ -51,6 +51,12 @@ interface MessageBubbleProps {
     onMeetingInviteAction?: (msg: ChatMessage, action: "accept" | "decline") => void;
     displayContent?: string;
     defaultTranslationExpanded?: boolean;
+    /** 语音条：给了就是「单击转文字」，单击语音条调这个，不播放 */
+    onVoiceTap?: () => void;
+    /** 语音条：这个数一变就播放/停止一次，长按菜单里的「播放」用 */
+    voicePlayNonce?: number;
+    /** 语音条开始/停止播放时通知外面，长按菜单好显示「播放」还是「停止播放」 */
+    onVoicePlayingChange?: (playing: boolean) => void;
 }
 
 /** 聊天插件自定义消息气泡：把裸 DOM 容器交给注册了该 kind 的插件渲染 */
@@ -94,7 +100,7 @@ function PluginKindBubble({ msg, kind }: { msg: ChatMessage; kind: string }) {
  * Renders a message bubble based on its mediaType.
  * Falls back to ReactMarkdown for plain text messages.
  */
-export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charName, userName, onSystemMessage, groupSize, onShowDetail, characterId, onMusicPlay, onActionSelect, onMeetingInviteAction, displayContent, defaultTranslationExpanded = false }: MessageBubbleProps) {
+export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charName, userName, onSystemMessage, groupSize, onShowDetail, characterId, onMusicPlay, onActionSelect, onMeetingInviteAction, displayContent, defaultTranslationExpanded = false, onVoiceTap, voicePlayNonce, onVoicePlayingChange }: MessageBubbleProps) {
     switch (msg.mediaType) {
         case "red_packet":
             return <RedPacketBubble msg={msg} charName={charName} userName={userName} groupSize={groupSize} onShowDetail={onShowDetail} />;
@@ -135,7 +141,7 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
         case "moment_share":
             return <MomentShareBubble msg={msg} />;
         case "audio":
-            return <VoiceMessageBubble msg={msg} characterId={characterId} onUpdate={onUpdate} defaultTranslationExpanded={defaultTranslationExpanded} />;
+            return <VoiceMessageBubble msg={msg} characterId={characterId} onUpdate={onUpdate} defaultTranslationExpanded={defaultTranslationExpanded} onTap={onVoiceTap} playNonce={voicePlayNonce} onPlayingChange={onVoicePlayingChange} />;
         case "meeting_invite":
             return <MeetingInviteBubble msg={msg} charName={charName} onAction={onMeetingInviteAction} />;
         default: {
@@ -188,6 +194,9 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
     if (prev.characterId !== next.characterId) return false;
     if (prev.displayContent !== next.displayContent) return false;
     if (prev.defaultTranslationExpanded !== next.defaultTranslationExpanded) return false;
+    if (Boolean(prev.onVoiceTap) !== Boolean(next.onVoiceTap)) return false;
+    if (Boolean(prev.onVoicePlayingChange) !== Boolean(next.onVoicePlayingChange)) return false;
+    if (prev.voicePlayNonce !== next.voicePlayNonce) return false;
     return true;
 });
 
@@ -2769,13 +2778,33 @@ function synthesizeVoiceForMessage(msgId: string, characterId: string, speechTex
     return task;
 }
 
-function VoiceMessageBubble({ msg, characterId, onUpdate, defaultTranslationExpanded = false }: { msg: ChatMessage; characterId?: string; onUpdate?: (m: ChatMessage) => void; defaultTranslationExpanded?: boolean }) {
+function VoiceMessageBubble({
+    msg,
+    characterId,
+    onUpdate,
+    defaultTranslationExpanded = false,
+    onTap,
+    playNonce,
+    onPlayingChange,
+}: {
+    msg: ChatMessage;
+    characterId?: string;
+    onUpdate?: (m: ChatMessage) => void;
+    defaultTranslationExpanded?: boolean;
+    onTap?: () => void;
+    playNonce?: number;
+    onPlayingChange?: (playing: boolean) => void;
+}) {
     const [playing, setPlaying] = useState(false);
     const [synthesizing, setSynthesizing] = useState(false);
     const [synthFailed, setSynthFailed] = useState(false);
     const audioRef = useRef<HTMLAudioElement | null>(null);
     const mountedRef = useRef(true);
+    const onPlayingChangeRef = useRef(onPlayingChange);
+    onPlayingChangeRef.current = onPlayingChange;
+    const lastPlayNonceRef = useRef(playNonce ?? 0);
     useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
+    useEffect(() => { onPlayingChangeRef.current?.(playing); }, [playing]);
     const text = msg.mediaData?.label || "语音消息";
     const bilingual = splitBilingualText(text);
     const speechText = bilingual?.original || text;
@@ -2840,6 +2869,16 @@ function VoiceMessageBubble({ msg, characterId, onUpdate, defaultTranslationExpa
 
     useEffect(() => () => { audioRef.current?.pause(); }, []);
 
+    const handlePlayRef = useRef(handlePlay);
+    handlePlayRef.current = handlePlay;
+    useEffect(() => {
+        const next = playNonce ?? 0;
+        if (next > 0 && next !== lastPlayNonceRef.current) {
+            lastPlayNonceRef.current = next;
+            handlePlayRef.current();
+        }
+    }, [playNonce]);
+
     // Wave bars — slightly irregular heights so the idle state already looks intentional.
     const barCount = Math.min(Math.max(4, Math.round(duration / 2)), 9);
     const barHeights = Array.from({ length: barCount }, (_, i) => {
@@ -2849,7 +2888,7 @@ function VoiceMessageBubble({ msg, characterId, onUpdate, defaultTranslationExpa
     });
 
     return (
-        <div className="voice-msg-bubble" onClick={handlePlay}
+        <div className="voice-msg-bubble" onClick={onTap ? () => onTap() : handlePlay}
             style={{ minWidth: `${Math.min(60 + duration * 8, 220)}px` }}
         >
             <div className="voice-msg-icon-shell">

@@ -1,7 +1,7 @@
 "use client";
 
 import { Component, useState, useEffect, useCallback, useMemo, type CSSProperties, type ReactNode } from "react";
-import { Trash2, Zap, Clock, Users, Archive, AlertCircle, Search, Brain, FileText, MoreHorizontal, Plus, Edit3, X, Check, ChevronRight, Filter, Wrench, type LucideIcon } from "lucide-react";
+import { Trash2, Zap, Clock, Users, Archive, AlertCircle, Search, Brain, FileText, MoreHorizontal, Plus, Edit3, X, Check, ChevronRight, Filter, Wrench, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/modal";
 import { MemoryRepairDialog } from "./memory-repair-dialog";
 import { getMemoryEventSourceTag, MEMORY_SOURCE_TAG_ORDER, MemoryTimeline } from "./memory-timeline";
@@ -1220,6 +1220,83 @@ export function MemoryBankPage({
                         step={MEMORY_TOKEN_BUDGET_STEP.coreMemoryTokenBudget}
                         onChange={value => saveBudget("coreMemoryTokenBudget", value)}
                     />
+                    <details className="px-4 pb-3 pt-1">
+                        <summary className="cursor-pointer select-none list-none flex items-center justify-between py-2 text-xs font-medium text-stone-600">
+                            <span className="inline-flex items-center gap-1.5">
+                                <SlidersHorizontal size={14} />
+                                分应用短期记忆 Token 截断量（独立覆盖）
+                            </span>
+                            <span className="text-[11px] text-stone-400">
+                                {Object.keys(config.shortTermAppTokenBudgets ?? {}).length > 0
+                                    ? `已单独配 ${Object.keys(config.shortTermAppTokenBudgets ?? {}).length} 项`
+                                    : "全部跟随默认"}
+                            </span>
+                        </summary>
+                        <div className="mt-2 flex flex-col gap-2 border-t border-stone-200/70 pt-2.5">
+                            <p className="m-0 text-[11px] text-stone-400 leading-relaxed">
+                                留空则跟随上方「短期记忆+最近上下文」默认值（{config.shortTermTokenBudget.toLocaleString()}）；填数字（1000–100000）即可为对应应用单独设定 Token 上限。
+                            </p>
+                            {([
+                                ["chat", "私聊"], ["group_chat", "群聊"], ["story", "剧情"], ["vn", "视觉小说"],
+                                ["interview_magazine", "在场访谈"], ["diary", "手记/日记"], ["moments", "朋友圈"],
+                                ["life", "生活系统"], ["checkphone", "查手机"], ["xiaohongshu", "小红书"],
+                                ["adventure", "地图冒险"], ["cocreate", "共创"], ["game", "游戏"],
+                                ["phone_widget", "桌面小组件"], ["custom_app", "自定义应用"],
+                            ] as const).map(([appKey, appLabel]) => {
+                                const map = config.shortTermAppTokenBudgets ?? {};
+                                const overrideVal = map[appKey];
+                                const isCustom = typeof overrideVal === "number" && overrideVal > 0;
+                                return (
+                                    <div key={appKey} className="flex items-center justify-between gap-2 text-xs">
+                                        <span className="text-stone-700">{appLabel}</span>
+                                        <div className="flex items-center gap-1.5">
+                                            {isCustom && (
+                                                <button
+                                                    type="button"
+                                                    className="text-[11px] text-stone-400 underline"
+                                                    onClick={() => {
+                                                        const nextMap = { ...map };
+                                                        delete nextMap[appKey];
+                                                        const next = { ...config, shortTermAppTokenBudgets: nextMap };
+                                                        setConfig(next);
+                                                        saveMemoryConfig(next);
+                                                    }}
+                                                >
+                                                    跟随默认
+                                                </button>
+                                            )}
+                                            <input
+                                                type="number"
+                                                inputMode="numeric"
+                                                min={MEMORY_TOKEN_BUDGET_MIN.shortTermTokenBudget}
+                                                max={MEMORY_TOKEN_BUDGET_MAX}
+                                                placeholder={`默认 ${config.shortTermTokenBudget}`}
+                                                defaultValue={isCustom ? String(overrideVal) : ""}
+                                                key={`${appKey}:${isCustom ? overrideVal : "default"}`}
+                                                onBlur={(e) => {
+                                                    const raw = e.target.value.trim();
+                                                    const nextMap = { ...map };
+                                                    if (!raw) {
+                                                        delete nextMap[appKey];
+                                                    } else {
+                                                        const parsed = Number(raw);
+                                                        if (!Number.isFinite(parsed)) return;
+                                                        nextMap[appKey] = Math.max(MEMORY_TOKEN_BUDGET_MIN.shortTermTokenBudget, Math.min(MEMORY_TOKEN_BUDGET_MAX, Math.round(parsed)));
+                                                    }
+                                                    const next = { ...config, shortTermAppTokenBudgets: nextMap };
+                                                    setConfig(next);
+                                                    saveMemoryConfig(next);
+                                                }}
+                                                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                                                className="w-28 rounded-lg border border-stone-200 bg-white px-2 py-1 text-right text-xs text-stone-700"
+                                                aria-label={`${appLabel}短期记忆 Token 截断量`}
+                                            />
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </details>
                 </div>
 
                 {/* Summarization interval */}
