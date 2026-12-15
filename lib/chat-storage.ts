@@ -296,6 +296,14 @@ export type ChatMessage = {
         callEndMarker?: boolean;
         /** 用户心声气泡：true 表示仅自己可见，不传入 AI 上下文 */
         thoughtSecret?: boolean;
+        /** 匿名提问箱卡片快照（用于私聊“掉马认领”自动核验） */
+        questionBoxSnapshot?: {
+            boxId: string;
+            questionId: string;
+            ownerName: string;
+            question: string;
+            answer?: { name: string; original: string; translated?: string };
+        };
         /**
          * 通话语音留档引用（media-store://…）。通话屏把角色这句的原音存进媒体库后写在
          * 这里，供「通话统计」直接复听原音，不必重新合成（音色/语气才和当时一致）。

@@ -17,6 +17,7 @@ import { PhoneSettingsApp } from "@/components/phone-settings-app";
 import { PhoneChatApp } from "@/components/chat/phone-chat-app";
 import { WalletApp } from "@/components/wallet-app";
 import { AnonymousQaApp } from "@/components/anonymous-qa-app";
+import { SmsApp } from "@/components/sms/sms-app";
 import { PhonePlaceholderApp } from "@/components/phone-placeholder-app";
 import MusicApp from "@/components/music/music-app";
 import MusicPlayer from "@/components/music/music-player";
@@ -5017,6 +5018,10 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
 
     if (activeApp === "anonymous_qa") {
       return <AnonymousQaApp onClose={() => returnToDesktop()} />;
+    }
+
+    if (activeApp === "sms") {
+      return <SmsApp onClose={() => returnToDesktop()} onNotice={setNotice} />;
     }
 
     if (activeApp === "chat") {

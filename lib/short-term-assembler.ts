@@ -22,6 +22,8 @@ import { loadNoteReactionProjectionEntries } from "./personal-note-reaction-stor
 import { loadVirtualLifeState } from "./life/life-storage";
 import { loadPhotoWallState } from "./photo-wall-storage";
 import { loadMemoTimelineProjectionEntries } from "./memo-archive-storage";
+import { loadSmsProjectionEntries } from "./sms-storage";
+import { loadQuestionBoxProjectionEntries } from "./question-box-chat";
 import { asPlayerRecordSubject } from "./life/life-timeline-subject";
 import { canSeeLifeSceneMessage } from "./life/life-scene-visibility";
 import type { DiaryEntry, DiaryEntryBlock } from "./diary-entry-types";
@@ -997,6 +999,30 @@ export function loadNativeTimeline(
             memoNoteId: memoEntry.memoNoteId,
             timestamp: memoEntry.timestamp,
             content: memoEntry.content,
+        });
+    }
+
+    // 独立 SMS 轻桥接：仅暴露角色已知号码与已观察到的短信状态，绝不剧透未识破的虚拟小号。
+    for (const smsEntry of loadSmsProjectionEntries(characterId, { afterTimestamp: options?.afterTimestamp, userName, charName: characterName })) {
+        entries.push({
+            id: smsEntry.id,
+            sourceApp: "chat",
+            sourceDetail: "system",
+            authorType: smsEntry.authorType,
+            timestamp: smsEntry.timestamp,
+            content: smsEntry.content,
+        });
+    }
+
+    // 革新版限时提问箱防剧透投影：未掉马前匿名，私聊核验认领后正式写入确认记录。
+    for (const qboxEntry of loadQuestionBoxProjectionEntries(characterId, { afterTimestamp: options?.afterTimestamp })) {
+        entries.push({
+            id: qboxEntry.id,
+            sourceApp: "chat",
+            sourceDetail: "anonymous_qa",
+            authorType: qboxEntry.authorType,
+            timestamp: qboxEntry.timestamp,
+            content: qboxEntry.content,
         });
     }
 
