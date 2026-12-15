@@ -252,7 +252,7 @@ export default function MusicPlayer() {
             setLyricsVersion(value => value + 1);
             return;
         }
-        let lines: TimedLyric[] = parseTimedLyrics(lrc).filter(line => line.text.trim());
+        const lines: TimedLyric[] = parseTimedLyrics(lrc).filter(line => line.text.trim());
         // 原创歌曲/角色作品存的是纯歌词，没有 LRC 时间轴。至少把歌词完整展示出来。
         if (lines.length === 0) {
             for (const raw of lrc.split("\n")) {
