@@ -102,7 +102,7 @@ export async function inspectImageBackupSummary(): Promise<ImageBackupSummary> {
   }
 
   try {
-    const cacheDb = await openIndexedDbAtLeast(MEDIA_CACHE_DB_NAME, 1);
+    const cacheDb = await openIndexedDbAtLeast(MEDIA_CACHE_DB_NAME, 1, () => {});
     if (cacheDb.objectStoreNames.contains(MEDIA_CACHE_STORE)) {
       const tx = cacheDb.transaction(MEDIA_CACHE_STORE, "readonly");
       const entries = await runIdbRequest<Array<{ id: string; blob?: Blob; mimeType?: string; mediaCategory?: string }>>(
@@ -171,7 +171,7 @@ export async function exportImageBackupZip(range: ImageBackupRange = "all"): Pro
   }
 
   try {
-    const cacheDb = await openIndexedDbAtLeast(MEDIA_CACHE_DB_NAME, 1);
+    const cacheDb = await openIndexedDbAtLeast(MEDIA_CACHE_DB_NAME, 1, () => {});
     if (cacheDb.objectStoreNames.contains(MEDIA_CACHE_STORE)) {
       const tx = cacheDb.transaction(MEDIA_CACHE_STORE, "readonly");
       const entries = await runIdbRequest<Array<{
