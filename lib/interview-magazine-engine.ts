@@ -634,24 +634,34 @@ export async function generateCharacterInterviewAnswer(params: {
     interviewCharacterAnswerHistory: characterAnswerHistory,
   });
 
-  const raw = params.onStreamDelta
-    ? await sendLLMStreamRequest(
-        guest.apiConfig,
-        guest.preset,
-        llmMessages,
-        guest.regexes,
-        { characterName: guest.character.name, userName: guest.userName },
-        (partial) => params.onStreamDelta?.(cleanText(partial, 1000)),
-        { appId: INTERVIEW_MAGAZINE_APP_ID, appTags: ["interview_magazine", "answer"] },
-      )
-    : await sendLLMRequest(
-        guest.apiConfig,
-        guest.preset,
-        llmMessages,
-        guest.regexes,
-        { characterName: guest.character.name, userName: guest.userName },
-        { appId: INTERVIEW_MAGAZINE_APP_ID, appTags: ["interview_magazine", "answer"] },
-      );
+  let raw: string;
+  if (params.onStreamDelta) {
+    let streamedAcc = "";
+    const streamed = await sendLLMStreamRequest(
+      guest.apiConfig,
+      guest.preset,
+      llmMessages,
+      guest.regexes,
+      { characterName: guest.character.name, userName: guest.userName },
+      { appId: INTERVIEW_MAGAZINE_APP_ID, appTags: ["interview_magazine", "answer"] },
+      {
+        onDelta: (chunk: string) => {
+          streamedAcc += chunk;
+          params.onStreamDelta?.(cleanText(streamedAcc, 1000));
+        },
+      },
+    );
+    raw = streamed.content;
+  } else {
+    raw = await sendLLMRequest(
+      guest.apiConfig,
+      guest.preset,
+      llmMessages,
+      guest.regexes,
+      { characterName: guest.character.name, userName: guest.userName },
+      { appId: INTERVIEW_MAGAZINE_APP_ID, appTags: ["interview_magazine", "answer"] },
+    );
+  }
 
   return cleanText(raw, 1000) || "（沉默了一会儿）这个问题，我需要从一个很小的地方说起。";
 }

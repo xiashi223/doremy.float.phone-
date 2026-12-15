@@ -49,13 +49,14 @@ export function buildGuestRecentMemorySnippet(
   userName: string,
   enabled = true,
 ): string {
+  void characterName;
   if (!enabled || typeof window === "undefined") return "";
   try {
     const ctx = prepareShortTermContext(characterId, INTERVIEW_MAGAZINE_APP_ID, {
-      charName: characterName,
       userName: userName || "用户",
     });
     const lines = ctx.unifiedRecentItems
+      .filter((item): item is Extract<typeof item, { kind: "event" }> => item.kind === "event")
       .map((item) => item.text.trim())
       .filter(Boolean)
       .slice(-18);

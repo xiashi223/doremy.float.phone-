@@ -1016,7 +1016,7 @@ export function loadNativeTimeline(
     }
 
     // 独立 SMS 轻桥接：仅暴露角色已知号码与已观察到的短信状态，绝不剧透未识破的虚拟小号。
-    for (const smsEntry of loadSmsProjectionEntries(characterId, { afterTimestamp: options?.afterTimestamp, userName, charName: characterName })) {
+    for (const smsEntry of loadSmsProjectionEntries(characterId, { afterTimestamp: options?.afterTimestamp, userName, charName })) {
         entries.push({
             id: smsEntry.id,
             sourceApp: "chat",
