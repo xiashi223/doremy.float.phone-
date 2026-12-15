@@ -794,7 +794,7 @@ export function DataManagement({ onNotice }: DataManagementProps) {
         </div>
       </div>
 
-      <ImageBackupPanel onNotice={notify} />
+      <ImageBackupPanel onNotice={onNotice} />
 
       <div className="data-section">
         <DataSectionTitle>Export & Import</DataSectionTitle>
