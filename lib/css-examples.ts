@@ -2,6 +2,45 @@
 // Shared CSS examples — used by CSS editors AND 小卷's CSS skill.
 // Curated top 30-50 most impactful selectors per location, with clear comments.
 
+export const GLOBAL_CSS_EXAMPLE = `/* ═══ 全局自定义 CSS 示例（全机生效） ═══ */
+/* 作用范围：手机桌面、Dock 栏、状态栏、所有内置 App 与弹窗的全局变量和样式。 */
+
+:root {
+  /* ── 核心全局颜色变量 ── */
+  --c-header-bg: #FFFFFF;         /* 标题栏底色 */
+  --c-page-body-bg: #FAFAFA;      /* 页面内容区底色 */
+  --c-card: #FFFFFF;              /* 卡片底色 */
+  --c-card-border: #E0E0E0;       /* 卡片边框 */
+  --c-panel: #FFFFFF;             /* 弹窗/抽屉底色 */
+  --c-panel-border: #E5E7EB;      /* 弹窗边框 */
+  --c-text-title: #2C3440;        /* 主要标题文字 */
+  --c-text: #797E85;              /* 普通正文文字 */
+  --c-icon-active: #4A4A4A;       /* 强调色/高亮图标 */
+  --c-icon: #A0A3A8;              /* 普通图标色 */
+  --c-input: #EBEBEB;             /* 输入框底色 */
+  --c-input-border: #DADBDF;      /* 输入框边框 */
+  --c-bubble-self: #246BFD;       /* 己方气泡色 */
+  --c-bubble-other: #FFFFFF;      /* 对方气泡色 */
+
+  /* ── 桌面图标与组件质感 ── */
+  --desktop-icon-radius: 16px;    /* 桌面图标圆角 */
+  --desktop-label-color: #1F2937; /* 桌面图标文字颜色 */
+}
+
+/* ── 桌面图标格子与 Dock 栏 ── */
+.icon-glyph-box {
+  /* border-radius: var(--desktop-icon-radius, 16px); */
+}
+
+.icon-label {
+  /* font-size: 11px; letter-spacing: 0.02em; */
+}
+
+.phone-dock {
+  /* background: rgba(255, 255, 255, 0.65); backdrop-filter: blur(22px); */
+}
+`;
+
 export const CHAT_SESSION_CSS_EXAMPLE = `/* ═══ 单独聊天室 CSS 示例 ═══ */
 /* 作用范围：只影响当前聊天室，不影响其他页面。 */
 
