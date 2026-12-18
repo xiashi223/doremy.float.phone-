@@ -31,4 +31,5 @@ export const CONTENT_APP_ACCENTS: Record<ContentAppId, string> = {
     vn: "#7C3AED",
     adventure: "#F97316",
     memo: "#8A3F35",
+    novel: "#3B3B42",
 };
