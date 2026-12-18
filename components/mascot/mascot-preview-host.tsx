@@ -13,9 +13,12 @@ import { useEffect, useState } from "react";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import {
   MEETING_INVITE_PREVIEW_EVENT,
+  SPLASH_PREVIEW_EVENT,
   STATUS_BAR_PREVIEW_EVENT,
   type MeetingInvitePreviewEventDetail,
   type MeetingInvitePreviewRequest,
+  type SplashPreviewEventDetail,
+  type SplashPreviewRequest,
   type StatusBarPreviewEventDetail,
   type StatusBarPreviewRequest,
 } from "@/lib/mascot-events";
@@ -63,8 +66,51 @@ function CardPreviewDialog({ request, onClose }: { request: MascotCardPreview; o
   );
 }
 
+function SplashPreviewDialog({ request, onClose }: { request: SplashPreviewRequest; onClose: () => void }) {
+  return (
+    <div
+      style={{ position: "fixed", inset: 0, zIndex: 4000, background: "rgba(10,10,14,0.62)", display: "flex", alignItems: "center", justifyContent: "center" }}
+      onClick={onClose}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div
+        style={{ background: "#1c1d24", borderRadius: 22, padding: "14px 16px 16px", width: "min(88vw, 350px)", boxShadow: "0 18px 48px rgba(0,0,0,0.48)" }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10, gap: 12 }}>
+          <span style={{ color: "#f2f2f5", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            开屏预览 · {request.name || "自定义开屏"}
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            style={{ border: 0, background: "rgba(255,255,255,0.12)", color: "#fff", borderRadius: 10, padding: "4px 12px", fontSize: "calc(12px*var(--app-text-scale,1))", cursor: "pointer", flex: "0 0 auto" }}
+          >
+            关闭
+          </button>
+        </div>
+        <div style={{ position: "relative", width: "100%", aspectRatio: "9 / 19", borderRadius: 26, overflow: "hidden", border: "1px solid rgba(255,255,255,0.14)", background: "#0f1015" }}>
+          <iframe
+            title="Splash Preview"
+            srcDoc={request.htmlString}
+            sandbox="allow-scripts"
+            style={{ width: "100%", height: "100%", border: 0, display: "block" }}
+          />
+          <div style={{ position: "absolute", left: "50%", bottom: 18, transform: "translateX(-50%)", width: 40, height: 40, borderRadius: "50%", background: "rgba(255,255,255,0.14)", backdropFilter: "blur(8px)", border: "1px solid rgba(255,255,255,0.28)", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontSize: 16, pointerEvents: "none" }}>
+            →
+          </div>
+        </div>
+        <div style={{ color: "rgba(255,255,255,0.45)", fontSize: "calc(10.5px*var(--app-text-scale,1))", textAlign: "center", marginTop: 8 }}>
+          真机比例沙箱预览（底部圆钮为实际开机时的点击进入位置参考）
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function MascotPreviewHost() {
   const [preview, setPreview] = useState<MascotCardPreview | null>(null);
+  const [splashPreview, setSplashPreview] = useState<SplashPreviewRequest | null>(null);
 
   useEffect(() => {
     const statusHandler = (event: Event) => {
@@ -72,6 +118,7 @@ export function MascotPreviewHost() {
       if (!detail?.request) return;
       detail.handled = true;
       const request: StatusBarPreviewRequest = detail.request;
+      setSplashPreview(null);
       setPreview({ ...request, kind: "status", title: "状态栏预览" });
     };
     const meetingHandler = (event: Event) => {
@@ -79,16 +126,29 @@ export function MascotPreviewHost() {
       if (!detail?.request) return;
       detail.handled = true;
       const request: MeetingInvitePreviewRequest = detail.request;
+      setSplashPreview(null);
       setPreview({ ...request, kind: "meeting", title: "邀请见面卡片预览" });
+    };
+    const splashHandler = (event: Event) => {
+      const detail = (event as CustomEvent<SplashPreviewEventDetail>).detail;
+      if (!detail?.request) return;
+      detail.handled = true;
+      setPreview(null);
+      setSplashPreview(detail.request);
     };
     window.addEventListener(STATUS_BAR_PREVIEW_EVENT, statusHandler);
     window.addEventListener(MEETING_INVITE_PREVIEW_EVENT, meetingHandler);
+    window.addEventListener(SPLASH_PREVIEW_EVENT, splashHandler);
     return () => {
       window.removeEventListener(STATUS_BAR_PREVIEW_EVENT, statusHandler);
       window.removeEventListener(MEETING_INVITE_PREVIEW_EVENT, meetingHandler);
+      window.removeEventListener(SPLASH_PREVIEW_EVENT, splashHandler);
     };
   }, []);
 
+  if (splashPreview) {
+    return <SplashPreviewDialog request={splashPreview} onClose={() => setSplashPreview(null)} />;
+  }
   if (!preview) return null;
   return <CardPreviewDialog request={preview} onClose={() => setPreview(null)} />;
 }

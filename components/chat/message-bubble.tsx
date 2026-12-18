@@ -2428,6 +2428,36 @@ function MediaFileBubble({
     const [imageRetryError, setImageRetryError] = useState("");
     const [imageFailureNotice, setImageFailureNotice] = useState("");
     const [showFilePreview, setShowFilePreview] = useState(false);
+    const [htmlSandboxContent, setHtmlSandboxContent] = useState<string | null>(null);
+    const [htmlSandboxLoading, setHtmlSandboxLoading] = useState(false);
+    const isHtmlFile = /\.html?$/i.test(title) || /^\s*<!doctype\s+html|^\s*<html/i.test(msg.mediaData?.fileText || "");
+
+    const handleOpenHtmlSandbox = useCallback(async (e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (msg.mediaData?.fileText && /<html|<body|<div|<script|<style/i.test(msg.mediaData.fileText) && !msg.mediaData.fileTextTruncated) {
+            setHtmlSandboxContent(msg.mediaData.fileText);
+            return;
+        }
+        const targetUrl = resolvedUrl || rawUrl;
+        if (!targetUrl) return;
+        setHtmlSandboxLoading(true);
+        try {
+            if (isMediaStoreRef(rawUrl)) {
+                const { loadMediaBlob } = await import("@/lib/media-cache-storage");
+                const media = await loadMediaBlob(rawUrl);
+                if (media?.blob) {
+                    setHtmlSandboxContent(await media.blob.text());
+                    return;
+                }
+            }
+            const res = await fetch(targetUrl);
+            setHtmlSandboxContent(await res.text());
+        } catch {
+            if (msg.mediaData?.fileText) setHtmlSandboxContent(msg.mediaData.fileText);
+        } finally {
+            setHtmlSandboxLoading(false);
+        }
+    }, [msg.mediaData?.fileText, msg.mediaData?.fileTextTruncated, rawUrl, resolvedUrl]);
 
     useEffect(() => {
         if (!isMediaStoreRef(rawUrl)) {
@@ -2663,6 +2693,7 @@ function MediaFileBubble({
         <div className="chat-media-file-wrap">
             <div className="chat-media-file-card chat-media-file-generic" onClick={(e) => {
                 e.stopPropagation();
+                if (isHtmlFile) { void handleOpenHtmlSandbox(e); return; }
                 if (msg.mediaData?.fileText) { setShowFilePreview(true); return; }
                 if (!url) return;
                 // 与右侧保存按钮同路：iOS 走系统分享卡，其余平台常规下载（window.open 在 iOS 上会跳浏览器）
@@ -2675,9 +2706,102 @@ function MediaFileBubble({
                     <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" /><path d="M14 2v6h6" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" />
                 </svg>
                 <span className="chat-media-file-title">{title}</span>
-                {msg.mediaData?.fileText && <span className="chat-media-file-time">点击预览文字</span>}
+                {isHtmlFile ? (
+                    <span className="chat-media-file-time" style={{ color: "var(--c-action-blue, #246bfd)", fontWeight: 500 }}>
+                        {htmlSandboxLoading ? "正在加载…" : "点击打开运行 · HTML"}
+                    </span>
+                ) : msg.mediaData?.fileText ? (
+                    <span className="chat-media-file-time">点击预览文字</span>
+                ) : null}
             </div>
+            {isHtmlFile && (
+                <button
+                    type="button"
+                    className="chat-media-file-save"
+                    title="在全屏安全沙箱中打开运行"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => { void handleOpenHtmlSandbox(e); }}
+                    style={{ marginRight: 4, color: "var(--c-action-blue, #246bfd)" }}
+                >
+                    ▶
+                </button>
+            )}
             {url && <MediaSaveButton url={url} filename={ensureExtension(title, "file")} />}
+            {htmlSandboxContent !== null && typeof document !== "undefined" && createPortal(
+                <div
+                    style={{
+                        position: "fixed",
+                        inset: 0,
+                        zIndex: 10050,
+                        background: "rgba(10, 10, 16, 0.88)",
+                        backdropFilter: "blur(12px)",
+                        display: "flex",
+                        flexDirection: "column",
+                    }}
+                    onClick={() => setHtmlSandboxContent(null)}
+                >
+                    <div
+                        style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            padding: "calc(env(safe-area-inset-top, 0px) + 10px) 16px 10px",
+                            background: "rgba(20, 20, 28, 0.95)",
+                            borderBottom: "1px solid rgba(255,255,255,0.1)",
+                            color: "#fff",
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <span style={{ fontSize: 14, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {title || "HTML 互动预览"}
+                        </span>
+                        <div style={{ display: "flex", gap: 8 }}>
+                            {msg.mediaData?.fileText && (
+                                <button
+                                    type="button"
+                                    onClick={() => { setHtmlSandboxContent(null); setShowFilePreview(true); }}
+                                    style={{
+                                        border: "1px solid rgba(255,255,255,0.18)",
+                                        background: "rgba(255,255,255,0.08)",
+                                        color: "#fff",
+                                        borderRadius: 999,
+                                        padding: "4px 12px",
+                                        fontSize: 12,
+                                        cursor: "pointer",
+                                    }}
+                                >
+                                    源码
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => setHtmlSandboxContent(null)}
+                                style={{
+                                    border: 0,
+                                    background: "rgba(255,255,255,0.16)",
+                                    color: "#fff",
+                                    borderRadius: 999,
+                                    padding: "4px 14px",
+                                    fontSize: 12,
+                                    fontWeight: 600,
+                                    cursor: "pointer",
+                                }}
+                            >
+                                关闭
+                            </button>
+                        </div>
+                    </div>
+                    <div style={{ flex: 1, position: "relative", background: "#fff" }} onClick={(e) => e.stopPropagation()}>
+                        <iframe
+                            title={title || "HTML 预览"}
+                            srcDoc={htmlSandboxContent}
+                            sandbox="allow-scripts"
+                            style={{ width: "100%", height: "100%", border: "none", display: "block" }}
+                        />
+                    </div>
+                </div>,
+                document.body,
+            )}
             {showFilePreview && msg.mediaData?.fileText && (
                 <div className="modal-overlay" onClick={() => setShowFilePreview(false)}>
                     <div className="modal-dialog" onClick={event => event.stopPropagation()} style={{ maxWidth: 560, width: "min(92vw, 560px)", maxHeight: "78vh", display: "flex", flexDirection: "column" }}>

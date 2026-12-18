@@ -41,6 +41,7 @@ import { resolveUserIdentity } from "@/lib/settings-storage";
 import type { UserIdentity } from "@/components/settings/user-identity";
 import { EmojiPanel } from "./emoji-panel";
 import { BilingualTextBlock } from "./message-bubble";
+import { MascotMessageContent } from "@/components/mascot/mascot-message-content";
 import { ChatFallbackAvatar } from "./chat-fallback-avatar";
 import { CHAT_APP_SETTINGS_UPDATED_EVENT, loadChatAppSettings } from "@/lib/chat-storage";
 import { shouldSendChatInputOnEnter } from "@/lib/chat-input-keyboard";
@@ -1003,7 +1004,24 @@ export function MascotChatRoom({ onBack, onDeleted }: MascotChatRoomProps) {
                             </span>
                         )}
                     </span>
-                    <span className="page-header-right">
+                    <span className="page-header-right" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <button
+                            type="button"
+                            onClick={() => updateMascotSettings({ workMode: settings.workMode === "chat_only" ? "auto" : "chat_only" })}
+                            title={settings.workMode === "chat_only" ? "当前：纯闲聊模式（点击切回自动干活）" : "当前：自动模式（点击切为纯闲聊）"}
+                            style={{
+                                border: "1px solid var(--c-card-border, rgba(0,0,0,0.1))",
+                                background: settings.workMode === "chat_only" ? "color-mix(in srgb, var(--c-action-blue, #246bfd) 14%, transparent)" : "var(--c-input, #f0f0f0)",
+                                color: "var(--c-text-title)",
+                                borderRadius: 999,
+                                padding: "3px 10px",
+                                fontSize: "calc(11px*var(--app-text-scale,1))",
+                                fontWeight: 500,
+                                cursor: "pointer",
+                            }}
+                        >
+                            {settings.workMode === "chat_only" ? "💬 闲聊" : "⚡ 自动"}
+                        </button>
                         <button className="page-back-btn" type="button" onClick={() => setShowInfo(true)} aria-label="更多">
                             <MoreHorizontal size={22} strokeWidth={1.5} />
                         </button>
@@ -1088,7 +1106,7 @@ export function MascotChatRoom({ onBack, onDeleted }: MascotChatRoomProps) {
                                     {renderMascotContextMenu(rawIndex, msg.role)}
                                     {renderImages(msg)}
                                     {getMascotMessageText(msg) ? (
-                                        <BilingualTextBlock text={getMascotMessageText(msg)} mode="markdown" defaultExpanded />
+                                        <MascotMessageContent text={getMascotMessageText(msg)} markdown />
                                     ) : null}
                                 </div>
                             </div>

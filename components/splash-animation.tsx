@@ -1,6 +1,11 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  loadCustomSplashConfig,
+  SPLASH_CONFIG_CHANGED_EVENT,
+  type CustomSplashConfig,
+} from "@/lib/splash-config";
 
 const SCRIPT = [
   { side: "right", text: "you ever zone out mid-toast?", start: 80, type: 0 },
@@ -73,11 +78,25 @@ function drawBalloonPath(ctx: CanvasRenderingContext2D, cx: number, cy: number, 
   ctx.closePath();
 }
 
-export function SplashAnimation() {
+export function SplashAnimation({ previewHtml }: { previewHtml?: string } = {}) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [customConfig, setCustomConfig] = useState<CustomSplashConfig>(() => loadCustomSplashConfig());
+
+  useEffect(() => {
+    if (typeof previewHtml === "string") return;
+    setCustomConfig(loadCustomSplashConfig());
+    const sync = () => setCustomConfig(loadCustomSplashConfig());
+    window.addEventListener(SPLASH_CONFIG_CHANGED_EVENT, sync);
+    return () => window.removeEventListener(SPLASH_CONFIG_CHANGED_EVENT, sync);
+  }, [previewHtml]);
+
+  const activeCustomHtml = typeof previewHtml === "string"
+    ? previewHtml.trim()
+    : (customConfig.enabled ? customConfig.htmlString.trim() : "");
 
   useLayoutEffect(() => {
+    if (activeCustomHtml) return;
     const stageEl = stageRef.current;
     const canvasEl = canvasRef.current;
     const context = canvasEl?.getContext("2d");
@@ -556,7 +575,28 @@ export function SplashAnimation() {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pageshow", onPageShow);
     };
-  }, []);
+  }, [activeCustomHtml]);
+
+  if (activeCustomHtml) {
+    return (
+      <div className="splash-animation-stage" aria-hidden>
+        <iframe
+          title="Custom Splash"
+          srcDoc={activeCustomHtml}
+          sandbox="allow-scripts"
+          style={{
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: "100%",
+            border: 0,
+            background: "transparent",
+            pointerEvents: "none",
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div ref={stageRef} className="splash-animation-stage" aria-hidden>

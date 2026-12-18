@@ -54,7 +54,84 @@ export type MascotToolPackage = {
 // ── 工具参数 Schema 定义 ────────────────────────────────
 
 // ── CSS 工具 ──
-const CSS_LOCATION_ENUM = ["chat_app", "chat_session", "mascot_chat", "story", "music", "calendar"];
+const CSS_LOCATION_ENUM = ["global", "chat_app", "chat_session", "mascot_chat", "story", "music", "calendar"];
+
+const UPDATE_THEME_COLORS_SCHEMA = {
+    type: "object",
+    properties: {
+        colors: {
+            type: "object",
+            description: "要修改的主题颜色变量键值对象，键名以 -- 开头（如 --c-header-bg、--c-page-body-bg、--c-card、--c-card-border、--c-panel、--c-panel-border、--c-text-title、--c-text、--c-icon-active、--c-icon、--c-input、--c-input-border、--c-bubble-self、--c-bubble-other、--c-success、--c-danger、--c-warning），值为颜色字符串；传空字符串表示恢复该变量默认值",
+        },
+        replace: { type: "boolean", description: "true=清空原有配色覆盖后只保留本次传入的变量；false（默认）=增量合并修改" },
+    },
+    required: ["colors"],
+    additionalProperties: false,
+};
+
+const SET_THEME_WALLPAPER_SCHEMA = {
+    type: "object",
+    properties: {
+        assetId: { type: "string", description: "图像素材库中的 assetId（先通过图像处理套件生成或导入用户图片获得）；不传或 clear=true 时清除壁纸" },
+        opacity: { type: "number", description: "可选：壁纸不透明度（0.1~1），默认保持当前设置" },
+        blur: { type: "number", description: "可选：壁纸模糊度像素（0~40），默认保持当前设置" },
+        clear: { type: "boolean", description: "可选：true 时清除当前壁纸" },
+    },
+    additionalProperties: false,
+};
+
+const SET_DESKTOP_ICON_SCHEMA = {
+    type: "object",
+    properties: {
+        app: { type: "string", description: "要换图标的内置应用名或 id（如 聊天/chat、朋友圈/moments、故事/story、音乐/music、设置/settings 等）" },
+        assetId: { type: "string", description: "图像素材库中的 assetId" },
+    },
+    required: ["app", "assetId"],
+    additionalProperties: false,
+};
+
+const SLICE_GRID_ICONS_SCHEMA = {
+    type: "object",
+    properties: {
+        assetId: { type: "string", description: "九宫格/多宫格整张图标图的素材 assetId" },
+        rows: { type: "number", description: "网格行数（1~6），默认 3" },
+        cols: { type: "number", description: "网格列数（1~6），默认 3" },
+        apps: {
+            type: "array",
+            items: { type: "string" },
+            description: "按从左到右、从上到下顺序对应的内置应用名或 id 列表，如 [\"聊天\",\"朋友圈\",\"故事\",\"音乐\",\"日历\",\"设置\"]",
+        },
+        marginRatio: { type: "number", description: "可选：每格向内裁边比例（0~0.2），默认 0.04，用于避开拼图分割线" },
+    },
+    required: ["assetId", "apps"],
+    additionalProperties: false,
+};
+
+const DESKTOP_PRESET_NAME_SCHEMA = {
+    type: "object",
+    properties: {
+        name: { type: "string", description: "桌面方案名称（如「法式奶油晨光」「午夜霓虹」）" },
+    },
+    required: ["name"],
+    additionalProperties: false,
+};
+
+const SET_CUSTOM_SPLASH_SCHEMA = {
+    type: "object",
+    properties: {
+        name: { type: "string", description: "开屏动画方案名称" },
+        htmlString: { type: "string", description: "完整自包含的 HTML5 开屏文档（内联 CSS/JS/SVG/Canvas，高定电影级动效，不要写死 100vh 滚动条，推荐 position:fixed; inset:0; overflow:hidden）" },
+        autoPreview: { type: "boolean", description: "保存后是否立即弹出真机比例预览窗，默认 true" },
+    },
+    required: ["htmlString"],
+    additionalProperties: false,
+};
+
+const EMPTY_OBJECT_SCHEMA = {
+    type: "object",
+    properties: {},
+    additionalProperties: false,
+};
 
 const SESSION_NAME_DESC = "（仅 location=chat_session 或 story 时使用）会话名：聊天室填角色名/备注名/群名；剧情会话填角色名/标题。不传则用当前页面正在打开的会话；当前页面没打开会话时，工具会返回可选会话列表让你确认。mascot_chat 不需要传。";
 
@@ -1078,11 +1155,14 @@ export const MASCOT_TOOL_PACKAGES: MascotToolPackage[] = [
     {
         id: "css_pack",
         label: "CSS样式套件",
-        description: "查看 / 覆写 / 清除 各页面的自定义 CSS。工作流：先 读取CSS 拿到当前内容和可用选择器，再把（要保留的旧内容 + 要修改的部分）拼成完整新内容，最后 覆写CSS 写回。",
+        description: "查看 / 覆写 / 清除 各页面与全局(global)的自定义 CSS，以及修改整机 16+ 核心主题色变量、设置桌面壁纸。工作流：改 CSS 前先 读取CSS 拿到当前内容和可用选择器；改全机配色可直接用 设置主题配色。",
         subTools: [
-            { name: "读取CSS", description: "读取指定位置的当前 CSS 内容 + 该位置可用的选择器/变量参考。修改前必读。不传 location 时返回 5 个位置的状态概览。", parameterSchema: READ_CSS_SCHEMA },
-            { name: "覆写CSS", description: "用新内容替换该位置的全部 CSS。需要小卷自己把（保留的旧规则 + 改动）拼成完整内容再写入。", parameterSchema: OVERWRITE_CSS_SCHEMA },
-            { name: "清除CSS", description: "清空指定位置的所有自定义 CSS。", parameterSchema: CLEAR_CSS_SCHEMA },
+            { name: "读取CSS", description: "读取指定位置（含 global 全局CSS）的当前 CSS 内容 + 该位置可用的选择器/变量参考。修改前必读。不传 location 时返回全部位置的状态概览。", parameterSchema: READ_CSS_SCHEMA },
+            { name: "覆写CSS", description: "用新内容替换该位置（含 global 全局CSS）的全部 CSS。需要把（保留的旧规则 + 改动）拼成完整内容再写入。", parameterSchema: OVERWRITE_CSS_SCHEMA },
+            { name: "清除CSS", description: "清空指定位置（含 global 全局CSS）的所有自定义 CSS。", parameterSchema: CLEAR_CSS_SCHEMA },
+            { name: "读取主题配置", description: "读取当前整机主题名称、16+ 核心颜色变量（cssOverrides）、壁纸与图标皮肤状态、已保存的桌面方案列表及自定义开屏状态。", parameterSchema: EMPTY_OBJECT_SCHEMA },
+            { name: "设置主题配色", description: "直接修改整机核心主题颜色变量（如 --c-header-bg、--c-page-body-bg、--c-card、--c-text-title、--c-bubble-self 等），全机立即生效。", parameterSchema: UPDATE_THEME_COLORS_SCHEMA },
+            { name: "设置桌面壁纸", description: "用图像素材库里的 assetId 设置或清除手机桌面壁纸（可调不透明度与模糊度）。", parameterSchema: SET_THEME_WALLPAPER_SCHEMA },
         ],
         usageGuide: CSS_PROMPT,
     },
@@ -1212,15 +1292,22 @@ export const MASCOT_TOOL_PACKAGES: MascotToolPackage[] = [
     {
         id: "widget_pack",
         label: "桌面组件套件",
-        description: "创建 / 更新 / 预览 / 摆放 DIY 桌面组件（自包含 HTML，沙箱渲染）。更新后桌面实时热更新，适合小步迭代。",
+        description: "创建 / 更新 / 预览 / 摆放 DIY 桌面组件（支持 postMessage 跳 App），更换单个或九宫格切图批量换桌面图标，保存/切换整机桌面方案，以及定制电影级 HTML 开屏动画。",
         subTools: [
             { name: "列出组件目录", description: "列出内置组件与 DIY 组件模板（含 templateId、尺寸、模式）。", parameterSchema: LIST_WIDGET_CATALOG_SCHEMA },
             { name: "查看桌面布局", description: "查看某一页 6x4 网格的占用情况和该页组件实例列表（含实例 id）。", parameterSchema: READ_DESKTOP_LAYOUT_SCHEMA },
-            { name: "创建DIY组件", description: "用完整 HTML 新建 DIY 组件模板，默认自动摆上桌面空位。", parameterSchema: CREATE_DIY_WIDGET_SCHEMA },
+            { name: "创建DIY组件", description: "用完整 HTML 新建 DIY 组件模板，默认自动摆上桌面空位。支持点击发送 OS_CMD 打开指定 App。", parameterSchema: CREATE_DIY_WIDGET_SCHEMA },
             { name: "更新DIY组件", description: "修改 DIY 模板的名称/尺寸/HTML；桌面上的实例实时热更新。", parameterSchema: UPDATE_DIY_WIDGET_SCHEMA },
             { name: "预览DIY组件", description: "在对话里弹窗预览某个 DIY 模板的当前效果，不离开聊天。", parameterSchema: PREVIEW_DIY_WIDGET_SCHEMA },
             { name: "摆放组件", description: "把 DIY 模板或内置组件摆上桌面；不传行列时自动找空位。", parameterSchema: PLACE_WIDGET_SCHEMA },
             { name: "移除DIY组件", description: "把 DIY 实例移下桌面，或删除 DIY 模板（连同其所有桌面实例）。", parameterSchema: REMOVE_DIY_WIDGET_SCHEMA },
+            { name: "设置桌面图标", description: "用图像素材 assetId 更换单个内置应用的桌面图标，实时生效。", parameterSchema: SET_DESKTOP_ICON_SCHEMA },
+            { name: "切图批量换图标", description: "将一张九宫格/多宫格图标大图按 rows×cols 自动均匀切图，并按顺序批量更换多个桌面图标。", parameterSchema: SLICE_GRID_ICONS_SCHEMA },
+            { name: "保存桌面方案", description: "将当前整机外观（配色、全局CSS、壁纸、图标皮肤、小组件与桌面布局）一键保存为命名方案。", parameterSchema: DESKTOP_PRESET_NAME_SCHEMA },
+            { name: "应用桌面方案", description: "按方案名一键切换整机外观与桌面布局。", parameterSchema: DESKTOP_PRESET_NAME_SCHEMA },
+            { name: "设置自定义开屏", description: "用完整自包含 HTML/CSS/Canvas 设置电影级自定义开屏动画，保存后自动弹出真机比例预览窗。", parameterSchema: SET_CUSTOM_SPLASH_SCHEMA },
+            { name: "预览自定义开屏", description: "在真机比例预览窗中重新播放当前已保存的自定义开屏动画。", parameterSchema: EMPTY_OBJECT_SCHEMA },
+            { name: "恢复默认开屏", description: "关闭自定义开屏，恢复系统默认的流体气球开屏动画。", parameterSchema: EMPTY_OBJECT_SCHEMA },
         ],
         usageGuide: WIDGET_PROMPT,
     },
@@ -1413,6 +1500,16 @@ const MASCOT_NATIVE_TOOL_NAMES: Record<string, string> = {
     "预览DIY组件": "mascot_preview_diy_widget",
     "摆放组件": "mascot_place_widget",
     "移除DIY组件": "mascot_remove_diy_widget",
+    "读取主题配置": "mascot_read_theme_overview",
+    "设置主题配色": "mascot_update_theme_colors",
+    "设置桌面壁纸": "mascot_set_theme_wallpaper",
+    "设置桌面图标": "mascot_set_desktop_icon",
+    "切图批量换图标": "mascot_slice_grid_icons",
+    "保存桌面方案": "mascot_save_desktop_preset",
+    "应用桌面方案": "mascot_apply_desktop_preset",
+    "设置自定义开屏": "mascot_set_custom_splash",
+    "预览自定义开屏": "mascot_preview_custom_splash",
+    "恢复默认开屏": "mascot_reset_custom_splash",
 };
 
 const MASCOT_NATIVE_LOADER_NAMES: Record<string, string> = {
@@ -1510,10 +1607,22 @@ export type MascotToolContext = {
 export async function executeMascotToolCall(call: ToolCall, ctx: MascotToolContext): Promise<ToolResult> {
     try {
         switch (call.name) {
-            // ─── CSS ───
+            // ─── CSS 与全局主题 ───
             case "读取CSS": return await handleReadCss(call.args, ctx);
             case "覆写CSS": return await handleOverwriteCss(call.args, ctx);
             case "清除CSS": return await handleClearCss(call.args, ctx);
+            case "读取主题配置": {
+                const themeTools = await import("./mascot-theme-tools");
+                return await themeTools.handleReadThemeOverview();
+            }
+            case "设置主题配色": {
+                const themeTools = await import("./mascot-theme-tools");
+                return await themeTools.handleUpdateThemeColors(call.args);
+            }
+            case "设置桌面壁纸": {
+                const themeTools = await import("./mascot-theme-tools");
+                return await themeTools.handleSetThemeWallpaper(call.args);
+            }
             // ─── 线上聊天状态栏 ───
             case "读取线上状态栏": return await handleReadStatusBar(call.args, ctx);
             case "写线上状态栏": return await handleWriteStatusBar(call.args, ctx);
@@ -1582,7 +1691,7 @@ export async function executeMascotToolCall(call: ToolCall, ctx: MascotToolConte
             case "添加正则规则": return await handleAddRegexRule(call.args);
             case "更新正则规则": return await handleUpdateRegexRule(call.args);
 
-            // ─── 桌面组件 ───
+            // ─── 桌面组件、图标、预设与开屏 ───
             case "列出组件目录": return await handleListWidgetCatalog();
             case "查看桌面布局": return await handleReadDesktopLayout(call.args);
             case "创建DIY组件": return await handleCreateDiyWidget(call.args);
@@ -1590,6 +1699,34 @@ export async function executeMascotToolCall(call: ToolCall, ctx: MascotToolConte
             case "预览DIY组件": return await handlePreviewDiyWidget(call.args);
             case "摆放组件": return await handlePlaceWidget(call.args);
             case "移除DIY组件": return await handleRemoveDiyWidget(call.args);
+            case "设置桌面图标": {
+                const themeTools = await import("./mascot-theme-tools");
+                return await themeTools.handleSetDesktopIconSkin(call.args);
+            }
+            case "切图批量换图标": {
+                const themeTools = await import("./mascot-theme-tools");
+                return await themeTools.handleSliceGridIcons(call.args);
+            }
+            case "保存桌面方案": {
+                const themeTools = await import("./mascot-theme-tools");
+                return await themeTools.handleSaveDesktopPreset(call.args);
+            }
+            case "应用桌面方案": {
+                const themeTools = await import("./mascot-theme-tools");
+                return await themeTools.handleApplyDesktopPreset(call.args);
+            }
+            case "设置自定义开屏": {
+                const themeTools = await import("./mascot-theme-tools");
+                return await themeTools.handleSetCustomSplash(call.args);
+            }
+            case "预览自定义开屏": {
+                const themeTools = await import("./mascot-theme-tools");
+                return await themeTools.handlePreviewCustomSplash();
+            }
+            case "恢复默认开屏": {
+                const themeTools = await import("./mascot-theme-tools");
+                return await themeTools.handleResetCustomSplash();
+            }
 
             // ─── 独家特调 ───
             case "列出酒柜": case "读取材料": case "读取制作说明": case "创建材料": case "更新材料": case "保存配方":
@@ -1734,6 +1871,7 @@ async function handleUploadCssAsset(args: Record<string, unknown>): Promise<Tool
 // ── CSS Handlers ────────────────────────────────
 
 const CSS_LOCATION_LABELS: Record<string, { label: string; storageKey?: string; needsSession?: "chat" | "story" }> = {
+    global: { label: "全局自定义 CSS（全机生效）" },
     chat_app: { label: "聊天应用 CSS", storageKey: "chat-app-custom-css" },
     chat_session: { label: "单独聊天室 CSS", needsSession: "chat" },
     mascot_chat: { label: "AI助手聊天室 CSS" },
@@ -1745,10 +1883,13 @@ const CSS_LOCATION_LABELS: Record<string, { label: string; storageKey?: string; 
 async function handleListCssLocations(): Promise<ToolResult> {
     const { kvGet } = await import("./kv-db");
     const { getMascotSettingsSnapshot } = await import("./mascot-settings");
+    const { readThemeProfile } = await import("./theme-storage");
     const lines: string[] = [];
     for (const [key, info] of Object.entries(CSS_LOCATION_LABELS)) {
         let status = "—";
-        if (key === "mascot_chat") {
+        if (key === "global") {
+            status = readThemeProfile().globalCustomCSS?.trim() ? "已设置" : "空";
+        } else if (key === "mascot_chat") {
             status = getMascotSettingsSnapshot().chatCustomCSS ? "已设置" : "空";
         } else if (info.storageKey) {
             const has = !!kvGet(info.storageKey);
@@ -1835,6 +1976,10 @@ async function resolveStorySession(sessionName: string | undefined, ctx: MascotT
 
 async function readCssAt(location: string, ctx: MascotToolContext, sessionName?: string): Promise<{ css: string; sessionId?: string; displayName?: string; note?: string; choices?: string[] }> {
     const { kvGet } = await import("./kv-db");
+    if (location === "global") {
+        const { readThemeProfile } = await import("./theme-storage");
+        return { css: readThemeProfile().globalCustomCSS || "" };
+    }
     if (location === "chat_app") return { css: kvGet("chat-app-custom-css") || "" };
     if (location === "mascot_chat") {
         const { getMascotSettingsSnapshot } = await import("./mascot-settings");
@@ -1907,6 +2052,7 @@ async function handleReadCss(args: Record<string, unknown>, ctx: MascotToolConte
 
     const cssExamples = await import("./css-examples");
     const refMap: Record<string, string> = {
+        global: cssExamples.GLOBAL_CSS_EXAMPLE,
         chat_app: cssExamples.CHAT_APP_CSS_EXAMPLE,
         chat_session: cssExamples.CHAT_SESSION_CSS_EXAMPLE,
         mascot_chat: cssExamples.CHAT_SESSION_CSS_EXAMPLE,
@@ -1927,6 +2073,13 @@ async function handleReadCss(args: Record<string, unknown>, ctx: MascotToolConte
 async function writeCssAt(location: string, css: string, ctx: MascotToolContext, sessionName?: string): Promise<{ displayName?: string }> {
     const { kvSet, kvRemove } = await import("./kv-db");
     const trimmed = css.trim();
+    if (location === "global") {
+        const { readThemeProfile, writeThemeProfile } = await import("./theme-storage");
+        const profile = readThemeProfile();
+        writeThemeProfile({ ...profile, globalCustomCSS: trimmed });
+        if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("theme-css-updated"));
+        return {};
+    }
     if (location === "chat_app") {
         if (trimmed) kvSet("chat-app-custom-css", trimmed); else kvRemove("chat-app-custom-css");
         if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("chat-app-css-updated"));

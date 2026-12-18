@@ -331,6 +331,33 @@ export async function resolveCustomStickerMap(characterId: string): Promise<Reco
     return result;
 }
 
+/** Load all stickers across all custom packs (deduplicated by name, for mascot assistant). */
+export function loadAllCustomStickers(): StickerItem[] {
+    const packs = readPacks();
+    const seen = new Set<string>();
+    const out: StickerItem[] = [];
+    for (const pack of packs) {
+        for (const s of pack.stickers) {
+            const name = (s.name || "").trim();
+            if (!name || seen.has(name)) continue;
+            seen.add(name);
+            out.push(s);
+        }
+    }
+    return out;
+}
+
+/** Find any custom sticker by name across all packs, and resolve its display URL. */
+export async function resolveAnyCustomStickerUrlByName(name: string): Promise<string | null> {
+    const clean = (name || "").trim();
+    if (!clean) return null;
+    const item = loadAllCustomStickers().find((s) => (s.name || "").trim() === clean);
+    if (!item) return null;
+    if (item.externalUrl) return item.externalUrl;
+    if (item.assetId) return getThemeAssetDataUrl(item.assetId);
+    return null;
+}
+
 /** Resolve all sticker URLs for a pack → { name: dataUrl }. */
 export async function resolvePackStickerMap(pack: StickerPack): Promise<Record<string, string>> {
     if (pack.stickers.length === 0) return {};

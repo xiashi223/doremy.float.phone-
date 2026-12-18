@@ -3893,6 +3893,40 @@ async function executeAgentComputerTool(call: ToolCall, context?: ToolExecutionC
 
 // ── Send File Tool ───────────────────────────────
 
+function buildLocalFileBlobFromContent(content: string, format: string): { blob: Blob; mime: string; ext: string } {
+    const fmt = format.toLowerCase();
+    if (fmt === "html" || fmt === "htm") {
+        return { blob: new Blob([content], { type: "text/html;charset=utf-8" }), mime: "text/html", ext: "html" };
+    }
+    if (fmt === "doc" || fmt === "docx" || fmt === "word") {
+        const escaped = content
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/\n/g, "<br/>");
+        const wordHtml = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"></head><body style="font-family:sans-serif;line-height:1.6">${escaped}</body></html>`;
+        return { blob: new Blob([wordHtml], { type: "application/msword;charset=utf-8" }), mime: "application/msword", ext: "doc" };
+    }
+    if (fmt === "xls" || fmt === "xlsx" || fmt === "excel") {
+        const rows = content.trim().split(/\r?\n/).map((line) => {
+            const cells = line.includes("\t") ? line.split("\t") : line.split(",");
+            return `<tr>${cells.map((c) => `<td>${c.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;")}</td>`).join("")}</tr>`;
+        }).join("");
+        const excelHtml = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"></head><body><table border="1">${rows}</table></body></html>`;
+        return { blob: new Blob([excelHtml], { type: "application/vnd.ms-excel;charset=utf-8" }), mime: "application/vnd.ms-excel", ext: "xls" };
+    }
+    if (fmt === "csv") {
+        return { blob: new Blob(["\uFEFF" + content], { type: "text/csv;charset=utf-8" }), mime: "text/csv", ext: "csv" };
+    }
+    if (fmt === "json") {
+        return { blob: new Blob([content], { type: "application/json;charset=utf-8" }), mime: "application/json", ext: "json" };
+    }
+    if (fmt === "md" || fmt === "markdown") {
+        return { blob: new Blob([content], { type: "text/markdown;charset=utf-8" }), mime: "text/markdown", ext: "md" };
+    }
+    return { blob: new Blob([content], { type: "text/plain;charset=utf-8" }), mime: "text/plain", ext: "txt" };
+}
+
 async function executeSendFileTool(call: ToolCall): Promise<ToolResult> {
     const capability = getInternalCapability(SEND_FILE_CAPABILITY_ID);
     if (!capability || !capability.enabled || capability.mode === "off") {
@@ -3900,12 +3934,34 @@ async function executeSendFileTool(call: ToolCall): Promise<ToolResult> {
     }
 
     const args = call.args || {};
+    const rawContent = typeof args.content === "string" ? args.content : (typeof args.body === "string" ? args.body : (typeof args.text === "string" ? args.text : ""));
+    const rawFileName = typeof args.fileName === "string" ? args.fileName.trim() : (typeof args.filename === "string" ? args.filename.trim() : "");
+    const rawFormat = typeof args.format === "string" ? args.format.trim().toLowerCase() : "";
     const rawUrl = typeof args.url === "string" ? args.url.trim() : "";
     const fileType = typeof args.type === "string" ? args.type : "";
     const title = typeof args.title === "string" ? args.title.trim() : "";
 
+    // 免小电脑直接生成本地文件分支
+    if (rawContent.trim()) {
+        const baseTitle = rawFileName || title || "未命名文件";
+        const extFromName = baseTitle.includes(".") ? (baseTitle.split(".").pop()?.toLowerCase() || "") : "";
+        const format = rawFormat || extFromName || (/^\s*<!doctype\s+html|^\s*<html/i.test(rawContent) ? "html" : "txt");
+        const { blob, mime, ext } = buildLocalFileBlobFromContent(rawContent, format);
+        const finalName = baseTitle.includes(".") ? baseTitle : `${baseTitle}.${ext}`;
+        const ref = await storeMediaBlob(blob, mime, "file");
+        return {
+            name: call.name,
+            success: true,
+            data: `本地文件已生成并发送：${finalName}（${rawContent.length} 字符）`,
+            continueConversation: true,
+            persistToHistory: false,
+            userNotice: `📄 发送了文件《${finalName}》`,
+            mediaAttachments: [{ type: "file", url: ref, title: finalName }],
+        };
+    }
+
     if (!rawUrl) {
-        return { name: call.name, success: false, error: "缺少文件 URL", continueConversation: false };
+        return { name: call.name, success: false, error: "请提供 content（直接写文件内容）或 url（外部文件链接）", continueConversation: false };
     }
 
     const validTypes = ["audio", "image", "video", "file"] as const;

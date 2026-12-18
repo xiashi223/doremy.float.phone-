@@ -94,3 +94,22 @@ export function requestMeetingInvitePreview(request: MeetingInvitePreviewRequest
   window.dispatchEvent(new CustomEvent<MeetingInvitePreviewEventDetail>(MEETING_INVITE_PREVIEW_EVENT, { detail }));
   return detail.handled;
 }
+
+// ── Mascot → UI: open custom splash preview dialog ──
+export const SPLASH_PREVIEW_EVENT = "mascot-splash-preview";
+
+export type SplashPreviewRequest = {
+  name: string;
+  htmlString: string;
+};
+
+export type SplashPreviewEventDetail = {
+  request: SplashPreviewRequest;
+  handled: boolean;
+};
+
+export function requestSplashPreview(request: SplashPreviewRequest): boolean {
+  const detail: SplashPreviewEventDetail = { request, handled: false };
+  window.dispatchEvent(new CustomEvent<SplashPreviewEventDetail>(SPLASH_PREVIEW_EVENT, { detail }));
+  return detail.handled;
+}

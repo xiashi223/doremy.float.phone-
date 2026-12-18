@@ -1505,11 +1505,12 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   useEffect(() => {
     activeAppRef.current = activeApp;
   }, [activeApp]);
-  // Listen for theme CSS updates from 小卷
+  // Listen for theme CSS / color / wallpaper / icon updates from 小卷
   useEffect(() => {
     const onThemeUpdate = () => {
       const fresh = readThemeProfile();
-      setDraftTheme(prev => ({ ...prev, globalCustomCSS: fresh.globalCustomCSS }));
+      setSavedTheme(fresh);
+      setDraftTheme(fresh);
     };
     window.addEventListener("theme-css-updated", onThemeUpdate);
 
