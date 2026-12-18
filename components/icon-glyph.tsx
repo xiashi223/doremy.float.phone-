@@ -64,6 +64,7 @@ const MDI_PATHS: Record<IconId, string> = {
   wallet: mdiWallet,
   anonymous_qa: mdiCommentQuestionOutline,
   sms: mdiMessageProcessing,
+  novel: mdiBookOpenVariant,
   chat: mdiMessageProcessing,
   diary: mdiBookOpenPageVariant,
   music: mdiMusic,

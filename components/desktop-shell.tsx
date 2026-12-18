@@ -27,6 +27,7 @@ import { ListeningGlow } from "@/components/music/listening-glow";
 import MiniAppWindow from "@/components/music/mini-app-window";
 import { PhoneCalendarApp } from "@/components/calendar-app";
 import { PhoneQaApp } from "@/components/phone-qa-app";
+import { NovelApp } from "@/components/novel/novel-app";
 import { ChatPluginPageBoundary } from "@/components/chat/chat-plugin-page-boundary";
 import { ResourceHubApp } from "@/components/resource-hub/resource-hub-app";
 import "@/lib/qa-error-log";
@@ -600,6 +601,21 @@ function migrateMemoArchiveIcon(layout: DesktopLayout, widgets: WidgetInstance[]
   const used = new Set((next.page4 ?? []).map(icon => `${icon.row},${icon.col}`));
   const free = findNearestFreeCell(4, 1, occupied, used);
   if (free) { next.page4.push({ id: "memo", ...free }); kvSet(MEMO_ICON_MIGRATION_KEY, "1"); }
+  return next;
+}
+
+const NOVEL_ICON_MIGRATION_KEY = "ai_phone_novel_icon_v1";
+function migrateNovelIcon(layout: DesktopLayout, widgets: WidgetInstance[], dock: DesktopIconId[], folders: DesktopFolderMap, hiddenIds: Set<DesktopIconId> = new Set()): DesktopLayout {
+  if (kvGet(NOVEL_ICON_MIGRATION_KEY) === "1") return layout;
+  const folderMembers = new Set(Object.values(folders).flatMap(folder => folder.icons));
+  const already = getDesktopPageKeysForState(layout, widgets).some(pageKey => (layout[pageKey] ?? []).some(icon => icon.id === "novel"));
+  if (already || dock.includes("novel") || folderMembers.has("novel") || hiddenIds.has("novel")) { kvSet(NOVEL_ICON_MIGRATION_KEY, "1"); return layout; }
+  const next = cloneDesktopLayout(layout, widgets);
+  ensureDesktopPage(next, "page4" as DesktopPageKey);
+  const occupied = buildWidgetOccupancy(widgets.filter(widget => widget.page === 4));
+  const used = new Set((next.page4 ?? []).map(icon => `${icon.row},${icon.col}`));
+  const free = findNearestFreeCell(5, 1, occupied, used);
+  if (free) { next.page4.push({ id: "novel", ...free }); kvSet(NOVEL_ICON_MIGRATION_KEY, "1"); }
   return next;
 }
 
@@ -1870,11 +1886,12 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
           const withHeartcraft = migrateHeartcraftIcon(migratedLayout, hydratedWidgets, hydratedDock, sane.folders, hydratedHidden);
           const withFocus = migrateFocusCompanionIcon(withHeartcraft, hydratedWidgets, hydratedDock, sane.folders, hydratedHidden);
           const withMemo = migrateMemoArchiveIcon(withFocus, hydratedWidgets, hydratedDock, sane.folders, hydratedHidden);
-          const withQuestionnaire = migrateQuestionnaireIcon(withMemo, hydratedWidgets, hydratedDock, sane.folders);
+          const withNovel = migrateNovelIcon(withMemo, hydratedWidgets, hydratedDock, sane.folders, hydratedHidden);
+          const withQuestionnaire = migrateQuestionnaireIcon(withNovel, hydratedWidgets, hydratedDock, sane.folders);
           setFolders(sane.folders);
           setLayout(withQuestionnaire);
           if (sane.changed) writeDesktopFolders(sane.folders);
-          if (sane.changed || withFocus !== withHeartcraft || withMemo !== withFocus || withQuestionnaire !== withMemo || kvGet(NEW_LIFESTYLE_APPS_PAGE_MIGRATION_KEY) === "1") {
+          if (sane.changed || withFocus !== withHeartcraft || withMemo !== withFocus || withNovel !== withMemo || withQuestionnaire !== withNovel || kvGet(NEW_LIFESTYLE_APPS_PAGE_MIGRATION_KEY) === "1") {
             kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(withQuestionnaire));
           }
           setDesktopReady(true);
@@ -5235,6 +5252,10 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
 
     if (activeApp === "vnmode") {
       return <VnApp onClose={() => returnToDesktop()} />;
+    }
+
+    if (activeApp === "novel") {
+      return <NovelApp onClose={() => returnToDesktop()} onNotice={setNotice} />;
     }
 
     if (activeApp === "reading") {

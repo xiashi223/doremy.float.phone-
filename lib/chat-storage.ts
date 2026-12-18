@@ -381,6 +381,8 @@ export type ChatMessage = {
         shortTermMemorySource?: "anonymous_qa" | string;
         /** 桌宠互动留痕：动作与合并后的次数；连着做同一个动作时并入同一条。 */
         petEvent?: { event: string; count: number };
+        /** NovelNow 章节分享快照，点击气泡可阅读全文或跳转原章节。 */
+        novelChapterSnapshot?: import("./novel-storage").NovelChapterSnapshot;
     };
     isTyping?: boolean; // temporary flag for UI rendering
     statusPanel?: string; // AI display-only status content from [状态栏] tags

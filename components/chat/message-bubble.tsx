@@ -966,8 +966,72 @@ function PaymentRequestBubble({ msg, charName, userName, onShowDetail }: {
 
 // ── Custom App Card ─────────────────────────────
 
+function NovelSnapshotCardBubble({ msg }: { msg: ChatMessage }) {
+    const snap = msg.mediaData?.novelChapterSnapshot;
+    const [open, setOpen] = useState(false);
+    if (!snap) return null;
+    return (
+        <>
+            <button
+                type="button"
+                className="chat-app-card"
+                style={{ "--chat-app-card-accent": "#3b3b42", textAlign: "left", width: "100%" } as React.CSSProperties}
+                onClick={(e) => { e.stopPropagation(); setOpen(true); }}
+            >
+                <div className="chat-app-card-head">
+                    <span className="chat-app-card-icon" aria-hidden>
+                        <Blocks size={16} strokeWidth={2} />
+                    </span>
+                    <span className="chat-app-card-name">NovelNow</span>
+                    <span className="chat-app-card-status">章节快照</span>
+                </div>
+                <div className="chat-app-card-title">{snap.title}</div>
+                <div className="chat-app-card-subtitle">{snap.author} · {snap.chapter}</div>
+                {snap.note ? <div className="chat-app-card-body">{snap.note}</div> : null}
+            </button>
+            {open && typeof document !== "undefined" && createPortal(
+                <div className="modal-overlay" data-ui="modal" onClick={() => setOpen(false)}>
+                    <div
+                        className="modal-dialog"
+                        data-ui="modal-dialog"
+                        style={{ maxHeight: "80vh", display: "flex", flexDirection: "column" }}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="modal-header" data-ui="modal-header">
+                            <h3 className="modal-title">{snap.title} · {snap.chapter}</h3>
+                            <button type="button" className="ui-bare-btn" onClick={() => setOpen(false)}>✕</button>
+                        </div>
+                        <div className="modal-body" data-ui="modal-body" style={{ overflowY: "auto", whiteSpace: "pre-wrap", lineHeight: 1.9 }}>
+                            <div style={{ fontSize: 12, opacity: 0.65, marginBottom: 12 }}>作者：{snap.author}</div>
+                            <div>{snap.text}</div>
+                            {snap.note ? <div style={{ marginTop: 14, padding: "8px 10px", borderRadius: 10, background: "rgba(128,128,128,0.1)", fontSize: 12 }}>附言：{snap.note}</div> : null}
+                        </div>
+                        <div className="modal-footer" data-ui="modal-footer">
+                            <button
+                                type="button"
+                                className="ui-btn ui-btn-outline"
+                                onClick={() => {
+                                    setOpen(false);
+                                    void import("@/lib/novel-storage").then((m) => m.navigateToNovelChapter(snap.bookId, snap.chapterId));
+                                }}
+                            >
+                                查看原章节
+                            </button>
+                            <button type="button" className="ui-btn ui-btn-action" onClick={() => setOpen(false)}>关闭</button>
+                        </div>
+                    </div>
+                </div>,
+                document.body,
+            )}
+        </>
+    );
+}
+
 function AppCardBubble({ msg, characterId, characterName }: { msg: ChatMessage; characterId?: string; characterName?: string }) {
     const d = msg.mediaData;
+    if (d?.appId === "novel" && d?.novelChapterSnapshot) {
+        return <NovelSnapshotCardBubble msg={msg} />;
+    }
     const appName = d?.appName || "APP";
     const layout = normalizeAppCardLayout(d?.appCardLayout);
     const title = layout.title || d?.appCardTitle || d?.label || appName;
