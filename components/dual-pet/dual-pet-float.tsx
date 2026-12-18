@@ -12,7 +12,7 @@ import { storeMediaBase64 } from "@/lib/media-cache-storage";
 import { loadDualPetSettings, saveDualPetSettings, subscribeDualPetSettings, type DualPetSettings } from "@/lib/dual-pet-settings";
 import { composeHugSprites, composeKissSprites, composePet, type HugLayer, type SpriteBox } from "@/lib/dual-pet-compositor";
 import { holdingGeometry } from "@/lib/dual-pet-fit";
-import { loadCustomActionCgs, subscribeCustomActionCgs, type CustomActionCgs } from "@/lib/dual-pet-custom";
+import { loadCustomActionCgs, subscribeCustomActionCgs, loadCustomPetSprites, resolveActivePetSprites, type CustomActionCgs, type CustomPetSprites } from "@/lib/dual-pet-custom";
 import { moodBand, readPetMoodRecord, rememberPetChatSession, resolvePetCharacterId, seedPetMood, setPetMoodFromChat, settlePetMood, shiftPetMood, touchPetMood, type MoodBand, type MoodRecord, type PetMood } from "@/lib/dual-pet-mood";
 import { PET_LINE_MAX_LENGTH, loadPetLines, pickPetLine, subscribePetLines, type PetLineCategory, type PetLines } from "@/lib/dual-pet-lines";
 import { isReplyHead, latestReplyMood, petMoodFieldNames, petUserName, recordPetInteraction, replyMoodValue, resolvePetChatSession, subscribePetToolActions, type PetRecordEvent, type PetToolRequest, type PetToolResult, type PetToolStatus } from "@/lib/dual-pet-chat-log";
@@ -245,6 +245,7 @@ const EMPTY_AVATARS: AvatarData = { user: "", role: "", userHair: "", roleHair: 
 export function DualPetFloat() {
   const [settings, setSettings] = useState<DualPetSettings>(loadDualPetSettings);
   const [customCgs, setCustomCgs] = useState<CustomActionCgs>(loadCustomActionCgs);
+  const [petSprites, setPetSprites] = useState<CustomPetSprites>(loadCustomPetSprites);
   const [lines, setLines] = useState<PetLines>(loadPetLines);
   const [kissSprites, setKissSprites] = useState({ role: "", user: "" });
   const [hugLayers, setHugLayers] = useState<HugLayer[]>([]);
@@ -366,7 +367,7 @@ export function DualPetFloat() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
   useEffect(() => subscribeDualPetSettings(() => setSettings(loadDualPetSettings())), []);
-  useEffect(() => subscribeCustomActionCgs(() => setCustomCgs(loadCustomActionCgs())), []);
+  useEffect(() => subscribeCustomActionCgs(() => { setCustomCgs(loadCustomActionCgs()); setPetSprites(loadCustomPetSprites()); }), []);
   useEffect(() => subscribePetLines(() => setLines(loadPetLines())), []);
   useEffect(() => {
     // v3 separates the chosen expression from temporary reactions and moves the
@@ -1202,25 +1203,38 @@ export function DualPetFloat() {
         <button className="dual-pet-hug-hit left" aria-label="拖动角色小人" onPointerDown={event => onHugDown("role", event)} onPointerMove={onHugMove} onPointerUp={onHugUp} onPointerCancel={onHugUp}/>
         <button className="dual-pet-hug-hit right" aria-label="拖动用户小人" onPointerDown={event => onHugDown("user", event)} onPointerMove={onHugMove} onPointerUp={onHugUp} onPointerCancel={onHugUp}/>
       </div> : null}
-      {!customActionCg && !kissStage && !hugStage && <button {...sharedProps("user")} className={`dual-pet-person user ${userShown} ${pet.phase} ${pet.action ?? ""}`} style={{ left: userLeft, right: "auto", translate: `${petOffsets.user + (dragging === "user" ? pull : 0)}px 0` }} onClick={event => tapPet("user", event)} aria-label="我的小人">
-        <div className="dual-pet-layers" style={{ translate: `${handPose ? fit.userShift : 0}px 0` }}>
-          {(avatarData.userHairBack || hairBackSrc("a", settings.userParts.hair)) ? <img className="dual-pet-layer dual-pet-hair-back-part" src={avatarData.userHairBack || hairBackSrc("a", settings.userParts.hair)!} alt="" draggable={false}/> : null}
-            <img className="dual-pet-layer dual-pet-clothing-part" src={avatarData.userClothing || partSrc("a", "clothing", settings.userParts.clothing)!} alt="" draggable={false}/>
-            <img className="dual-pet-layer dual-pet-hair-part dual-pet-head-part" src={avatarData.userHair || partSrc("a", "hair", settings.userParts.hair)!} alt="" draggable={false}/>
-            <img className="dual-pet-layer dual-pet-features-part dual-pet-head-part" src={avatarData.userExpression || avatarData.userFeatures || partSrc("a", "features", settings.userParts.features)!} alt="" draggable={false}/>
-            {(avatarData.userAccessory || partSrc("a", "accessory", settings.userParts.accessory)) ? <img className="dual-pet-layer dual-pet-accessory-part dual-pet-head-part" src={avatarData.userAccessory || partSrc("a", "accessory", settings.userParts.accessory)!} alt="" draggable={false}/> : null}
-          <img className="dual-pet-hammer" src={avatarData.userHammer || "/dual-pet/props/hammer.png"} alt="" draggable={false} style={{ left: `${fit.userHandLeft}px`, top: "77px" }}/>
-        </div>
-      </button>}
-      {!customActionCg && !kissStage && !hugStage && <button {...sharedProps("role")} className={`dual-pet-person role ${roleShown} ${pet.phase} ${pet.action ?? ""} ${nearPartner && pet.phase === "idle" ? "near" : ""}`} style={{ left: roleLeft, right: "auto", translate: `${petOffsets.role + (dragging === "role" ? pull : 0)}px 0` }} onClick={event => tapPet("role", event)} aria-label="角色小人">
-        <div className="dual-pet-layers" style={{ translate: `${handPose ? fit.roleShift : 0}px 0` }}>
-          {(avatarData.roleHairBack || hairBackSrc("a", settings.roleParts.hair)) ? <img className="dual-pet-layer dual-pet-hair-back-part" src={avatarData.roleHairBack || hairBackSrc("a", settings.roleParts.hair)!} alt="" draggable={false}/> : null}
-            <img className="dual-pet-layer dual-pet-clothing-part" src={avatarData.roleClothing || partSrc("a", "clothing", settings.roleParts.clothing)!} alt="" draggable={false}/>
-            <img className="dual-pet-layer dual-pet-hair-part dual-pet-head-part" src={avatarData.roleHair || partSrc("a", "hair", settings.roleParts.hair)!} alt="" draggable={false}/>
-            <img className="dual-pet-layer dual-pet-features-part dual-pet-head-part" src={avatarData.roleExpression || avatarData.roleFeatures || partSrc("a", "features", settings.roleParts.features)!} alt="" draggable={false}/>
-            {(avatarData.roleAccessory || partSrc("a", "accessory", settings.roleParts.accessory)) ? <img className="dual-pet-layer dual-pet-accessory-part dual-pet-head-part" src={avatarData.roleAccessory || partSrc("a", "accessory", settings.roleParts.accessory)!} alt="" draggable={false}/> : null}
-        </div>
-      </button>}
+      {!customActionCg && !kissStage && !hugStage && (() => {
+        const resolvedSprites = resolveActivePetSprites(characterId, petSprites);
+        return <>
+          <button {...sharedProps("user")} className={`dual-pet-person user ${userShown} ${pet.phase} ${pet.action ?? ""}`} style={{ left: userLeft, right: "auto", translate: `${petOffsets.user + (dragging === "user" ? pull : 0)}px 0` }} onClick={event => tapPet("user", event)} aria-label="我的小人">
+            <div className="dual-pet-layers" style={{ translate: `${handPose ? fit.userShift : 0}px 0` }}>
+              {resolvedSprites.user ? (
+                <img className="dual-pet-layer" src={resolvedSprites.user} alt="" draggable={false} style={{ objectFit: "contain" }} />
+              ) : <>
+                {(avatarData.userHairBack || hairBackSrc("a", settings.userParts.hair)) ? <img className="dual-pet-layer dual-pet-hair-back-part" src={avatarData.userHairBack || hairBackSrc("a", settings.userParts.hair)!} alt="" draggable={false}/> : null}
+                <img className="dual-pet-layer dual-pet-clothing-part" src={avatarData.userClothing || partSrc("a", "clothing", settings.userParts.clothing)!} alt="" draggable={false}/>
+                <img className="dual-pet-layer dual-pet-hair-part dual-pet-head-part" src={avatarData.userHair || partSrc("a", "hair", settings.userParts.hair)!} alt="" draggable={false}/>
+                <img className="dual-pet-layer dual-pet-features-part dual-pet-head-part" src={avatarData.userExpression || avatarData.userFeatures || partSrc("a", "features", settings.userParts.features)!} alt="" draggable={false}/>
+                {(avatarData.userAccessory || partSrc("a", "accessory", settings.userParts.accessory)) ? <img className="dual-pet-layer dual-pet-accessory-part dual-pet-head-part" src={avatarData.userAccessory || partSrc("a", "accessory", settings.userParts.accessory)!} alt="" draggable={false}/> : null}
+              </>}
+              <img className="dual-pet-hammer" src={avatarData.userHammer || "/dual-pet/props/hammer.png"} alt="" draggable={false} style={{ left: `${fit.userHandLeft}px`, top: "77px" }}/>
+            </div>
+          </button>
+          <button {...sharedProps("role")} className={`dual-pet-person role ${roleShown} ${pet.phase} ${pet.action ?? ""} ${nearPartner && pet.phase === "idle" ? "near" : ""}`} style={{ left: roleLeft, right: "auto", translate: `${petOffsets.role + (dragging === "role" ? pull : 0)}px 0` }} onClick={event => tapPet("role", event)} aria-label="角色小人">
+            <div className="dual-pet-layers" style={{ translate: `${handPose ? fit.roleShift : 0}px 0` }}>
+              {resolvedSprites.role ? (
+                <img className="dual-pet-layer" src={resolvedSprites.role} alt="" draggable={false} style={{ objectFit: "contain" }} />
+              ) : <>
+                {(avatarData.roleHairBack || hairBackSrc("a", settings.roleParts.hair)) ? <img className="dual-pet-layer dual-pet-hair-back-part" src={avatarData.roleHairBack || hairBackSrc("a", settings.roleParts.hair)!} alt="" draggable={false}/> : null}
+                <img className="dual-pet-layer dual-pet-clothing-part" src={avatarData.roleClothing || partSrc("a", "clothing", settings.roleParts.clothing)!} alt="" draggable={false}/>
+                <img className="dual-pet-layer dual-pet-hair-part dual-pet-head-part" src={avatarData.roleHair || partSrc("a", "hair", settings.roleParts.hair)!} alt="" draggable={false}/>
+                <img className="dual-pet-layer dual-pet-features-part dual-pet-head-part" src={avatarData.roleExpression || avatarData.roleFeatures || partSrc("a", "features", settings.roleParts.features)!} alt="" draggable={false}/>
+                {(avatarData.roleAccessory || partSrc("a", "accessory", settings.roleParts.accessory)) ? <img className="dual-pet-layer dual-pet-accessory-part dual-pet-head-part" src={avatarData.roleAccessory || partSrc("a", "accessory", settings.roleParts.accessory)!} alt="" draggable={false}/> : null}
+              </>}
+            </div>
+          </button>
+        </>;
+      })()}
       {roleBubble && <div ref={bubbleRef} className={apologyOpen ? "dual-pet-speech-bubble raised" : "dual-pet-speech-bubble"} style={{ left: bubbleLeft, "--tail-x": `${Math.max(12, Math.min(bubbleWidth - 12, roleCenterX - bubbleLeft))}px` } as React.CSSProperties}>{roleBubble}<i /></div>}
       {menu && !customActionCg && !kissStage && !hugStage && <>
         <button className="dual-pet-menu-backdrop" aria-label="关闭菜单" onClick={() => setMenu(null)} />
