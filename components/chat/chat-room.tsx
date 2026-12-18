@@ -787,7 +787,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
             if (Array.isArray(parsed)) setPlusMenuOrder(parsed.filter((value): value is string => typeof value === "string"));
             const pinned = window.localStorage.getItem("chat-toolbars-pinned-v1");
             const parsedPinned = pinned ? JSON.parse(pinned) : null;
-            if (Array.isArray(parsedPinned)) setPinnedToolLabels(parsedPinned.filter((value): value is string => typeof value === "string"));
+            if (Array.isArray(parsedPinned)) setPinnedToolLabels(parsedPinned.filter((value): value is string => typeof value === "string" && value !== "管理工具栏"));
         } catch { /* storage may be unavailable */ }
     }, []);
     const savePinnedToolLabels = (labels: string[]) => {
@@ -883,7 +883,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
         })),
     ];
     const orderedPlusMenuItems = [...plusMenuItems]
-        .filter(item => !pinnedToolLabels.includes(item.label))
+        .filter(item => item.label === "管理工具栏" || !pinnedToolLabels.includes(item.label))
         .sort((a, b) => {
             const ai = plusMenuOrder.indexOf(a.label);
             const bi = plusMenuOrder.indexOf(b.label);

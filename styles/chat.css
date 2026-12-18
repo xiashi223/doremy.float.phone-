@@ -2871,12 +2871,12 @@
   grid-auto-columns: auto !important;
   grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
   gap: 12px 8px;
-  flex: 0 0 100% !important;
+  flex: 0 0 auto !important;
   width: 100% !important;
   max-width: 100% !important;
   height: auto !important;
   min-height: 216px !important;
-  max-height: min(320px, 46vh) !important;
+  max-height: min(360px, 50vh) !important;
   box-sizing: border-box;
   overflow-x: hidden !important;
   overflow-y: auto !important;
@@ -2884,7 +2884,6 @@
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
-  content-visibility: auto;
   transform-origin: top center;
   animation: chatPanelExpand 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }

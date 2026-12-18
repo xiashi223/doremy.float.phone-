@@ -57,6 +57,10 @@ const BUILTIN_DESKTOP_EQUIVALENT_IDS = new Set([
   "call_stats",
   "sms",
   "private-questionnaire",
+  "novel",
+  "novelnow",
+  "novel-now",
+  "novel_now",
 ]);
 
 const BUILTIN_DESKTOP_EQUIVALENT_NAMES = new Set([
@@ -69,6 +73,7 @@ const BUILTIN_DESKTOP_EQUIVALENT_NAMES = new Set([
   "通话统计",
   "短信",
   "信息",
+  "NovelNow",
 ]);
 
 /**
