@@ -32,7 +32,9 @@ import {
   getMascotSettingsSnapshot,
   resolveMascotImageRef,
   subscribeMascotSettings,
+  updateMascotSettings,
 } from "@/lib/mascot-settings";
+import { MascotMessageContent } from "@/components/mascot/mascot-message-content";
 import type { MascotMsg } from "@/lib/mascot-engine";
 import {
   NINE_SLICE_CALIBRATION_EVENT,
@@ -1080,7 +1082,7 @@ export function MascotFloat() {
               })}
             </div>
           )}
-          {getMascotMessageText(msg) && <span>{getMascotMessageText(msg)}</span>}
+          {getMascotMessageText(msg) && <MascotMessageContent text={getMascotMessageText(msg)} compact />}
         </div>
       </div>
     );
@@ -2175,6 +2177,29 @@ export function MascotFloat() {
             const onRight = ballLeft > shellW / 2;
             const pLeft = onRight ? Math.max(8, ballLeft + 56 - panelW) : Math.min(ballLeft, shellW - panelW - 8);
             const pBottom = shellH - ballTop + 8;
+            const isChatOnly = mascotSettings.workMode === "chat_only";
+            const modeToggleBar = (
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8, gap: 6 }}>
+                <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "var(--mascot-text-dim, rgba(255,255,255,0.5))" }}>
+                  {isChatOnly ? "💬 纯闲聊模式（不调工具）" : "⚡ 自动模式（闲聊/干活）"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => updateMascotSettings({ workMode: isChatOnly ? "auto" : "chat_only" })}
+                  style={{
+                    border: "1px solid var(--mascot-accent-border, rgba(200,180,240,0.3))",
+                    background: isChatOnly ? "rgba(200,180,240,0.22)" : "var(--mascot-btn-bg, rgba(255,255,255,0.06))",
+                    color: "var(--mascot-text, rgba(255,255,255,0.88))",
+                    borderRadius: 999,
+                    padding: "2px 9px",
+                    fontSize: "calc(10.5px*var(--app-text-scale,1))",
+                    cursor: "pointer",
+                  }}
+                >
+                  切换为{isChatOnly ? "自动" : "纯闲聊"}
+                </button>
+              </div>
+            );
             const moduleDrawer = (
               <div className="mascot-module-drawer" data-open={moduleDrawerOpen ? "true" : undefined}>
                 <button
@@ -2237,6 +2262,7 @@ export function MascotFloat() {
             >
               {/* 模块抽屉 — 任何页面都显示，作为统一的顶部把手 */}
               {moduleDrawer}
+              {modeToggleBar}
               {isDesktop ? (
                 <>
                   {/* Chat section */}

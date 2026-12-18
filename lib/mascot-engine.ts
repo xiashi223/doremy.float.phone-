@@ -2,7 +2,32 @@
 // 小卷 LLM 引擎：双协议（原生工具 + 文本协议），agent 循环由 UI 层驱动。
 
 import { resolveAuxiliaryApiConfig } from "./settings-storage";
-import { getMascotPersonaPrompt } from "./mascot-settings";
+import { getMascotPersonaPrompt, getMascotSettingsSnapshot } from "./mascot-settings";
+import { STICKER_PACKS } from "./sticker-data";
+import { loadAllCustomStickers } from "./custom-sticker-storage";
+
+function buildMascotStickerAndModePrompt(chatOnly: boolean): string {
+    const customNames = loadAllCustomStickers().map((s) => s.name).slice(0, 60);
+    const builtinNames = STICKER_PACKS.flatMap((p) => p.stickers.map((s) => s.name)).slice(0, 35);
+    const allNames = Array.from(new Set([...customNames, ...builtinNames]));
+    const stickerHint = allNames.length > 0
+        ? `【表情包能力】在日常闲聊或轻松互动时，你可以适时发送 1 个表情包增加鲜活感，格式为 [表情包:名称] 或 [表情:名称]。当前可用表情：${allNames.join("、")}（请只从可用列表中挑选，不要每句都发，干活写大段配置时可不发）。`
+        : "";
+    if (chatOnly) {
+        return [
+            "【当前模式：纯闲聊模式（用户已手动切换）】",
+            "· 现在你处于下班闲聊状态！绝对不要调用任何工具，也不要输出任何 [获取指令:...] 或 [执行动作:...]。",
+            "· 像微信里的好朋友一样和用户自然聊天，每次回复控制在 1～3 句话以内，轻松幽默、简短接地气，严禁长篇大论写小作文。",
+            stickerHint,
+        ].filter(Boolean).join("\n");
+    }
+    return [
+        "【当前模式：自动模式（闲聊/干活智能切换）】",
+        "· 如果用户只是闲聊、吐槽、打招呼、聊日常，像微信朋友一样用 1～3 句短话自然接梗，不要写小作文，也不要强行调工具；",
+        "· 如果用户明确提出了创作、改主题、换图标、写组件、配预设/世界书/正则等任务，立即调用对应工具干脆利落地完成。",
+        stickerHint,
+    ].filter(Boolean).join("\n");
+}
 import { loadMascotFeatureKnowledgePrompt } from "./mascot-feature-knowledge";
 import type { MascotPageContext } from "./mascot-context";
 import {
@@ -526,11 +551,15 @@ async function callMascotText(
     // 构造系统提示词。
     // 套件详细说明（usageGuide）不在这里注入：当 LLM 调用 [获取指令:套件名] 时
     // 由 agent loop 作为 tool 消息加入到 history，自然驻留在上下文里。
+    const chatOnly = getMascotSettingsSnapshot().workMode === "chat_only";
     const systemPrompt = [
         getMascotPersonaPrompt(),
-        await loadMascotFeatureKnowledgePrompt(),
-        `当前页面：${context.label}（${context.mode}）`,
-        buildMascotToolsListPrompt(),
+        buildMascotStickerAndModePrompt(chatOnly),
+        ...(chatOnly ? [] : [
+            await loadMascotFeatureKnowledgePrompt(),
+            `当前页面：${context.label}（${context.mode}）`,
+            buildMascotToolsListPrompt(),
+        ]),
     ].join("\n\n");
 
     // 仅在该 API 配置开启"图像识别"时才构造 multipart 图片消息；
@@ -598,15 +627,19 @@ async function callMascotNative(
 ): Promise<MascotToolResponse> {
     const apiConfig = requireMascotApiConfig();
 
-    const tools = getMascotNativeToolDefinitions(expandedPackageIds);
+    const chatOnly = getMascotSettingsSnapshot().workMode === "chat_only";
+    const tools = chatOnly ? [] : getMascotNativeToolDefinitions(expandedPackageIds);
     const nameMap = buildMascotNativeNameMap();
 
     const systemPrompt = [
         getMascotPersonaPrompt(),
-        await loadMascotFeatureKnowledgePrompt(),
-        `当前页面：${context.label}（${context.mode}）`,
-        "你有工具可调。每个套件需要先展开才能看到详细动作；导航工具直接可用。同时最多展开 2 个套件。",
-        "重要：调用工具时，回复文本里**不要复述**工具参数的内容（比如不要把 persona 完整文本再写一遍）。回复文本只用一两句话简短说明你在做什么即可，详细内容通过工具参数传递。",
+        buildMascotStickerAndModePrompt(chatOnly),
+        ...(chatOnly ? [] : [
+            await loadMascotFeatureKnowledgePrompt(),
+            `当前页面：${context.label}（${context.mode}）`,
+            "你有工具可调。每个套件需要先展开才能看到详细动作；导航工具直接可用。同时最多展开 2 个套件。",
+            "重要：调用工具时，回复文本里**不要复述**工具参数的内容（比如不要把 persona 完整文本再写一遍）。回复文本只用一两句话简短说明你在做什么即可，详细内容通过工具参数传递。",
+        ]),
     ].join("\n\n");
 
     const messages: LlmRequestMessage[] = [

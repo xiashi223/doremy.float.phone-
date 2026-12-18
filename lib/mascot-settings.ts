@@ -5,6 +5,8 @@ export const MASCOT_SETTINGS_KEY = "ai_phone_mascot_settings_v1";
 export const DEFAULT_MASCOT_DISPLAY_NAME = "AI助手";
 export const DEFAULT_MASCOT_AVATAR = "/mascot.png";
 
+export type MascotWorkMode = "auto" | "chat_only";
+
 export type MascotSettings = {
     nickname: string;
     avatarImage?: string;
@@ -12,6 +14,7 @@ export type MascotSettings = {
     chatEnabled: boolean;
     chatBackgroundImage?: string;
     chatCustomCSS?: string;
+    workMode?: MascotWorkMode;
 };
 
 export const DEFAULT_MASCOT_SETTINGS: MascotSettings = {
@@ -21,6 +24,7 @@ export const DEFAULT_MASCOT_SETTINGS: MascotSettings = {
     chatEnabled: true,
     chatBackgroundImage: "",
     chatCustomCSS: "",
+    workMode: "auto",
 };
 
 registerKvMigration(MASCOT_SETTINGS_KEY);
@@ -46,6 +50,7 @@ function normalizeMascotSettings(raw: unknown): MascotSettings {
         avatarImage: typeof src.avatarImage === "string" && src.avatarImage.trim() ? src.avatarImage : DEFAULT_MASCOT_AVATAR,
         chatBackgroundImage: typeof src.chatBackgroundImage === "string" ? src.chatBackgroundImage : "",
         chatCustomCSS: typeof src.chatCustomCSS === "string" ? src.chatCustomCSS : "",
+        workMode: src.workMode === "chat_only" ? "chat_only" : "auto",
     };
 }
 
