@@ -18,6 +18,15 @@ export function formatUserThoughtForHistory(msg: ChatMessage, userName: string):
     return `[${userName}的内心独白（未说出口的心声）：${text}]`;
 }
 
+/** 若用户普通消息附带了潜台词（innerMonologue），在传给 LLM 的正文后追加潜台词标注 */
+export function appendUserSubtextForPrompt(msg: ChatMessage, body: string, userName: string): string {
+    if (msg.role !== "user" || isUserThoughtSecret(msg)) return body;
+    const subtext = (msg.innerMonologue || "").trim();
+    if (!subtext) return body;
+    const tag = `[${userName}的内心潜台词（心声）：${subtext}]`;
+    return body.trim() ? `${body}\n${tag}` : tag;
+}
+
 /** 会话列表预览文案 */
 export function formatUserThoughtPreview(msg: Pick<ChatMessage, "content" | "mediaData">): string {
     const text = (msg.content || msg.mediaData?.label || "").trim();

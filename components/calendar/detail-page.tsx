@@ -362,9 +362,11 @@ export function CalendarDetailPage({
                   title={mark.description || undefined}
                   aria-label={[`${d.getMonth() + 1}月${d.getDate()}日`, mark.description].filter(Boolean).join("，")}
                 >
-                  <span className="calendar-strip-num">{d.getDate()}</span>
-                  <span className="calendar-strip-lunar">{mark.label || lunar?.cellLabel || ""}</span>
-                  <ChinaCalendarBadge badge={mark.badge} />
+                  <span className="calendar-strip-num">
+                    {d.getDate()}
+                    <ChinaCalendarBadge badge={mark.badge} />
+                  </span>
+                  <span className={`calendar-strip-lunar${mark.label ? " is-festival" : ""}`}>{mark.label || lunar?.cellLabel || ""}</span>
                   {cycle ? <i className="calendar-cycle-dot calendar-strip-cycle" data-type={cycle.type} aria-hidden="true" /> : null}
                 </button>
               );

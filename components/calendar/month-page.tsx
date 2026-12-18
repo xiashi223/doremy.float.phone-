@@ -168,9 +168,11 @@ export function CalendarMonthPage({
                       aria-label={[`${block.month + 1}月${cell.day}日`, mark.description, items?.length && `${items.length}个日程`].filter(Boolean).join("，")}
                       onClick={() => onPickDay(cell.iso)}
                     >
-                      <span className="calendar-month-num">{cell.day}</span>
-                      <span className={`calendar-month-lunar${cell.lunarFirst ? " is-first" : ""}`}>{mark.label || cell.lunarLabel}</span>
-                      <ChinaCalendarBadge badge={mark.badge} />
+                      <span className="calendar-month-num">
+                        {cell.day}
+                        <ChinaCalendarBadge badge={mark.badge} />
+                      </span>
+                      <span className={`calendar-month-lunar${mark.label ? " is-festival" : cell.lunarFirst ? " is-first" : ""}`}>{mark.label || cell.lunarLabel}</span>
                       <span className="calendar-month-dots" aria-hidden="true">
                         {cycle ? <i className="calendar-cycle-dot" data-type={cycle.type} /> : null}
                         {items && items.length > 0 ? <i className="calendar-event-dot" data-color={items[0].colorKey} /> : null}

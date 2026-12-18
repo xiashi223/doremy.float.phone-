@@ -1,5 +1,6 @@
 import { DOCK_DEFAULT, ICONS, PAGE_1_DEFAULT, PAGE_2_DEFAULT, PAGE_3_DEFAULT, PAGE_4_DEFAULT, toMixSessionIconId, type DesktopIconId, type IconId, type IconPosition } from "@/lib/desktop-config";
 import { loadInstalledCustomApps } from "@/lib/custom-app-storage";
+import { isBuiltinOverriddenCustomApp } from "@/lib/builtin-apps/registry";
 import { loadMixSessionIds } from "@/lib/mixology/storage";
 import { GRID_COLS, GRID_ROWS, WIDGET_SIZE_CELLS, type WidgetInstance } from "@/lib/widget-types";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
@@ -54,7 +55,11 @@ export function getDesktopIconLayoutItems(layout: DesktopIconLayout): IconPositi
 }
 
 function getInstalledCustomIconIds(): Set<string> {
-  return new Set(loadInstalledCustomApps().map(app => `custom_app:${app.id}`));
+  return new Set(
+    loadInstalledCustomApps()
+      .filter(app => !isBuiltinOverriddenCustomApp(app))
+      .map(app => `custom_app:${app.id}`),
+  );
 }
 
 export function getAdditionalDesktopIconIds(): Set<string> {

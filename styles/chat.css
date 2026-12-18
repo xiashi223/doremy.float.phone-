@@ -690,6 +690,9 @@
 
 .chat-theater-mode-strip {
   position: relative;
+  flex: 0 0 100% !important;
+  width: 100% !important;
+  order: -2 !important;
   display: grid;
   grid-template-columns: 32px 1fr 32px;
   align-items: center;
@@ -2728,6 +2731,10 @@
   border-radius: 12px;
   position: relative;
   max-width: calc(100% - 64px);
+}
+.chat-thought-card.is-user-thought {
+  margin-left: auto;
+  margin-right: 52px;
   background: linear-gradient(135deg, #fef9ef 0%, #fdf3e0 50%, #fef6e8 100%);
   box-shadow: 0 2px 8px rgba(0,0,0,0.06);
   border: 1px solid rgba(222,184,135,0.3);
@@ -2867,7 +2874,9 @@
   flex: 0 0 100% !important;
   width: 100% !important;
   max-width: 100% !important;
-  max-height: 240px;
+  height: auto !important;
+  min-height: 216px !important;
+  max-height: min(320px, 46vh) !important;
   box-sizing: border-box;
   overflow-x: hidden !important;
   overflow-y: auto !important;
@@ -3138,6 +3147,9 @@
 
 /* ── Quote reply bar ── */
 .chat-quote-bar {
+  flex: 0 0 100% !important;
+  width: 100% !important;
+  order: -1 !important;
   display: flex;
   align-items: center;
   gap: 8px;

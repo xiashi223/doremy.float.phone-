@@ -864,7 +864,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>, label: "文件", onClick: () => onOpenRichModal("file") },
         { icon: <AlertCircle size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "系统指令", onClick: () => onOpenRichModal("system_instruction") },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /></svg>, label: "语音条", onClick: () => onOpenRichModal("voice_msg") },
-        { icon: <ThoughtBubbleIcon size={22} strokeWidth={1.55} color={thoughtMode ? "var(--c-icon-active)" : "var(--c-text)"} />, label: "用户心声", active: thoughtMode, onClick: onToggleThoughtMode },
+
         { icon: <Clapperboard size={22} strokeWidth={1.5} color={theaterMode ? "var(--c-icon-active)" : "var(--c-text)"} />, label: "番外指令模式", active: theaterMode, onClick: onToggleTheaterMode },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M23 7l-7 5 7 5V7z" /><rect x="1" y="5" width="15" height="14" rx="2" ry="2" /></svg>, label: "视频通话", onClick: onStartVideoCall },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /></svg>, label: "语音通话", onClick: onStartVoiceCall },
@@ -968,28 +968,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
 
     return (
         <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input">
-            {thoughtMode && (
-                <div className="chat-thought-mode-strip" role="status">
-                    <ThoughtBubbleIcon size={16} />
-                    <span>心声气泡</span>
-                    <button
-                        type="button"
-                        className="chat-thought-mode-toggle"
-                        onClick={onToggleThoughtSecret}
-                    >
-                        {thoughtSecret ? "仅自己可见" : "角色可感知心声"}
-                    </button>
-                    <button
-                        type="button"
-                        className="chat-theater-mode-close"
-                        onClick={onCloseThoughtMode}
-                        aria-label="关闭心声模式"
-                        title="关闭心声模式"
-                    >
-                        <X size={14} strokeWidth={2} />
-                    </button>
-                </div>
-            )}
+
             {theaterMode && (
                 <div className="chat-theater-mode-strip" role="status">
                     <span className="chat-theater-mode-icon" aria-hidden="true">
@@ -1719,6 +1698,41 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
     }, []);
     const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
     const [editingContent, setEditingContent] = useState("");
+    const [editingSubtextMsgId, setEditingSubtextMsgId] = useState<string | null>(null);
+    const [editingSubtextContent, setEditingSubtextContent] = useState("");
+    const [editingSubtextSecret, setEditingSubtextSecret] = useState(false);
+
+    const handleOpenUserSubtextModal = (msg: ChatMessage) => {
+        const storedId = getStoredActionMessageId(msg);
+        const target = messages.find(m => m.id === storedId) || msg;
+        setEditingSubtextMsgId(storedId);
+        setEditingSubtextContent(target.innerMonologue || "");
+        setEditingSubtextSecret(target.mediaData?.thoughtSecret === true);
+        setActiveMessageId(null);
+    };
+
+    const handleSaveUserSubtext = (clear = false) => {
+        if (!editingSubtextMsgId) return;
+        const target = messages.find(m => m.id === editingSubtextMsgId) || loadChatMessages(session.id).find(m => m.id === editingSubtextMsgId);
+        if (!target) {
+            setEditingSubtextMsgId(null);
+            return;
+        }
+        const nextMonologue = clear ? undefined : (editingSubtextContent.trim() || undefined);
+        const nextMediaData = { ...(target.mediaData || {}) };
+        if (nextMonologue && editingSubtextSecret) nextMediaData.thoughtSecret = true;
+        else delete nextMediaData.thoughtSecret;
+        updateChatMessage(editingSubtextMsgId, {
+            innerMonologue: nextMonologue,
+            mediaData: Object.keys(nextMediaData).length > 0 ? nextMediaData : undefined,
+        });
+        syncMessagesFromStorage();
+        if (nextMonologue) setExpandedThinkingId(editingSubtextMsgId);
+        else if (expandedMonologueId === editingSubtextMsgId) setExpandedThinkingId(null);
+        setEditingSubtextMsgId(null);
+        setEditingSubtextContent("");
+        showChatToast(nextMonologue ? (editingSubtextSecret ? "已保存心声（仅自己可见）" : "已添加潜台词心声，点小爱心可查看") : "已清除心声");
+    };
     const [editingResponseBatchId, setEditingResponseBatchId] = useState<string | null>(null);
     const [editingResponseRoundId, setEditingResponseRoundId] = useState<string | null>(null);
     const [editingResponseContent, setEditingResponseContent] = useState("");
@@ -5801,6 +5815,11 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                             {m.mediaData?.thoughtSecret ? "改为 TA 可感知" : "设为仅自己可见"}
                         </button>
                     )}
+                    {m.role === "user" && m.mediaType !== "user_thought" && (
+                        <button onClick={() => handleOpenUserSubtextModal(m)} className="ctx-menu-btn">
+                            {m.innerMonologue ? "编辑心声" : "添加心声"}
+                        </button>
+                    )}
                     {m.role === "user" && (
                         <button onClick={() => handleRetractMessage(storedMessageId)} className="ctx-menu-btn">撤回消息</button>
                     )}
@@ -7210,6 +7229,19 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                                                 </div>
                                             )
                                         )}
+                                        {msg.role === "user" && !isEmptyBubble && hasFoldedPanel && (
+                                            <button
+                                                onClick={(e) => { e.stopPropagation(); setExpandedThinkingId(prev => prev === msg.id ? null : msg.id); }}
+                                                className="chat-monologue-heart bg-none border-none cursor-pointer p-1 ts-14 leading-none self-end shrink-0 -mr-2"
+                                                {...(expandedMonologueId === msg.id ? { "data-active": "" } : {})}
+                                                title={msg.mediaData?.thoughtSecret ? "查看我的私密心声（仅自己可见）" : "查看我的潜台词心声"}
+                                                aria-label="查看我的潜台词心声"
+                                            >
+                                                <svg viewBox="0 0 16 16" width="14" height="14" style={{display:"block"}}>
+                                                    <path d="M8 14s-6-4-6-8c0-2.5 1.5-4 3.5-4 1 0 2 .5 2.5 1.5C8.5 2.5 9.5 2 10.5 2 12.5 2 14 3.5 14 6c0 4-6 8-6 8z" fill="currentColor"/>
+                                                </svg>
+                                            </button>
+                                        )}
                                         {!isSilentThought && !isEmptyBubble && <div
                                             className={`chat-msg-content-wrap flex flex-col min-w-0 max-w-[70%] ${isStandaloneHtmlPreview ? "chat-msg-content-wrap-html" : ""}`}
                                             {...(isStandaloneHtmlPreview ? { "data-html": "true" } : {})}
@@ -7357,24 +7389,33 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                             )}
                             {/* Inner monologue card (sticky note / journal style) */}
                             {hasFoldedPanel && expandedMonologueId === msg.id && renderMsg.innerMonologue && (
-                                <div className="chat-thought-card">
+                                <div className={`chat-thought-card${msg.role === "user" ? " is-user-thought" : ""}`}>
                                     {/* Decorative washi tape */}
                                     <div className="chat-thought-tape-left" />
                                     <div className="chat-thought-tape-right" />
                                     {/* Title */}
-                                    <div className="chat-thought-title">
-                                        💭 内心独白
+                                    <div className="chat-thought-title" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                                        <span>💭 {msg.role === "user" ? "我的潜台词" : "内心独白"}</span>
+                                        {msg.role === "user" && (
+                                            <button
+                                                type="button"
+                                                onClick={(e) => { e.stopPropagation(); handleOpenUserSubtextModal(msg); }}
+                                                style={{ border: "none", background: "rgba(201,169,110,0.16)", color: "#8b6d3b", borderRadius: 999, padding: "1px 8px", fontSize: 10, cursor: "pointer" }}
+                                            >
+                                                {msg.mediaData?.thoughtSecret ? "🔒 仅自己可见 · 编辑" : "💞 TA可感知 · 编辑"}
+                                            </button>
+                                        )}
                                     </div>
                                     {/* State values panel */}
-                                    {cardStateValues && cardStateValues.length > 0 && (
+                                    {msg.role !== "user" && cardStateValues && cardStateValues.length > 0 && (
                                         <StateValuesPanel stateValues={cardStateValues} />
                                     )}
                                     <div className="chat-thought-body">
-                                        <BilingualTextBlock text={msg.displayProjected ? renderMsg.innerMonologue : renderDisplayText(renderMsg.innerMonologue, 6, false)} mode="markdown" defaultExpanded={session.collapseBilingualTranslation !== false ? false : true} />
+                                        <BilingualTextBlock text={msg.displayProjected ? renderMsg.innerMonologue : renderDisplayText(renderMsg.innerMonologue, msg.role === "user" ? 1 : 6, false)} mode="markdown" defaultExpanded={session.collapseBilingualTranslation !== false ? false : true} />
                                     </div>
                                     {/* Signature */}
                                     <div className="chat-thought-sig">
-                                        — {session.isGroup ? (msg.senderName || "群成员") : (character?.name || "TA")}
+                                        — {msg.role === "user" ? (userIdentity?.name || "我") : (session.isGroup ? (msg.senderName || "群成员") : (character?.name || "TA"))}
                                     </div>
                                 </div>
                             )}
@@ -7966,6 +8007,63 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                                 className="ui-btn ui-btn-primary"
                                 type="button"
                             >保存</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {editingSubtextMsgId && (
+                <div className="chat-html-overlay" onClick={() => { setEditingSubtextMsgId(null); setEditingSubtextContent(""); }}>
+                    <div
+                        className="g-card w-[min(86vw,380px)] p-4 flex flex-col gap-3"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between gap-3">
+                            <div className="flex flex-col gap-0.5">
+                                <span className="menu-label">💭 这句话的潜台词（心声）</span>
+                                <span className="menu-desc !mt-0">保存后在消息气泡旁显示小爱心，点击即可展开心声便利贴</span>
+                            </div>
+                            <button
+                                onClick={() => { setEditingSubtextMsgId(null); setEditingSubtextContent(""); }}
+                                className="ui-bare-btn text-[var(--c-icon)] ts-18 leading-none"
+                                type="button"
+                            >✕</button>
+                        </div>
+                        <textarea
+                            autoFocus
+                            rows={4}
+                            placeholder="写下说这句话时没说出口的潜台词或心里话…"
+                            value={editingSubtextContent}
+                            onChange={(e) => setEditingSubtextContent(e.target.value)}
+                            className="w-full min-h-[110px] max-h-[40vh] resize-none rounded-2xl border border-[var(--c-border)] bg-[var(--c-input)] px-3.5 py-2.5 ts-14 text-[var(--c-text)] outline-none"
+                        />
+                        <label className="flex items-center justify-between text-[12.5px] text-[var(--c-text)] px-1 cursor-pointer select-none">
+                            <span>{editingSubtextSecret ? "🔒 仅自己可见（不写入角色上下文）" : "💞 允许角色感知这条潜台词"}</span>
+                            <input
+                                type="checkbox"
+                                checked={!editingSubtextSecret}
+                                onChange={(e) => setEditingSubtextSecret(!e.target.checked)}
+                            />
+                        </label>
+                        <div className="flex items-center justify-end gap-2">
+                            {messages.find(m => m.id === editingSubtextMsgId)?.innerMonologue && (
+                                <button
+                                    onClick={() => handleSaveUserSubtext(true)}
+                                    className="ui-btn ui-btn-outline mr-auto text-[var(--c-danger)]"
+                                    type="button"
+                                >清除心声</button>
+                            )}
+                            <button
+                                onClick={() => { setEditingSubtextMsgId(null); setEditingSubtextContent(""); }}
+                                className="ui-btn ui-btn-outline"
+                                type="button"
+                            >取消</button>
+                            <button
+                                onClick={() => handleSaveUserSubtext(false)}
+                                disabled={!editingSubtextContent.trim()}
+                                className="ui-btn ui-btn-primary"
+                                type="button"
+                            >保存心声</button>
                         </div>
                     </div>
                 </div>

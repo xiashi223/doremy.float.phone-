@@ -180,10 +180,11 @@ export function PersonalNotesPage({
               </div>
               <div className="diary-entry-list">
                 {notes.map(note => {
+                  const hasTitle = Boolean(note.title.trim());
                   const preview = note.body.trim().replace(/\s+/g, " ");
                   return (
                     <button type="button" key={note.id} className="diary-entry-card" onClick={() => open(note)}>
-                      <strong>{note.title || preview.slice(0, 32)}</strong>
+                      {hasTitle && <strong>{note.title.trim()}</strong>}
                       {preview && <span className="diary-entry-card-text">{preview}</span>}
                       <span className="diary-entry-card-meta">
                         <time dateTime={note.date}>{note.date}</time>
@@ -264,17 +265,7 @@ export function PersonalNotesPage({
               )}
               {error && <p className="personal-notes-error" role="alert">{error}</p>}
             </div>
-            {existing && (
-              <div className="personal-note-list-actions personal-note-editor-actions">
-                <button type="button" onClick={() => setAction({ mode: "share", selectedId: existing.id })} disabled={busy || Boolean(hasEdits)}>
-                  <Send size={15} /> 发给角色
-                </button>
-                <button type="button" onClick={() => setAction({ mode: "peek", selectedId: existing.id })} disabled={busy || Boolean(hasEdits)}>
-                  <Eye size={17} /> 让角色偷看
-                </button>
-                {hasEdits && <small>保存后可发送或生成心声</small>}
-              </div>
-            )}
+            {/* 列表顶部已有「发给角色 / 让角色偷看」，编辑纸内不再重复堆叠双按钮 */}
             <footer className="personal-notes-actions">
               {existing && (
                 <button type="button" className="personal-note-delete" onClick={() => setConfirm("delete")} disabled={busy}>

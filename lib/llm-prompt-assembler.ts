@@ -18,7 +18,7 @@ import { buildCharacterTimeContext, buildGroupTimeContext, type CharacterTimeCon
 import { formatShoppingPaymentRequestHistory } from "./shopping-payment-request";
 import { buildGroupAdminBracketText } from "./group-admin";
 import { musicListeningHistoryText } from "./music-listening";
-import { formatUserThoughtForHistory } from "./user-thought";
+import { appendUserSubtextForPrompt, formatUserThoughtForHistory } from "./user-thought";
 
 export type LLMMessageRole = "system" | "user" | "assistant" | "tool";
 export type LLMToolCallPayload = { id: string; name: string; args: Record<string, unknown>; thoughtSignature?: string };
@@ -559,6 +559,7 @@ function pushChronologicalShortTermBlocks(params: {
             }
         }
         body = musicListeningHistoryText(msg, body);
+        body = appendUserSubtextForPrompt(msg, body, resolvedUserName);
 
         if (!body.trim() && !imageUrl) return;
 
@@ -1021,6 +1022,7 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                 }
             }
             body = musicListeningHistoryText(msg, body);
+            body = appendUserSubtextForPrompt(msg, body, resolvedUserName);
 
             // 仿真拉黑：被用户拒收的角色消息在提示词历史里显式标注，
             // 模型每轮都能看到自己消息被拒收的直接证据，持续保持被拉黑的知情状态

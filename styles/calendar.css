@@ -288,6 +288,7 @@
 }
 
 .calendar-month-num {
+  position: relative;
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -298,6 +299,9 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
+}
+.calendar-strip-num {
+  position: relative;
 }
 
 .calendar-month-cell[data-today="true"] .calendar-month-num {
@@ -318,6 +322,12 @@
   font-weight: 600;
   border-bottom: 1.5px solid var(--c-calendar-today);
   padding-bottom: 1px;
+}
+
+.calendar-month-lunar.is-festival,
+.calendar-strip-lunar.is-festival {
+  color: var(--c-calendar-today, #e11d48);
+  font-weight: 700;
 }
 
 .calendar-month-dots {
@@ -1513,25 +1523,28 @@
 }
 .calendar-china-badge {
   position: absolute;
-  top: 2px;
-  right: 3px;
+  top: -3px;
+  right: -9px;
   min-width: 14px;
   height: 14px;
-  padding: 0 2px;
+  padding: 0 2.5px;
   border-radius: 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 9px;
-  font-weight: 700;
+  font-size: 9.5px;
+  font-weight: 800;
   line-height: 1;
-  background: rgba(16, 185, 129, 0.16);
+  background: rgba(16, 185, 129, 0.2);
   color: #059669;
+  border: 0.5px solid rgba(5, 150, 105, 0.25);
   pointer-events: none;
+  z-index: 2;
 }
 .calendar-china-badge[data-work="true"] {
-  background: rgba(244, 63, 94, 0.14);
+  background: rgba(244, 63, 94, 0.18);
   color: #e11d48;
+  border-color: rgba(225, 29, 72, 0.25);
 }
 
 /* ── 动效降级 ── */

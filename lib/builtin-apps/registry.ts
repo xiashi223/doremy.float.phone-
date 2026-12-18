@@ -43,10 +43,60 @@ function isSameBuiltin(app: InstalledCustomApp, id: string, manifest: { id?: str
   return Boolean(name) && name === String(manifest.name || "").trim();
 }
 
+const BUILTIN_DESKTOP_EQUIVALENT_IDS = new Set([
+  "memo",
+  "memo-archive",
+  "memo_archive",
+  "anonymous_qa",
+  "anonymous-qa",
+  "question-box",
+  "question_box",
+  "qbox",
+  "callstats",
+  "call-stats",
+  "call_stats",
+  "sms",
+  "private-questionnaire",
+]);
+
+const BUILTIN_DESKTOP_EQUIVALENT_NAMES = new Set([
+  "备忘录",
+  "提问箱",
+  "匿名提问箱",
+  "心意手作",
+  "专注",
+  "角色陪伴专注",
+  "通话统计",
+  "短信",
+  "信息",
+]);
+
+/**
+ * 判断一条已安装的自定义 APP 是否已被原生内置桌面应用接管（如备忘录、匿名提问箱、心意手作、专注等），
+ * 防止桌面上同时出现内置图标与旧市场版自定义图标造成两份重影。
+ */
+export function isBuiltinOverriddenCustomApp(app: InstalledCustomApp): boolean {
+  if (isSameBuiltin(app, HEARTCRAFT_APP_ID, HEARTCRAFT_MANIFEST)) return true;
+  if (isSameBuiltin(app, FOCUS_COMPANION_APP_ID, FOCUS_COMPANION_MANIFEST)) return true;
+  const m = app.manifest || ({} as InstalledCustomApp["manifest"]);
+  const rawIds = [app.id, m.id, (m as unknown as { identifier?: string }).identifier]
+    .filter(Boolean)
+    .map(v => String(v).trim().toLowerCase());
+  for (const id of rawIds) {
+    if (BUILTIN_DESKTOP_EQUIVALENT_IDS.has(id)) return true;
+    const stripped = id.replace(/^app_/, "").replace(/_[a-z0-9]{4,}$/, "");
+    if (BUILTIN_DESKTOP_EQUIVALENT_IDS.has(stripped)) return true;
+  }
+  const names = [app.name, m.name]
+    .filter(Boolean)
+    .map(v => String(v).trim());
+  for (const name of names) {
+    if (BUILTIN_DESKTOP_EQUIVALENT_NAMES.has(name)) return true;
+  }
+  return false;
+}
+
 export function loadAllCustomApps(): InstalledCustomApp[] {
-  const installed = loadInstalledCustomApps().filter((app) => (
-    !isSameBuiltin(app, HEARTCRAFT_APP_ID, HEARTCRAFT_MANIFEST)
-    && !isSameBuiltin(app, FOCUS_COMPANION_APP_ID, FOCUS_COMPANION_MANIFEST)
-  ));
+  const installed = loadInstalledCustomApps().filter((app) => !isBuiltinOverriddenCustomApp(app));
   return [buildHeartcraftApp(""), buildFocusCompanionApp(""), ...installed];
 }

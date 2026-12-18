@@ -44,7 +44,7 @@ import { CALL_STATS_ENTRY_HTML } from "@/lib/builtin-apps/call-stats-source";
 import { HEARTCRAFT_ENTRY_HTML } from "@/lib/builtin-apps/heartcraft-source";
 import { buildHeartcraftApp, HEARTCRAFT_APP_ID } from "@/lib/builtin-apps/heartcraft-meta";
 import { buildFocusCompanionApp, FOCUS_COMPANION_APP_ID } from "@/lib/builtin-apps/focus-companion-meta";
-import { isHeartcraftInstalled, isFocusCompanionInstalled } from "@/lib/builtin-apps/registry";
+import { isHeartcraftInstalled, isFocusCompanionInstalled, isBuiltinOverriddenCustomApp } from "@/lib/builtin-apps/registry";
 import { VnApp } from "@/components/vn/vn-app";
 import ReadingApp from "@/components/reading/reading-app";
 import MapApp from "@/components/map/map-app";
@@ -482,6 +482,7 @@ function getInstalledCustomIconIds(): Set<string> {
   return new Set(loadInstalledCustomApps()
     .filter(app => !isLegacyHeartcraftMarketApp(app))
     .filter(app => !isFocusCompanionMarketOverride(app))
+    .filter(app => !isBuiltinOverriddenCustomApp(app))
     .map(app => toCustomAppIconId(app.id)));
 }
 
@@ -1844,7 +1845,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       const stored = readThemeProfile();
       setSavedTheme(stored);
       setDraftTheme(stored);
-      setCustomApps(loadInstalledCustomApps().filter(app => !isLegacyHeartcraftMarketApp(app) && !isFocusCompanionMarketOverride(app)));
+      setCustomApps(loadInstalledCustomApps().filter(app => !isLegacyHeartcraftMarketApp(app) && !isFocusCompanionMarketOverride(app) && !isBuiltinOverriddenCustomApp(app)));
       setMixSessions(loadMixSessions());
 
       // Reload widgets + layout after hydration
@@ -1902,7 +1903,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
 
   useEffect(() => {
     const refreshCustomApps = () => {
-      const installed = loadInstalledCustomApps().filter(app => !isLegacyHeartcraftMarketApp(app) && !isFocusCompanionMarketOverride(app));
+      const installed = loadInstalledCustomApps().filter(app => !isLegacyHeartcraftMarketApp(app) && !isFocusCompanionMarketOverride(app) && !isBuiltinOverriddenCustomApp(app));
       setCustomApps(installed);
       // Drop any dock icons whose custom app was uninstalled, then keep the
       // paged layout disjoint from whatever remains in the dock.
@@ -2913,7 +2914,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
 
   const handleInstallCustomAppToDesktop = useCallback((app: InstalledCustomApp) => {
     const iconId = toCustomAppIconId(app.id);
-    setCustomApps(loadInstalledCustomApps().filter(app => !isLegacyHeartcraftMarketApp(app) && !isFocusCompanionMarketOverride(app)));
+    setCustomApps(loadInstalledCustomApps().filter(app => !isLegacyHeartcraftMarketApp(app) && !isFocusCompanionMarketOverride(app) && !isBuiltinOverriddenCustomApp(app)));
     let placedPageNumber: number | null = null;
     setLayout(prev => {
       const widgets = widgetsRef.current;
@@ -4949,7 +4950,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
       const result = await updateInstalledCustomAppFromMarket(pending.app, {
         resolveMarketItem: async () => pending.item,
       });
-      setCustomApps(loadInstalledCustomApps().filter(app => !isLegacyHeartcraftMarketApp(app) && !isFocusCompanionMarketOverride(app)));
+      setCustomApps(loadInstalledCustomApps().filter(app => !isLegacyHeartcraftMarketApp(app) && !isFocusCompanionMarketOverride(app) && !isBuiltinOverriddenCustomApp(app)));
       setCustomAppUpdatePrompt(null);
       setNotice(result.previousVersion === result.installed.version
         ? `已同步「${result.installed.name}」`

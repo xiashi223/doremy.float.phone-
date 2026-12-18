@@ -18,6 +18,7 @@ import { loadVnProjectionEntries } from "./vn-storage";
 import { loadMapProjectionEntries, loadMapSharedProjectionEntries } from "./map-storage";
 import { loadGameProjectionEntries } from "./game-storage";
 import { loadDiaryEntries } from "./diary-entry-storage";
+import { loadExchangeDiaryBooks } from "./diary-exchange-storage";
 import { loadNoteReactionProjectionEntries } from "./personal-note-reaction-storage";
 import { loadVirtualLifeState } from "./life/life-storage";
 import { loadPhotoWallState } from "./photo-wall-storage";
@@ -34,6 +35,7 @@ import { loadBlackMarketTheaterProjectionEntries } from "./black-market-storage"
 import { loadInterviewMagazineProjectionEntries } from "./interview-magazine-memory";
 import { loadCoCreateProjectionEntries } from "./cocreate-memory";
 import { stripStateAndInnerForPrompt } from "./prompt-sanitizer";
+import { appendUserSubtextForPrompt } from "./user-thought";
 import { renderUserNameMacro } from "./user-macro";
 import { loadChatOfflineProjectionEntries } from "./chat-offline-storage";
 import { loadCheckPhoneProjectionEntries } from "./checkphone-storage";
@@ -161,7 +163,9 @@ function formatDiaryEntryForTimeline(entry: DiaryEntry, timeAware: boolean, time
     const markerText = markers.length > 0 ? `（${markers.join(" / ")}）` : "";
     const title = entry.title.trim() || "未命名日记";
     const text = clipTimelineText(body || title, 900);
-    return `${formatPromptEventLabel("日记", entry.createdAt, timeAware, timestampOptions)} ${entry.characterName}写了一篇日记《${title}》${markerText}：${text}`;
+    const replyLines = (entry.replies ?? []).slice(-6).map(r => `  [页边批注] ${r.authorName}：${clipTimelineText(r.content, 200)}`);
+    const base = `${formatPromptEventLabel("日记", entry.createdAt, timeAware, timestampOptions)} ${entry.characterName}写了一篇日记《${title}》${markerText}：${text}`;
+    return replyLines.length > 0 ? `${base}\n${replyLines.join("\n")}` : base;
 }
 
 /**
@@ -276,6 +280,7 @@ export function loadNativeTimeline(
                 else if (msg.mediaType === "location") content = `[位置:${msg.mediaData?.label || ""}]`;
             }
 
+            content = appendUserSubtextForPrompt(msg, content, userName);
             if (!content.trim()) continue;
 
             entries.push({
@@ -400,6 +405,7 @@ export function loadNativeTimeline(
                 }
             }
 
+            content = appendUserSubtextForPrompt(msg, content, userName);
             if (!content.trim()) continue;
 
             entries.push({
@@ -723,6 +729,26 @@ export function loadNativeTimeline(
                 timestampOptions,
             }),
         });
+    }
+
+    // ── Exchange diary books (合写交换日记) ──
+    const exchangeBooks = loadExchangeDiaryBooks().filter(book => book.characterId === characterId);
+    for (const book of exchangeBooks) {
+        for (const page of book.entries) {
+            if (options?.afterTimestamp && page.createdAt <= options.afterTimestamp) continue;
+            const writer = page.author === "user" ? userName : charName;
+            const meta = [page.weather, page.mood].filter(Boolean).join(" / ");
+            const titlePart = page.title && page.title !== "写给你的这一页" && page.title !== "交换的一页" ? `《${page.title}》` : "";
+            const text = clipTimelineText(page.body, 700);
+            entries.push({
+                id: `exchange_diary_${book.id}_${page.id}`,
+                sourceApp: "diary",
+                sourceDetail: "diary_entry",
+                authorType: page.author === "user" ? "user" : "character",
+                timestamp: page.createdAt,
+                content: `${formatPromptEventLabel("交换日记", page.createdAt, timeAware, timestampOptions)} ${writer}在交换日记《${book.title}》写下一页${titlePart}${meta ? `（${meta}）` : ""}：${text}`,
+            });
+        }
     }
 
     // ── Note wall projections ──
@@ -1307,7 +1333,7 @@ export function prepareShortTermContext(
         raw.push({ tag: "recent_game", order: FEATURE_ORDER.game, entries: gameEventEntries });
     }
 
-    const diaryEntries = timeline.filter(e => e.sourceApp === "diary" && e.sourceDetail === "diary_entry");
+    const diaryEntries = timeline.filter(e => e.sourceApp === "diary" && (e.sourceDetail === "diary_entry" || e.sourceDetail === "personal_note_reaction"));
     if (diaryEntries.length > 0) {
         raw.push({ tag: "recent_diary", order: FEATURE_ORDER.diary_entry, entries: diaryEntries });
     }
@@ -1605,7 +1631,7 @@ export function prepareGroupShortTermContext(
         raw.push({ tag: "recent_game", order: FEATURE_ORDER.game, entries: gameEntries });
     }
 
-    const diaryEntries = timeline.filter(e => e.sourceApp === "diary" && e.sourceDetail === "diary_entry");
+    const diaryEntries = timeline.filter(e => e.sourceApp === "diary" && (e.sourceDetail === "diary_entry" || e.sourceDetail === "personal_note_reaction"));
     if (diaryEntries.length > 0) {
         raw.push({ tag: "recent_diary", order: FEATURE_ORDER.diary_entry, entries: diaryEntries });
     }
