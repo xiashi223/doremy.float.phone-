@@ -17,6 +17,7 @@ import {
   Plus,
   Smile,
   Mic,
+  Send,
   type LucideIcon,
 } from "lucide-react";
 import { CheckPhoneBilingualText, normalizeCheckPhoneText } from "@/components/checkphone/checkphone-bilingual-text";
@@ -39,10 +40,19 @@ import {
 import { getChatImageFromIndexedDB } from "@/lib/chat-asset-storage";
 import { findStickerByName } from "@/lib/sticker-data";
 import {
+  CHECKPHONE_SNAPSHOT_UPDATED_EVENT,
   clearPhoneSnapshot,
   loadPhoneSnapshot,
+  recordCheckPhoneProjectionEntry,
   savePhoneSnapshot,
 } from "@/lib/checkphone-storage";
+import {
+  CHECKPHONE_SETTINGS_CHANGED_EVENT,
+  loadCheckPhoneSettings,
+  type CheckPhoneSettings,
+} from "@/lib/checkphone-settings";
+import { appendCheckPhoneActionLog } from "@/lib/checkphone-action-log";
+import { formatPromptTimestamp } from "@/lib/prompt-time";
 import { splitBilingualText } from "@/lib/bilingual-text";
 import { resolveUserIdentity } from "@/lib/settings-storage";
 import { loadChatSessions } from "@/lib/chat-storage";
@@ -625,7 +635,21 @@ function CheckPhoneBubbleAvatar({
   );
 }
 
-function CheckPhoneChatComposer() {
+function CheckPhoneChatComposer({
+  enabled,
+  value,
+  sending,
+  onChange,
+  onSend,
+  characterName,
+}: {
+  enabled: boolean;
+  value: string;
+  sending: boolean;
+  onChange: (next: string) => void;
+  onSend: () => void;
+  characterName: string;
+}) {
   const iconStyle = {
     width: "32px",
     height: "32px",
@@ -639,6 +663,7 @@ function CheckPhoneChatComposer() {
     border: "1px solid rgba(255, 255, 255, 0.76)",
     boxShadow: "0 6px 14px rgba(70, 76, 112, 0.025)",
   };
+  const canSend = enabled && !sending && value.trim().length > 0;
 
   return (
     <div
@@ -669,29 +694,81 @@ function CheckPhoneChatComposer() {
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: "10px",
-          color: "rgba(62, 67, 95, 0.42)",
+          gap: "8px",
+          color: enabled ? "#20243a" : "rgba(62, 67, 95, 0.42)",
           fontSize: "calc(12px*var(--app-text-scale,1))",
-          border: "1px solid rgba(155, 132, 235, 0.08)",
+          border: "1px solid rgba(155, 132, 235, 0.12)",
         }}
       >
-        <span
+        {enabled ? (
+          <input
+            type="text"
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                onSend();
+              }
+            }}
+            disabled={sending}
+            placeholder={`替 ${characterName} 回复…`}
+            aria-label={`替 ${characterName} 回复`}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              border: "none",
+              outline: "none",
+              background: "transparent",
+              color: "#20243a",
+              fontSize: "calc(12px*var(--app-text-scale,1))",
+            }}
+          />
+        ) : (
+          <span
+            style={{
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            替回复已在设置中关闭
+          </span>
+        )}
+        <Smile size={17} strokeWidth={2} style={{ flexShrink: 0, color: "rgba(62, 67, 95, 0.42)" }} />
+      </div>
+      {enabled ? (
+        <button
+          type="button"
+          onClick={onSend}
+          disabled={!canSend}
+          aria-label="发送替回复"
           style={{
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
+            width: "36px",
+            height: "36px",
+            borderRadius: "50%",
+            border: "none",
+            background: canSend ? "linear-gradient(145deg, #9a78ff, #7452e9)" : "rgba(155, 132, 235, 0.22)",
+            color: "#fff",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+            cursor: canSend ? "pointer" : "default",
           }}
         >
-          Type a message...
-        </span>
-        <Smile size={17} strokeWidth={2} style={{ flexShrink: 0 }} />
-      </div>
-      <div style={iconStyle} aria-hidden="true">
-        <Mic size={17} strokeWidth={2.2} />
-      </div>
-      <div style={iconStyle} aria-hidden="true">
-        <MoreHorizontal size={18} strokeWidth={2.2} />
-      </div>
+          <Send size={15} strokeWidth={2.2} />
+        </button>
+      ) : (
+        <>
+          <div style={iconStyle} aria-hidden="true">
+            <Mic size={17} strokeWidth={2.2} />
+          </div>
+          <div style={iconStyle} aria-hidden="true">
+            <MoreHorizontal size={18} strokeWidth={2.2} />
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -712,6 +789,149 @@ export function CheckPhoneChatPage({
   const [error, setError] = useState<string | null>(null);
   const [debugRawOutput, setDebugRawOutput] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [replyDraft, setReplyDraft] = useState("");
+  const [sendingReply, setSendingReply] = useState(false);
+  const [replyNotice, setReplyNotice] = useState<string | null>(null);
+  const [cpSettings, setCpSettings] = useState<CheckPhoneSettings>(() => loadCheckPhoneSettings());
+
+  useEffect(() => {
+    const onSettingsChanged = (event: Event) => {
+      const detail = (event as CustomEvent<CheckPhoneSettings>).detail;
+      setCpSettings(detail ?? loadCheckPhoneSettings());
+    };
+    const onSnapshotUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ characterId?: string; appId?: string }>).detail;
+      if (detail?.characterId !== character.id || detail?.appId !== "chat") return;
+      void loadPhoneSnapshot<CheckPhoneChatPayload>(character.id, "chat").then((cached) => {
+        setSnapshot(cached);
+      });
+    };
+    window.addEventListener(CHECKPHONE_SETTINGS_CHANGED_EVENT, onSettingsChanged);
+    window.addEventListener(CHECKPHONE_SNAPSHOT_UPDATED_EVENT, onSnapshotUpdated);
+    return () => {
+      window.removeEventListener(CHECKPHONE_SETTINGS_CHANGED_EVENT, onSettingsChanged);
+      window.removeEventListener(CHECKPHONE_SNAPSHOT_UPDATED_EVENT, onSnapshotUpdated);
+    };
+  }, [character.id]);
+
+  useEffect(() => {
+    setReplyDraft("");
+    setReplyNotice(null);
+  }, [selectedConversationId, selectedGroupId]);
+
+  async function handleSendSubstituteReply(targetKind: "conversation" | "group") {
+    const text = replyDraft.trim();
+    if (!text || sendingReply || !snapshot?.payload || !cpSettings.substituteReplyEnabled) return;
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const timeLabel = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const messageId = `sub_chat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const newBubble: CheckPhoneChatBubble = {
+      id: messageId,
+      text,
+      timeLabel,
+      direction: "outgoing",
+      authorLabel: targetKind === "group" ? (character.name || "我") : undefined,
+    };
+
+    let targetId = "";
+    let targetName = "";
+    let prevPreview = "";
+    let prevTimeLabel = "";
+    let nextPayload: CheckPhoneChatPayload = snapshot.payload;
+
+    if (targetKind === "conversation" && selectedConversationId) {
+      const target = snapshot.payload.conversations.find((c) => c.id === selectedConversationId);
+      if (!target) return;
+      targetId = target.id;
+      targetName = getConversationDisplayName(target) || target.name;
+      prevPreview = target.preview;
+      prevTimeLabel = target.timeLabel;
+      nextPayload = {
+        ...snapshot.payload,
+        conversations: snapshot.payload.conversations.map((conv) =>
+          conv.id === target.id
+            ? {
+                ...conv,
+                messages: [...conv.messages, newBubble],
+                preview: text,
+                timeLabel,
+              }
+            : conv,
+        ),
+      };
+    } else if (targetKind === "group" && selectedGroupId) {
+      const target = snapshot.payload.groups.find((g) => g.id === selectedGroupId);
+      if (!target) return;
+      targetId = target.id;
+      targetName = target.name;
+      prevPreview = target.preview;
+      prevTimeLabel = target.timeLabel;
+      nextPayload = {
+        ...snapshot.payload,
+        groups: snapshot.payload.groups.map((grp) =>
+          grp.id === target.id
+            ? {
+                ...grp,
+                messages: [...grp.messages, newBubble],
+                preview: text,
+                timeLabel,
+              }
+            : grp,
+        ),
+      };
+    } else {
+      return;
+    }
+
+    setSendingReply(true);
+    try {
+      const nextSnapshot: CheckPhoneSnapshot<CheckPhoneChatPayload> = {
+        ...snapshot,
+        updatedAt: nowIso,
+        payload: nextPayload,
+      };
+      await savePhoneSnapshot(nextSnapshot, { skipProjectionEvent: true });
+      setSnapshot(nextSnapshot);
+      setReplyDraft("");
+
+      let projectionEntryId: string | null = null;
+      if (cpSettings.substituteReplyRecordMemory) {
+        const formattedTime = formatPromptTimestamp(nowIso);
+        projectionEntryId = recordCheckPhoneProjectionEntry(
+          character.id,
+          "chat",
+          `${formattedTime ? `[查手机替回复 ${formattedTime}]` : "[查手机替回复]"} {{user}}在{{char}}的手机聊天中替TA给「${targetName}」发送了：「${text.slice(0, 80)}」。`,
+          { timestamp: nowIso },
+        );
+      }
+
+      appendCheckPhoneActionLog({
+        kind: "substitute_reply",
+        characterId: character.id,
+        characterName: character.name || "未知角色",
+        appId: "chat",
+        title: `替回复 · ${targetKind === "group" ? "群聊" : "私聊"}「${targetName}」`,
+        detail: text.slice(0, 120),
+        createdAt: nowIso,
+        undoSubstitute: {
+          appId: "chat",
+          targetKind,
+          targetId,
+          targetName,
+          messageId,
+          prevPreview,
+          prevTimeLabel,
+          sentText: text,
+          projectionEntryId,
+        },
+      });
+      setReplyNotice(cpSettings.substituteReplyRecordMemory ? "已发送（可在操作日志一键还原）" : "已无痕发送（可在操作日志一键还原）");
+      window.setTimeout(() => setReplyNotice(null), 2600);
+    } finally {
+      setSendingReply(false);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -2040,7 +2260,19 @@ export function CheckPhoneChatPage({
                 })}
               </div>
             </div>
-            <CheckPhoneChatComposer />
+            {replyNotice ? (
+              <div style={{ textAlign: "center", fontSize: "calc(11px*var(--app-text-scale,1))", color: "#7b57e8", padding: "4px 12px", background: "rgba(154,120,255,0.08)" }}>
+                {replyNotice}
+              </div>
+            ) : null}
+            <CheckPhoneChatComposer
+              enabled={cpSettings.substituteReplyEnabled}
+              value={replyDraft}
+              sending={sendingReply}
+              onChange={setReplyDraft}
+              onSend={() => { void handleSendSubstituteReply("conversation"); }}
+              characterName={character.name || "角色"}
+            />
           </div>
         )}
 
@@ -2191,7 +2423,19 @@ export function CheckPhoneChatPage({
                 })}
               </div>
             </div>
-            <CheckPhoneChatComposer />
+            {replyNotice ? (
+              <div style={{ textAlign: "center", fontSize: "calc(11px*var(--app-text-scale,1))", color: "#7b57e8", padding: "4px 12px", background: "rgba(154,120,255,0.08)" }}>
+                {replyNotice}
+              </div>
+            ) : null}
+            <CheckPhoneChatComposer
+              enabled={cpSettings.substituteReplyEnabled}
+              value={replyDraft}
+              sending={sendingReply}
+              onChange={setReplyDraft}
+              onSend={() => { void handleSendSubstituteReply("group"); }}
+              characterName={character.name || "角色"}
+            />
           </div>
         )}
       </div>

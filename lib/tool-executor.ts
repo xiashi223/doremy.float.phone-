@@ -28,7 +28,7 @@ import { executeCharacterMusicTool, isCharacterMusicToolName } from "./character
 import { executeLifeToolCall, isLifeToolName } from "./life/life-tools";
 import { appendLifeTimelineEntry, loadVirtualLifeState, saveVirtualLifeState } from "./life/life-storage";
 import { characterWorkspace, agentComputerRequest, isAgentComputerConfigured } from "./agent-computer";
-import { CHARACTER_ECONOMY_CAPABILITY_ID, ANONYMOUS_QA_CAPABILITY_ID, CHARACTER_APP_LOCK_CAPABILITY_ID, DUAL_PET_CAPABILITY_ID, MEMO_CAPABILITY_ID, AGENT_COMPUTER_CAPABILITY_ID, CHECK_IN_REQUEST_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, DEVICE_ACTION_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, LOCAL_MUSIC_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PHOTO_WALL_CAPABILITY_ID, PERCEPTION_READ_CAPABILITY_ID, PHONE_WIDGET_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, REALITY_BRIDGE_RULE_CAPABILITY_ID, SEND_FILE_CAPABILITY_ID, SYSTEM_CALENDAR_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability, getInternalCapabilitySubToolDefinitions } from "./internal-capability-storage";
+import { API_ACCOUNTANT_CAPABILITY_ID, BUTLER_MASCOT_BRIDGE_CAPABILITY_ID, CHARACTER_ECONOMY_CAPABILITY_ID, ANONYMOUS_QA_CAPABILITY_ID, CHARACTER_APP_LOCK_CAPABILITY_ID, DUAL_PET_CAPABILITY_ID, MEMO_CAPABILITY_ID, AGENT_COMPUTER_CAPABILITY_ID, CHECK_IN_REQUEST_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, DEVICE_ACTION_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, LOCAL_MUSIC_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PHOTO_WALL_CAPABILITY_ID, PERCEPTION_READ_CAPABILITY_ID, PHONE_WIDGET_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, REALITY_BRIDGE_RULE_CAPABILITY_ID, RESERVED_INTERNAL_TOOL_NAMES, SEND_FILE_CAPABILITY_ID, SYSTEM_CALENDAR_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability, getInternalCapabilitySubToolDefinitions, isCharacterAllowedForCapability, loadInternalCapabilities, saveInternalCapabilities } from "./internal-capability-storage";
 import { petUserName, requestPetToolAction, type PetToolAction } from "./dual-pet-chat-log";
 import { createPhotoWallId, loadPhotoWallState, savePhotoWallState, type PhotoWallDoodle, type PhotoWallCreationRecord, type PhotoWallPhoto } from "./photo-wall-storage";
 import { generateImageFromConfiguredApi } from "./image-generation-service";
@@ -1007,6 +1007,10 @@ async function executeInternalTool(call: ToolCall, context?: ToolExecutionContex
     if (isCalendarToolName(call.name)) return executeCalendarTool(call, context);
     if (isLocalDataToolName(call.name)) return executeLocalDataTool(call);
     if (isToolboxManagementToolName(call.name)) return executeToolboxManagementTool(call);
+    if (isButlerMascotToolName(call.name)) return executeButlerMascotTool(call, context);
+    if (isApiAccountantToolName(call.name)) return executeApiAccountantTool(call, context);
+    const aiCapability = loadInternalCapabilities().find(item => item.createdBy === "ai" && item.name === call.name);
+    if (aiCapability) return executeAiInternalCapabilityTool(aiCapability, call, context);
     if (call.name === "发送文件") return executeSendFileTool(call);
     if (call.name === "角色电脑") return executeAgentComputerTool(call, context);
     // 内置工具必须排在用户自定义的现实桥动作**之前**：
@@ -2076,7 +2080,274 @@ function isToolboxManagementToolName(name: string): boolean {
         || name === "添加组合工具"
         || name === "更新组合工具"
         || name === "设置组合工具启用"
-        || name === "删除组合工具";
+        || name === "删除组合工具"
+        || name === "创建独立能力"
+        || name === "更新独立能力"
+        || name === "启停独立能力"
+        || name === "删除独立能力";
+}
+
+function isButlerMascotToolName(name: string): boolean {
+    return name === "读取小卷权能目录" || name === "查询主题概览" || name === "调用小卷工具";
+}
+
+function isApiAccountantToolName(name: string): boolean {
+    return name === "列出API配置" || name === "查看API余额" || name === "统计模型消耗" || name === "建议模型切换";
+}
+
+async function executeButlerMascotTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
+    const capability = getInternalCapability(BUTLER_MASCOT_BRIDGE_CAPABILITY_ID);
+    if (!capability || !capability.enabled || capability.mode === "off") {
+        return { name: call.name, success: false, error: "「整机管家授权」能力未启用（工具箱 → Internal Capabilities）", userNotice: "整机管家未启用" };
+    }
+    if (!isCharacterAllowedForCapability(capability, context?.characterId)) {
+        return { name: call.name, success: false, error: "当前角色未被授权调用「整机管家授权」，请让用户在工具箱卡片里勾选授权该角色。", userNotice: "当前角色未获整机管家授权" };
+    }
+    try {
+        if (call.name === "读取小卷权能目录") {
+            const { MASCOT_TOOL_PACKAGES } = await import("./mascot-tools");
+            const packId = optionalStringArg(call.args, "packId")?.trim();
+            if (packId) {
+                const pkg = MASCOT_TOOL_PACKAGES.find(p => p.id === packId || p.label === packId);
+                if (!pkg) {
+                    return { name: call.name, success: false, error: `未找到套件：${packId}。可选：${MASCOT_TOOL_PACKAGES.map(p => p.id).join("、")}` };
+                }
+                const lines = [
+                    `【${pkg.label} (${pkg.id})】${pkg.description}`,
+                    ...pkg.subTools.map(t => `- ${t.name}：${t.description}\n  参数：${JSON.stringify(t.parameterSchema)}`),
+                ];
+                return { name: call.name, success: true, data: truncate(lines.join("\n")), userNotice: `查看了${pkg.label}目录` };
+            }
+            const lines = MASCOT_TOOL_PACKAGES.map(p => `· ${p.label}（packId=${p.id}）：${p.subTools.map(t => t.name).join("、")}`);
+            return { name: call.name, success: true, data: `整机管家可用套件（传 packId 可查参数 schema）：\n${lines.join("\n")}`, userNotice: "查看了小卷权能目录" };
+        }
+        if (call.name === "查询主题概览") {
+            const themeTools = await import("./mascot-theme-tools");
+            const res = await themeTools.handleReadThemeOverview();
+            return { ...res, name: call.name, userNotice: "查看了整机主题概览" };
+        }
+        const action = optionalStringArg(call.args, "action")?.trim() || optionalStringArg(call.args, "toolName")?.trim() || "";
+        if (!action) return { name: call.name, success: false, error: "缺少 action（小卷子工具中文名）" };
+        const rawArgs = call.args.args && typeof call.args.args === "object" && !Array.isArray(call.args.args)
+            ? call.args.args as Record<string, unknown>
+            : {};
+        const [{ executeMascotToolCall }, { getMascotContext }] = await Promise.all([
+            import("./mascot-tools"),
+            import("./mascot-context"),
+        ]);
+        const result = await executeMascotToolCall({ name: action, args: rawArgs }, { pageContext: getMascotContext() });
+        return {
+            ...result,
+            name: `${call.name}:${action}`,
+            userNotice: result.success ? `管家已执行：${action}` : `管家执行失败：${action}`,
+        };
+    } catch (err) {
+        return { name: call.name, success: false, error: err instanceof Error ? err.message : String(err), userNotice: "整机管家执行失败" };
+    }
+}
+
+async function executeApiAccountantTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
+    const capability = getInternalCapability(API_ACCOUNTANT_CAPABILITY_ID);
+    if (!capability || !capability.enabled || capability.mode === "off") {
+        return { name: call.name, success: false, error: "「API 账房与模型参谋」能力未启用（工具箱 → Internal Capabilities）", userNotice: "API 账房未启用" };
+    }
+    if (!isCharacterAllowedForCapability(capability, context?.characterId)) {
+        return { name: call.name, success: false, error: "当前角色未被授权调用「API 账房与模型参谋」", userNotice: "当前角色未获 API 账房授权" };
+    }
+    try {
+        const [{ loadApiConfigs, loadBindingConfig }, balanceMod, logMod] = await Promise.all([
+            import("./settings-storage"),
+            import("./api-balance"),
+            import("./api-log-store"),
+        ]);
+        const configs = loadApiConfigs();
+        const cached = balanceMod.loadAllCachedApiBalances();
+        const bindings = loadBindingConfig();
+        const describeBindings = (id: string) => {
+            const tags: string[] = [];
+            if (bindings.globalDefaults?.apiConfigId === id) tags.push("全局默认");
+            if (bindings.memorySummaryApiConfigId === id) tags.push("记忆总结");
+            if (bindings.embeddingApiConfigId === id) tags.push("向量召回");
+            if (bindings.mascotApiConfigId === id) tags.push("小卷");
+            if (bindings.qaApiConfigId === id) tags.push("工坊小坊");
+            if (bindings.reasoningTranslateApiConfigId === id) tags.push("思维链翻译");
+            return tags.join("/") || "未设为全局/辅助";
+        };
+
+        if (call.name === "列出API配置") {
+            if (configs.length === 0) return { name: call.name, success: true, data: "当前尚未配置任何 API 方案。" };
+            const lines = configs.map(c => {
+                const b = cached[c.id];
+                return `· ${c.name || c.provider}（${c.provider}｜默认模型：${c.defaultModel || "未填"}｜用途：${describeBindings(c.id)}｜余额缓存：${b ? `${b.shortText}${b.ok ? "" : "（不支持/失败）"}` : "未查询"}）`;
+            });
+            return { name: call.name, success: true, data: lines.join("\n"), userNotice: "查看了 API 配置清单" };
+        }
+
+        if (call.name === "查看API余额") {
+            const targetQuery = optionalStringArg(call.args, "configName")?.trim().toLowerCase();
+            const refresh = call.args.refresh === true;
+            const targets = targetQuery
+                ? configs.filter(c => c.id.toLowerCase() === targetQuery || (c.name || "").toLowerCase().includes(targetQuery) || c.provider.toLowerCase().includes(targetQuery))
+                : configs;
+            if (targets.length === 0) return { name: call.name, success: false, error: targetQuery ? `未找到匹配的 API 配置：${targetQuery}` : "当前没有 API 配置" };
+            const rows: string[] = [];
+            for (const c of targets) {
+                let bal = cached[c.id];
+                if (refresh || !bal) {
+                    bal = await balanceMod.queryApiBalance(c);
+                }
+                const lowWarn = bal.ok && typeof bal.remaining === "number" && (
+                    (bal.currency === "CNY" && bal.remaining < 10)
+                    || (bal.currency !== "CNY" && bal.remaining < 2)
+                ) ? " ⚠️ 余额偏低" : "";
+                const checkedLabel = bal.checkedAt ? new Date(bal.checkedAt).toLocaleString("zh-CN", { hour12: false }) : "";
+                rows.push(`· ${c.name || c.provider}（${c.defaultModel || c.provider}）：${bal.detail}${lowWarn}${checkedLabel ? ` [${checkedLabel}]` : ""}`);
+            }
+            return { name: call.name, success: true, data: rows.join("\n"), userNotice: refresh ? "实时查询了 API 余额" : "查看了 API 余额" };
+        }
+
+        const buildModelStats = (limit: number) => {
+            const logs = logMod.getApiLogs().slice(-limit);
+            const buckets = new Map<string, { count: number; prompt: number; completion: number; total: number; withUsage: number }>();
+            for (const log of logs) {
+                const model = (log.model || "unknown").trim() || "unknown";
+                const cur = buckets.get(model) || { count: 0, prompt: 0, completion: 0, total: 0, withUsage: 0 };
+                cur.count += 1;
+                if (log.usage) {
+                    const p = Number(log.usage.prompt_tokens || 0);
+                    const o = Number(log.usage.completion_tokens || 0);
+                    const t = Number(log.usage.total_tokens || p + o);
+                    cur.prompt += p;
+                    cur.completion += o;
+                    cur.total += t;
+                    cur.withUsage += 1;
+                }
+                buckets.set(model, cur);
+            }
+            return [...buckets.entries()]
+                .map(([model, s]) => ({
+                    model,
+                    count: s.count,
+                    withUsage: s.withUsage,
+                    totalTokens: s.total,
+                    avgTokens: s.withUsage > 0 ? Math.round(s.total / s.withUsage) : 0,
+                    avgPrompt: s.withUsage > 0 ? Math.round(s.prompt / s.withUsage) : 0,
+                    avgCompletion: s.withUsage > 0 ? Math.round(s.completion / s.withUsage) : 0,
+                }))
+                .sort((a, b) => b.totalTokens - a.totalTokens || b.count - a.count);
+        };
+
+        if (call.name === "统计模型消耗") {
+            const rawLimit = Number(call.args.limit);
+            const limit = Number.isFinite(rawLimit) ? Math.max(10, Math.min(150, Math.round(rawLimit))) : 100;
+            const stats = buildModelStats(limit);
+            if (stats.length === 0) return { name: call.name, success: true, data: "本地调用日志暂无数据。" };
+            const lines = stats.map(s => (
+                `· ${s.model}：调用 ${s.count} 次｜有 Token 统计 ${s.withUsage} 次｜累计 ${s.totalTokens} tokens｜均耗 ${s.avgTokens}（输入 ${s.avgPrompt} / 输出 ${s.avgCompletion}）`
+            ));
+            return { name: call.name, success: true, data: `最近 ${limit} 条日志模型消耗排行：\n${lines.join("\n")}`, userNotice: "统计了模型 Token 消耗" };
+        }
+
+        // 建议模型切换
+        const stats = buildModelStats(120);
+        const lowConfigs = configs.filter(c => {
+            const b = cached[c.id];
+            return b?.ok && typeof b.remaining === "number" && ((b.currency === "CNY" && b.remaining < 10) || (b.currency !== "CNY" && b.remaining < 2));
+        });
+        const healthyConfigs = configs.filter(c => {
+            const b = cached[c.id];
+            return b?.ok && (b.shortText === "无限额度" || (typeof b.remaining === "number" && ((b.currency === "CNY" && b.remaining >= 10) || (b.currency !== "CNY" && b.remaining >= 2))));
+        });
+        const tips: string[] = [];
+        if (lowConfigs.length > 0) {
+            tips.push(`【低余额预警】${lowConfigs.map(c => `${c.name || c.provider}（剩 ${cached[c.id].shortText}）`).join("、")}`);
+        } else {
+            tips.push("【低余额预警】已缓存的余额中暂无明显见底方案（如需最新数据可先用 refresh=true 查余额）。");
+        }
+        if (healthyConfigs.length > 0) {
+            tips.push(`【较充裕线路】${healthyConfigs.map(c => `${c.name || c.provider}（${c.defaultModel || c.provider}｜${cached[c.id].shortText}）`).join("、")}`);
+        }
+        if (stats.length > 0) {
+            const top = stats[0];
+            tips.push(`【消耗主力模型】${top.model}：累计 ${top.totalTokens} tokens（单次均耗 ${top.avgTokens} tokens）。建议把后台任务（记忆总结/翻译）分流到轻量模型，把主对话留给喜欢的模型。`);
+        }
+        return { name: call.name, success: true, data: tips.join("\n"), userNotice: "生成了模型切换参谋建议" };
+    } catch (err) {
+        return { name: call.name, success: false, error: err instanceof Error ? err.message : String(err), userNotice: "API 账房查询失败" };
+    }
+}
+
+async function executeAiInternalCapabilityTool(
+    capability: InternalCapabilityConfig,
+    call: ToolCall,
+    context?: ToolExecutionContext,
+): Promise<ToolResult> {
+    if (!capability.enabled || capability.mode === "off") {
+        return { name: call.name, success: false, error: `独立能力「${capability.name}」未启用` };
+    }
+    if (!isCharacterAllowedForCapability(capability, context?.characterId)) {
+        return { name: call.name, success: false, error: `当前角色未被授权调用「${capability.name}」` };
+    }
+    const kind = capability.handlerKind || "script";
+    const cfg = capability.handlerConfig || {};
+    if (kind === "rest") {
+        if (!cfg.endpoint?.trim()) return { name: call.name, success: false, error: "该独立能力缺少 endpoint 配置" };
+        const restTool: RestToolConfig = {
+            id: capability.id,
+            name: capability.name,
+            description: capability.description,
+            endpoint: cfg.endpoint,
+            method: cfg.method || "GET",
+            headers: cfg.headers,
+            bodyTemplate: cfg.bodyTemplate,
+            fixedParams: cfg.fixedParams,
+            directFetch: cfg.directFetch ?? true,
+            parameterSchema: cfg.parameterSchema || "{}",
+            enabled: true,
+            createdBy: "ai",
+            createdAt: capability.createdAt,
+            updatedAt: capability.updatedAt,
+        };
+        return executeRestTool(restTool, call.args, context?.signal);
+    }
+    if (kind === "composite") {
+        const compositeTool: CompositeToolConfig = {
+            id: capability.id,
+            name: capability.name,
+            description: capability.description,
+            parameterSchema: cfg.parameterSchema || "{}",
+            steps: cfg.steps || [],
+            outputTemplate: cfg.outputTemplate || "",
+            enabled: true,
+            createdBy: "ai",
+            createdAt: capability.createdAt,
+            updatedAt: capability.updatedAt,
+        };
+        return executeCompositeTool(compositeTool, call.args, context, 0);
+    }
+    const script = cfg.script?.trim();
+    if (!script) return { name: call.name, success: false, error: "该独立能力缺少 script 脚本内容" };
+    try {
+        const AsyncFunction = Object.getPrototypeOf(async function () { /* noop */ }).constructor as {
+            new (...args: string[]): (...values: unknown[]) => Promise<unknown>;
+        };
+        const runner = new AsyncFunction("input", "args", "context", script);
+        const value = await runner(call.args, call.args, {
+            capabilityId: capability.id,
+            capabilityName: capability.name,
+            characterId: context?.characterId,
+            sessionId: context?.sessionId,
+            appId: context?.appId,
+        });
+        return {
+            name: call.name,
+            success: true,
+            data: truncate(stringifyCompositeScriptReturn(value)),
+            userNotice: `已执行独立能力：${capability.name}`,
+        };
+    } catch (err) {
+        return { name: call.name, success: false, error: err instanceof Error ? (err.stack || err.message) : String(err), userNotice: `${capability.name}执行失败` };
+    }
 }
 
 const MAX_LOCAL_DATA_RESULT_LENGTH = 12000;
@@ -2775,6 +3046,120 @@ async function executeToolboxManagementTool(call: ToolCall): Promise<ToolResult>
                 data: `已${enabled ? "启用" : "停用"} AI REST 工具：\n${summarizeRestTool(updated)}`,
                 userNotice: `已${enabled ? "启用" : "停用"}工具：${updated.name}`,
             };
+        }
+
+        if (call.name === "创建独立能力" || call.name === "更新独立能力" || call.name === "启停独立能力" || call.name === "删除独立能力") {
+            const caps = loadInternalCapabilities();
+            const findAiCap = (rawArgs: Record<string, unknown>) => {
+                const id = optionalStringArg(rawArgs, "id")?.trim();
+                const name = optionalStringArg(rawArgs, "name")?.trim();
+                return id ? caps.find(item => item.id === id) : (name ? caps.find(item => item.name === name) : undefined);
+            };
+            const assertAiCap = (target: InternalCapabilityConfig | undefined): InternalCapabilityConfig => {
+                if (!target) throw new Error("目标独立能力不存在");
+                if (target.createdBy !== "ai") throw new Error("只能操作 AI 自建的独立能力卡片，不能修改系统内置卡片");
+                return target;
+            };
+            if (call.name === "创建独立能力") {
+                const name = requiredStringArg(call.args, "name");
+                const description = requiredStringArg(call.args, "description");
+                if (RESERVED_INTERNAL_TOOL_NAMES.includes(name) || caps.some(item => item.name === name)) {
+                    throw new Error(`名称「${name}」已被占用或与内置保留名冲突`);
+                }
+                const rawKind = String(call.args.handlerKind || "script").toLowerCase();
+                const handlerKind: "script" | "rest" | "composite" = rawKind === "rest" ? "rest" : rawKind === "composite" ? "composite" : "script";
+                const parameterSchema = optionalStringArg(call.args, "parameterSchema")?.trim() || JSON.stringify({ type: "object", properties: {} });
+                validateJsonString(parameterSchema, "parameterSchema");
+                const handlerConfig: NonNullable<InternalCapabilityConfig["handlerConfig"]> = { parameterSchema };
+                if (handlerKind === "script") {
+                    const script = optionalStringArg(call.args, "script")?.trim();
+                    if (!script) throw new Error("handlerKind=script 时必须提供 script");
+                    handlerConfig.script = script;
+                } else if (handlerKind === "rest") {
+                    const endpoint = requiredStringArg(call.args, "endpoint");
+                    validateHttpEndpoint(endpoint);
+                    handlerConfig.endpoint = endpoint;
+                    handlerConfig.method = String(call.args.method || "GET").toUpperCase() === "POST" ? "POST" : "GET";
+                    handlerConfig.headers = objectStringMapArg(call.args.headers, "headers");
+                    handlerConfig.fixedParams = objectStringMapArg(call.args.fixedParams, "fixedParams");
+                    handlerConfig.bodyTemplate = optionalStringArg(call.args, "bodyTemplate");
+                    handlerConfig.directFetch = optionalBooleanArg(call.args.directFetch) ?? true;
+                } else {
+                    handlerConfig.steps = normalizeCompositeSteps(call.args.steps);
+                    handlerConfig.outputTemplate = optionalStringArg(call.args, "outputTemplate") || "";
+                }
+                const mode = call.args.mode === "auto" ? "auto" : "confirm";
+                const enabled = optionalBooleanArg(call.args.enabled) ?? true;
+                const nextCap: InternalCapabilityConfig = {
+                    id: `ai_cap_${now}_${Math.random().toString(36).slice(2, 7)}`,
+                    name,
+                    description,
+                    enabled,
+                    mode,
+                    createdBy: "ai",
+                    handlerKind,
+                    handlerConfig,
+                    createdAt: now,
+                    updatedAt: now,
+                };
+                saveInternalCapabilities([nextCap, ...caps]);
+                return {
+                    name: call.name,
+                    success: true,
+                    data: `已创建独立能力卡片「${nextCap.name}」（id=${nextCap.id}，形态=${handlerKind}，模式=${mode}）。已在「工具箱 → Internal Capabilities」同级显示。`,
+                    userNotice: `已创建独立大工具：${nextCap.name}`,
+                };
+            }
+            if (call.name === "更新独立能力") {
+                const target = assertAiCap(findAiCap(call.args));
+                const rawUpdates = call.args.updates;
+                if (!rawUpdates || typeof rawUpdates !== "object" || Array.isArray(rawUpdates)) throw new Error("updates 必须是对象");
+                const u = rawUpdates as Record<string, unknown>;
+                const nextName = optionalStringArg(u, "name")?.trim() || target.name;
+                if (nextName !== target.name && (RESERVED_INTERNAL_TOOL_NAMES.includes(nextName) || caps.some(item => item.id !== target.id && item.name === nextName))) {
+                    throw new Error(`名称「${nextName}」已被占用`);
+                }
+                const nextKind = u.handlerKind === "rest" || u.handlerKind === "composite" || u.handlerKind === "script" ? u.handlerKind : (target.handlerKind || "script");
+                const nextCfg = { ...(target.handlerConfig || {}) };
+                if (typeof u.parameterSchema === "string") { validateJsonString(u.parameterSchema, "parameterSchema"); nextCfg.parameterSchema = u.parameterSchema; }
+                if (typeof u.script === "string") nextCfg.script = u.script;
+                if (typeof u.endpoint === "string") { validateHttpEndpoint(u.endpoint); nextCfg.endpoint = u.endpoint; }
+                if (u.method === "GET" || u.method === "POST") nextCfg.method = u.method;
+                if (u.headers !== undefined) nextCfg.headers = objectStringMapArg(u.headers, "headers");
+                if (u.fixedParams !== undefined) nextCfg.fixedParams = objectStringMapArg(u.fixedParams, "fixedParams");
+                if (typeof u.bodyTemplate === "string") nextCfg.bodyTemplate = u.bodyTemplate;
+                if (u.directFetch !== undefined) nextCfg.directFetch = optionalBooleanArg(u.directFetch);
+                if (u.steps !== undefined) nextCfg.steps = normalizeCompositeSteps(u.steps);
+                if (typeof u.outputTemplate === "string") nextCfg.outputTemplate = u.outputTemplate;
+                const updated: InternalCapabilityConfig = {
+                    ...target,
+                    name: nextName,
+                    description: typeof u.description === "string" ? u.description.trim() : target.description,
+                    mode: u.mode === "auto" || u.mode === "confirm" || u.mode === "off" ? u.mode : target.mode,
+                    enabled: typeof u.enabled === "boolean" ? u.enabled : target.enabled,
+                    handlerKind: nextKind,
+                    handlerConfig: nextCfg,
+                    updatedAt: now,
+                };
+                saveInternalCapabilities(caps.map(item => item.id === target.id ? updated : item));
+                return { name: call.name, success: true, data: `已更新独立能力卡片：${updated.name} (${updated.id})`, userNotice: `已更新独立大工具：${updated.name}` };
+            }
+            if (call.name === "启停独立能力") {
+                const target = assertAiCap(findAiCap(call.args));
+                const enabled = optionalBooleanArg(call.args.enabled);
+                if (enabled === undefined) throw new Error("enabled 必须是 boolean");
+                const updated: InternalCapabilityConfig = {
+                    ...target,
+                    enabled,
+                    mode: enabled ? (target.mode === "off" ? "confirm" : target.mode) : "off",
+                    updatedAt: now,
+                };
+                saveInternalCapabilities(caps.map(item => item.id === target.id ? updated : item));
+                return { name: call.name, success: true, data: `已${enabled ? "启用" : "停用"}独立能力卡片：${updated.name}`, userNotice: `已${enabled ? "启用" : "停用"}独立大工具：${updated.name}` };
+            }
+            const delTarget = assertAiCap(findAiCap(call.args));
+            saveInternalCapabilities(caps.filter(item => item.id !== delTarget.id));
+            return { name: call.name, success: true, data: `已删除 AI 自建独立能力卡片：${delTarget.name} (${delTarget.id})`, userNotice: `已删除独立大工具：${delTarget.name}` };
         }
 
         const target = assertAiOwnedRestTool(findRestToolByIdOrName(tools, call.args));

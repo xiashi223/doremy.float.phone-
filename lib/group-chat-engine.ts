@@ -385,7 +385,12 @@ async function buildGroupChatPromptMessages(
 
     const nameToId = new Map<string, string>();
     const memberNames: string[] = [];
-    for (const m of members) { nameToId.set(m.character.name, m.character.id); memberNames.push(m.character.name); }
+    for (const m of members) {
+        nameToId.set(m.character.name, m.character.id);
+        const nick = (session.groupNicknames?.[m.character.id] || "").trim();
+        if (nick && !nameToId.has(nick)) nameToId.set(nick, m.character.id);
+        memberNames.push(m.character.name);
+    }
     const groupTimeContext = buildGroupTimeContext(
         members.map(m => ({ name: m.character.name, timeZone: m.character.timeZone })),
         now,
@@ -394,7 +399,8 @@ async function buildGroupChatPromptMessages(
 
     const enabledTools = options?.disableTools ? [] : getEnabledTools("group_chat");
     const usesNativeActions = Boolean(nativeToolProtocolForConfig(config) && enabledTools.length > 0);
-    const annotatedHistory = annotateGroupHistory(history, participantIds, userName);
+    const selfNick = (session.groupNicknames?.["self"] || "").trim();
+    const annotatedHistory = annotateGroupHistory(history, participantIds, selfNick ? `${selfNick}（${userName}）` : userName);
     const {
         truncatedHistory: truncatedAnnotatedHistory,
         wbActivationContext,
