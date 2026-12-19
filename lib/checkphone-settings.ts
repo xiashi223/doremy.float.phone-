@@ -4,27 +4,115 @@ import { isCheckPhoneAppId, type CheckPhoneAppId } from "./checkphone-config";
 
 const CHECKPHONE_SETTINGS_KEY = "checkphone-settings";
 
+export type ReverseCheckPhonePermissionKey =
+  | "chat"
+  | "notes"
+  | "moments"
+  | "calendar"
+  | "economy"
+  | "device";
+
+export type ReverseCheckPhonePermissions = Record<ReverseCheckPhonePermissionKey, boolean>;
+
+export const REVERSE_CHECKPHONE_PERMISSION_META: Array<{
+  key: ReverseCheckPhonePermissionKey;
+  label: string;
+  desc: string;
+}> = [
+  { key: "chat", label: "聊天会话", desc: "读取最近会话列表与条数摘要（不含敏感凭证）" },
+  { key: "notes", label: "手记 / 日记", desc: "读取近期个人手记或日记标题摘要" },
+  { key: "moments", label: "朋友圈动态", desc: "读取近期朋友圈动态条数与内容摘要" },
+  { key: "calendar", label: "日程安排", desc: "读取你本周的日历日程概要" },
+  { key: "economy", label: "账本概览", desc: "读取当前角色关联账本余额与最近流水概要" },
+  { key: "device", label: "设备状态", desc: "读取当前时间、在线状态与屏幕视口信息" },
+];
+
+export const DEFAULT_REVERSE_CHECKPHONE_PERMISSIONS: ReverseCheckPhonePermissions = {
+  chat: false,
+  notes: false,
+  moments: false,
+  calendar: false,
+  economy: false,
+  device: false,
+};
+
 export type CheckPhoneSettings = {
   bilingualTranslationEnabled: boolean;
   collapseBilingualTranslation: boolean;
   bilingualTranslationPrompt: string;
   /** 按角色自定义启用的查手机子应用列表；未配置时沿用 AI 默认分配 */
   customAppsByCharacter?: Record<string, CheckPhoneAppId[]>;
+  /** 查手机替回复开关：允许用户在角色手机的聊天/短信界面替角色发送消息 */
+  substituteReplyEnabled: boolean;
+  /** 替回复是否写入角色短期记忆（关闭则为无痕替回复） */
+  substituteReplyRecordMemory: boolean;
+  /** 反查手机独立总开关（默认关闭） */
+  reverseCheckPhoneEnabled: boolean;
+  /** 反查手机时是否要求用户确认（默认开启） */
+  reverseCheckPhoneRequireConfirm: boolean;
+  /** 允许反查手机的角色 ID 白名单（空数组 = 全部角色可按权限反查） */
+  reverseCheckPhoneAllowedCharacterIds: string[];
+  /** 反查手机分项独立权限开关（全部默认关闭） */
+  reverseCheckPhonePermissions: ReverseCheckPhonePermissions;
 };
 
-const DEFAULT_CHECKPHONE_SETTINGS: CheckPhoneSettings = {
+export const DEFAULT_CHECKPHONE_SETTINGS: CheckPhoneSettings = {
   bilingualTranslationEnabled: true,
   collapseBilingualTranslation: true,
   bilingualTranslationPrompt: DEFAULT_CHECKPHONE_BILINGUAL_PROMPT,
   customAppsByCharacter: {},
+  substituteReplyEnabled: true,
+  substituteReplyRecordMemory: true,
+  reverseCheckPhoneEnabled: false,
+  reverseCheckPhoneRequireConfirm: true,
+  reverseCheckPhoneAllowedCharacterIds: [],
+  reverseCheckPhonePermissions: { ...DEFAULT_REVERSE_CHECKPHONE_PERMISSIONS },
 };
 
 export const CHECKPHONE_SETTINGS_CHANGED_EVENT = "checkphone-settings-changed";
 
+function normalizeReversePermissions(raw: unknown): ReverseCheckPhonePermissions {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw)
+    ? (raw as Partial<Record<ReverseCheckPhonePermissionKey, unknown>>)
+    : {};
+  return {
+    chat: src.chat === true,
+    notes: src.notes === true,
+    moments: src.moments === true,
+    calendar: src.calendar === true,
+    economy: src.economy === true,
+    device: src.device === true,
+  };
+}
+
+export function isReverseCheckPhoneAllowedForCharacter(
+  settings: CheckPhoneSettings,
+  characterId: string,
+): boolean {
+  if (!settings.reverseCheckPhoneEnabled) return false;
+  const allowList = settings.reverseCheckPhoneAllowedCharacterIds ?? [];
+  if (allowList.length === 0) return true;
+  return allowList.includes(characterId);
+}
+
+export function getEnabledReverseCheckPhonePermissionKeys(
+  settings: CheckPhoneSettings,
+): ReverseCheckPhonePermissionKey[] {
+  const perms = settings.reverseCheckPhonePermissions ?? DEFAULT_REVERSE_CHECKPHONE_PERMISSIONS;
+  return REVERSE_CHECKPHONE_PERMISSION_META
+    .map((item) => item.key)
+    .filter((key) => perms[key] === true);
+}
+
 export function loadCheckPhoneSettings(): CheckPhoneSettings {
   try {
     const raw = kvGet(CHECKPHONE_SETTINGS_KEY);
-    if (!raw) return DEFAULT_CHECKPHONE_SETTINGS;
+    if (!raw) {
+      return {
+        ...DEFAULT_CHECKPHONE_SETTINGS,
+        reverseCheckPhonePermissions: { ...DEFAULT_REVERSE_CHECKPHONE_PERMISSIONS },
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<CheckPhoneSettings>;
     const rawCustom = parsed.customAppsByCharacter;
     const customAppsByCharacter: Record<string, CheckPhoneAppId[]> = {};
@@ -35,6 +123,9 @@ export function loadCheckPhoneSettings(): CheckPhoneSettings {
         if (cleanIds.length > 0) customAppsByCharacter[charId] = cleanIds;
       }
     }
+    const allowList = Array.isArray(parsed.reverseCheckPhoneAllowedCharacterIds)
+      ? Array.from(new Set(parsed.reverseCheckPhoneAllowedCharacterIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0)))
+      : [];
     return {
       ...DEFAULT_CHECKPHONE_SETTINGS,
       bilingualTranslationEnabled: parsed.bilingualTranslationEnabled !== false,
@@ -44,9 +135,18 @@ export function loadCheckPhoneSettings(): CheckPhoneSettings {
           ? parsed.bilingualTranslationPrompt
           : DEFAULT_CHECKPHONE_BILINGUAL_PROMPT,
       customAppsByCharacter,
+      substituteReplyEnabled: parsed.substituteReplyEnabled !== false,
+      substituteReplyRecordMemory: parsed.substituteReplyRecordMemory !== false,
+      reverseCheckPhoneEnabled: parsed.reverseCheckPhoneEnabled === true,
+      reverseCheckPhoneRequireConfirm: parsed.reverseCheckPhoneRequireConfirm !== false,
+      reverseCheckPhoneAllowedCharacterIds: allowList,
+      reverseCheckPhonePermissions: normalizeReversePermissions(parsed.reverseCheckPhonePermissions),
     };
   } catch {
-    return DEFAULT_CHECKPHONE_SETTINGS;
+    return {
+      ...DEFAULT_CHECKPHONE_SETTINGS,
+      reverseCheckPhonePermissions: { ...DEFAULT_REVERSE_CHECKPHONE_PERMISSIONS },
+    };
   }
 }
 

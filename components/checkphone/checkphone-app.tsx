@@ -38,6 +38,9 @@ import {
   Languages,
   History,
   LayoutGrid,
+  ShieldCheck,
+  RotateCcw,
+  Eye,
 } from "lucide-react";
 import { PageShell } from "@/components/ui/page-shell";
 import { ConfirmDialog, Toggle } from "@/components/ui";
@@ -95,10 +98,22 @@ import {
 } from "@/lib/checkphone-storage";
 import { ContentDialog } from "@/components/ui/modal";
 import {
+  DEFAULT_CHECKPHONE_SETTINGS,
+  REVERSE_CHECKPHONE_PERMISSION_META,
   loadCheckPhoneSettings,
   saveCheckPhoneSettings,
   type CheckPhoneSettings,
+  type ReverseCheckPhonePermissionKey,
 } from "@/lib/checkphone-settings";
+import {
+  clearCheckPhoneActionLogs,
+  executeReverseCheckPhonePreview,
+  loadCheckPhoneActionLogs,
+  removeCheckPhoneActionLog,
+  revertCheckPhoneActionLog,
+  type CheckPhoneActionLogEntry,
+  type ReverseCheckPhonePreviewResult,
+} from "@/lib/checkphone-action-log";
 import { DEFAULT_CHECKPHONE_BILINGUAL_PROMPT } from "@/lib/bilingual-prompt-defaults";
 
 type CheckPhoneAppProps = {
@@ -365,11 +380,13 @@ export function CheckPhoneApp({ onClose }: CheckPhoneAppProps) {
   const [promptDraft, setPromptDraft] = useState(DEFAULT_CHECKPHONE_BILINGUAL_PROMPT);
   const [appPickerOpen, setAppPickerOpen] = useState(false);
   const [appPickerDraft, setAppPickerDraft] = useState<CheckPhoneAppId[]>([]);
-  const [checkPhoneSettings, setCheckPhoneSettings] = useState<CheckPhoneSettings>({
-    bilingualTranslationEnabled: true,
-    collapseBilingualTranslation: true,
-    bilingualTranslationPrompt: DEFAULT_CHECKPHONE_BILINGUAL_PROMPT,
-  });
+  const [historyTab, setHistoryTab] = useState<"memory" | "actions">("memory");
+  const [actionLogs, setActionLogs] = useState<CheckPhoneActionLogEntry[]>([]);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [reverseDialogOpen, setReverseDialogOpen] = useState(false);
+  const [reversePreviewTargetId, setReversePreviewTargetId] = useState<string>("");
+  const [reversePreview, setReversePreview] = useState<ReverseCheckPhonePreviewResult | null>(null);
+  const [checkPhoneSettings, setCheckPhoneSettings] = useState<CheckPhoneSettings>(DEFAULT_CHECKPHONE_SETTINGS);
   const settingsPanelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -469,6 +486,62 @@ export function CheckPhoneApp({ onClose }: CheckPhoneAppProps) {
     const next = { ...checkPhoneSettings, ...patch };
     setCheckPhoneSettings(next);
     saveCheckPhoneSettings(next);
+  }
+
+  function toggleReversePermission(key: ReverseCheckPhonePermissionKey, checked: boolean) {
+    updateCheckPhoneSettings({
+      reverseCheckPhonePermissions: {
+        ...checkPhoneSettings.reverseCheckPhonePermissions,
+        [key]: checked,
+      },
+    });
+  }
+
+  function toggleReverseAllowedCharacter(charId: string) {
+    const current = checkPhoneSettings.reverseCheckPhoneAllowedCharacterIds ?? [];
+    const next = current.includes(charId)
+      ? current.filter((id) => id !== charId)
+      : [...current, charId];
+    updateCheckPhoneSettings({ reverseCheckPhoneAllowedCharacterIds: next });
+  }
+
+  function openReversePermissionDialog(defaultCharId?: string) {
+    const targetId = defaultCharId || activeCharId || characters[0]?.id || "";
+    setReversePreviewTargetId(targetId);
+    setReversePreview(null);
+    setReverseDialogOpen(true);
+    setSettingsOpen(false);
+  }
+
+  function handleRunReversePreview() {
+    const targetId = reversePreviewTargetId || activeCharId || characters[0]?.id || "";
+    if (!targetId) return;
+    const result = executeReverseCheckPhonePreview(targetId, {
+      recordLog: true,
+      recordMemory: false,
+    });
+    setReversePreview(result);
+    setActionLogs(loadCheckPhoneActionLogs());
+  }
+
+  async function handleRevertActionLog(logId: string) {
+    const res = await revertCheckPhoneActionLog(logId);
+    setActionLogs(loadCheckPhoneActionLogs());
+    refreshHistoryGroups();
+    setActionNotice(res.message);
+    window.setTimeout(() => setActionNotice(null), 2600);
+  }
+
+  function handleDeleteActionLog(logId: string) {
+    removeCheckPhoneActionLog(logId);
+    setActionLogs(loadCheckPhoneActionLogs());
+  }
+
+  function handleClearAllActionLogs() {
+    clearCheckPhoneActionLogs();
+    setActionLogs([]);
+    setActionNotice("已清空全部操作日志");
+    window.setTimeout(() => setActionNotice(null), 2200);
   }
 
   function openCheckPhonePromptEditor() {
@@ -716,6 +789,119 @@ export function CheckPhoneApp({ onClose }: CheckPhoneAppProps) {
   const unreadAppIds = activeCharId ? unreadAppIdsByCharacter[activeCharId] || [] : [];
   const selectedAppSpec = selectedAppId && isCheckPhoneAppId(selectedAppId) ? CHECKPHONE_APP_SPECS[selectedAppId] : null;
 
+  const reversePermissionDialogNode = reverseDialogOpen ? (
+    <ContentDialog
+      title="反查手机独立权限"
+      confirmLabel="完成"
+      cancelLabel="关闭"
+      onCancel={() => setReverseDialogOpen(false)}
+      onConfirm={() => setReverseDialogOpen(false)}
+    >
+      <div className="flex max-h-[60vh] flex-col gap-3 overflow-y-auto pr-1 text-left">
+        <p className="menu-desc">控制角色反向查看你手机数据的总开关、确认门槛与分项权限。所有权限默认关闭，每次反查均记录可还原日志。</p>
+        <div className="flex items-center justify-between rounded-xl border border-black/10 bg-black/[0.02] px-3 py-2.5">
+          <div>
+            <div className="text-sm font-medium text-black">启用反查手机</div>
+            <div className="text-xs text-black/55">关闭时任何角色均无法读取你的手机摘要</div>
+          </div>
+          <Toggle
+            checked={checkPhoneSettings.reverseCheckPhoneEnabled}
+            onChange={(checked) => updateCheckPhoneSettings({ reverseCheckPhoneEnabled: checked })}
+          />
+        </div>
+        <div className="flex items-center justify-between rounded-xl border border-black/10 bg-black/[0.02] px-3 py-2.5">
+          <div>
+            <div className="text-sm font-medium text-black">反查前需要确认</div>
+            <div className="text-xs text-black/55">开启后每次反查动作会先向你请求许可</div>
+          </div>
+          <Toggle
+            checked={checkPhoneSettings.reverseCheckPhoneRequireConfirm}
+            onChange={(checked) => updateCheckPhoneSettings({ reverseCheckPhoneRequireConfirm: checked })}
+            disabled={!checkPhoneSettings.reverseCheckPhoneEnabled}
+          />
+        </div>
+        <div className="flex flex-col gap-2">
+          <div className="text-xs font-semibold text-black/60">分项读取权限（独立开关）</div>
+          {REVERSE_CHECKPHONE_PERMISSION_META.map((item) => (
+            <div
+              key={item.key}
+              className="flex items-center justify-between rounded-xl border border-black/10 px-3 py-2"
+            >
+              <div className="min-w-0 pr-2">
+                <div className="text-xs font-medium text-black">{item.label}</div>
+                <div className="text-[11px] text-black/50">{item.desc}</div>
+              </div>
+              <Toggle
+                checked={checkPhoneSettings.reverseCheckPhonePermissions[item.key]}
+                onChange={(checked) => toggleReversePermission(item.key, checked)}
+                disabled={!checkPhoneSettings.reverseCheckPhoneEnabled}
+              />
+            </div>
+          ))}
+        </div>
+        {characters.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <div className="text-xs font-semibold text-black/60">授权角色白名单（不勾=全部角色）</div>
+            <div className="flex flex-wrap gap-1.5">
+              {characters.map((char) => {
+                const selected = (checkPhoneSettings.reverseCheckPhoneAllowedCharacterIds ?? []).includes(char.id);
+                return (
+                  <button
+                    key={char.id}
+                    type="button"
+                    className={`rounded-full border px-2.5 py-1 text-xs transition ${selected ? "border-black bg-black text-white" : "border-black/15 bg-black/[0.03] text-black/75"}`}
+                    onClick={() => toggleReverseAllowedCharacter(char.id)}
+                  >
+                    {char.name || "未命名"}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        <div className="flex flex-col gap-2 rounded-xl border border-black/10 bg-black/[0.02] p-3">
+          <div className="text-xs font-semibold text-black/70">权限预览与测试</div>
+          <div className="flex items-center gap-2">
+            <select
+              value={reversePreviewTargetId}
+              onChange={(event) => setReversePreviewTargetId(event.target.value)}
+              className="min-w-0 flex-1 rounded-lg border border-black/15 bg-white px-2 py-1.5 text-xs text-black"
+            >
+              {characters.map((char) => (
+                <option key={char.id} value={char.id}>{char.name || "未命名"}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="ui-btn ui-btn-outline text-xs"
+              onClick={handleRunReversePreview}
+            >
+              试跑并记日志
+            </button>
+          </div>
+          {reversePreview && (
+            <div className="flex flex-col gap-1 rounded-lg bg-white p-2 text-xs text-black/80">
+              {!reversePreview.allowed ? (
+                <div className="text-amber-700">已拦截：{reversePreview.reason}</div>
+              ) : (
+                <>
+                  <div className="font-medium text-emerald-700">
+                    已允许 {reversePreview.characterName} 读取 {reversePreview.sections.length} 项摘要（已记录操作日志）
+                  </div>
+                  {reversePreview.sections.map((section) => (
+                    <div key={section.key} className="text-[11px] text-black/65">
+                      <strong>{section.label}：</strong>{section.summary}
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </ContentDialog>
+  ) : null;
+
   // STAGE 2: PURE FULLSCREEN IMMERSIVE SIMULATOR
   if (activeCharacter) {
     return (
@@ -763,6 +949,40 @@ export function CheckPhoneApp({ onClose }: CheckPhoneAppProps) {
                         onChange={(checked) => updateCheckPhoneSettings({ collapseBilingualTranslation: checked })}
                         disabled={!!activeState?.loading}
                       />
+                    </div>
+                    <div className="cp-desktop-settings-row">
+                      <div>
+                        <strong>替回复模式</strong>
+                        <span>允许在聊天/短信界面替角色回复</span>
+                      </div>
+                      <Toggle
+                        checked={checkPhoneSettings.substituteReplyEnabled}
+                        onChange={(checked) => updateCheckPhoneSettings({ substituteReplyEnabled: checked })}
+                        disabled={!!activeState?.loading}
+                      />
+                    </div>
+                    {checkPhoneSettings.substituteReplyEnabled && (
+                      <div className="cp-desktop-settings-row">
+                        <div>
+                          <strong>替回复写入记忆</strong>
+                          <span>关闭后为无痕替回复（仍留可还原日志）</span>
+                        </div>
+                        <Toggle
+                          checked={checkPhoneSettings.substituteReplyRecordMemory}
+                          onChange={(checked) => updateCheckPhoneSettings({ substituteReplyRecordMemory: checked })}
+                          disabled={!!activeState?.loading}
+                        />
+                      </div>
+                    )}
+                    <div className="cp-desktop-settings-action">
+                      <button
+                        type="button"
+                        className="ui-btn ui-btn-outline cp-desktop-settings-edit-prompt"
+                        onClick={() => openReversePermissionDialog(activeCharId || undefined)}
+                        disabled={!!activeState?.loading}
+                      >
+                        反查手机权限{checkPhoneSettings.reverseCheckPhoneEnabled ? "（已开启）" : "（已关闭）"}
+                      </button>
                     </div>
                     <div className="cp-desktop-settings-action">
                       <button
@@ -1220,6 +1440,7 @@ export function CheckPhoneApp({ onClose }: CheckPhoneAppProps) {
             onCancel={() => setConfirmClearOpen(false)}
           />
         )}
+        {reversePermissionDialogNode}
         {promptEditorOpen && (
           <div
             className="cp-prompt-modal-overlay"
@@ -1275,8 +1496,11 @@ export function CheckPhoneApp({ onClose }: CheckPhoneAppProps) {
     );
   };
 
-  const openHistory = () => {
+  const openHistory = (tab: "memory" | "actions" = "memory") => {
     refreshHistoryGroups();
+    setActionLogs(loadCheckPhoneActionLogs());
+    setActionNotice(null);
+    setHistoryTab(tab);
     setHistoryOpen(true);
   };
 
@@ -1302,14 +1526,26 @@ export function CheckPhoneApp({ onClose }: CheckPhoneAppProps) {
       onBack={handleBack}
       className="cp-page-override cp-roster-page"
       rightAction={
-        <button
-          type="button"
-          className="cp-history-btn"
-          aria-label="查手机记录"
-          onClick={openHistory}
-        >
-          <History size={18} strokeWidth={1.8} />
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          <button
+            type="button"
+            className="cp-history-btn"
+            aria-label="反查手机权限"
+            title="反查手机权限"
+            onClick={() => openReversePermissionDialog()}
+          >
+            <ShieldCheck size={18} strokeWidth={1.8} />
+          </button>
+          <button
+            type="button"
+            className="cp-history-btn"
+            aria-label="查手机记录与操作日志"
+            title="查手机记录与操作日志"
+            onClick={() => openHistory("actions")}
+          >
+            <History size={18} strokeWidth={1.8} />
+          </button>
+        </div>
       }
     >
       <div className="cp-app-wrapper">
@@ -1411,7 +1647,9 @@ export function CheckPhoneApp({ onClose }: CheckPhoneAppProps) {
                     <span>ACCESS LOG</span>
                     <span className="cp-terminal-pulse-dot" />
                   </div>
-                  <div className="cp-history-subtitle">查手机记录 · 会注入对应角色的短期记忆</div>
+                  <div className="cp-history-subtitle">
+                    {historyTab === "actions" ? "操作日志 · 替回复与反查均支持一键还原" : "查手机记录 · 会注入对应角色的短期记忆"}
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -1422,44 +1660,157 @@ export function CheckPhoneApp({ onClose }: CheckPhoneAppProps) {
                   <X size={16} strokeWidth={2} />
                 </button>
               </div>
+              <div style={{ display: "flex", gap: "8px", padding: "8px 16px 0" }}>
+                <button
+                  type="button"
+                  onClick={() => setHistoryTab("actions")}
+                  style={{
+                    flex: 1,
+                    padding: "7px 10px",
+                    borderRadius: "10px",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    border: historyTab === "actions" ? "1px solid rgba(56,189,248,0.6)" : "1px solid rgba(255,255,255,0.12)",
+                    background: historyTab === "actions" ? "rgba(56,189,248,0.16)" : "transparent",
+                    color: historyTab === "actions" ? "#e0f2fe" : "rgba(255,255,255,0.6)",
+                    cursor: "pointer",
+                  }}
+                >
+                  操作日志（{actionLogs.length}）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHistoryTab("memory")}
+                  style={{
+                    flex: 1,
+                    padding: "7px 10px",
+                    borderRadius: "10px",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    border: historyTab === "memory" ? "1px solid rgba(56,189,248,0.6)" : "1px solid rgba(255,255,255,0.12)",
+                    background: historyTab === "memory" ? "rgba(56,189,248,0.16)" : "transparent",
+                    color: historyTab === "memory" ? "#e0f2fe" : "rgba(255,255,255,0.6)",
+                    cursor: "pointer",
+                  }}
+                >
+                  记忆注入（{historyGroups.reduce((sum, g) => sum + g.entries.length, 0)}）
+                </button>
+              </div>
               <div className="cp-history-body">
-                {historyGroups.length === 0 && (
-                  <div className="cp-history-empty">NO ACCESS RECORDS</div>
-                )}
-                {historyGroups.map((group) => (
-                  <div key={group.characterId} className="cp-history-group">
-                    <div className="cp-history-group-head">
-                      <span className="cp-history-group-name">{group.name}</span>
-                      <span className="cp-history-group-count">{group.entries.length} 条</span>
-                      <button
-                        type="button"
-                        className="cp-history-clear-btn"
-                        onClick={() => setConfirmClearHistoryCharId(group.characterId)}
-                      >
-                        清空
-                      </button>
-                    </div>
-                    {[...group.entries].reverse().map((entry) => (
-                      <div key={entry.id} className="cp-history-entry">
-                        <span className="cp-history-entry-text">
-                          {formatHistoryContent(entry.content, group.name)}
-                        </span>
-                        <button
-                          type="button"
-                          className="cp-history-entry-delete"
-                          aria-label="删除该记录"
-                          onClick={() => handleDeleteHistoryEntry(group.characterId, entry.id)}
-                        >
-                          <Trash2 size={14} strokeWidth={1.8} />
-                        </button>
+                {historyTab === "actions" ? (
+                  <>
+                    {actionNotice && (
+                      <div style={{ marginBottom: "8px", padding: "7px 10px", borderRadius: "8px", background: "rgba(16,185,129,0.16)", color: "#a7f3d0", fontSize: "12px" }}>
+                        {actionNotice}
+                      </div>
+                    )}
+                    {actionLogs.length === 0 ? (
+                      <div className="cp-history-empty">NO ACTION LOGS</div>
+                    ) : (
+                      <>
+                        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "8px" }}>
+                          <button
+                            type="button"
+                            className="cp-history-clear-btn"
+                            onClick={handleClearAllActionLogs}
+                          >
+                            清空全部日志
+                          </button>
+                        </div>
+                        {actionLogs.map((log) => (
+                          <div key={log.id} className="cp-history-entry" style={{ alignItems: "flex-start", gap: "10px" }}>
+                            <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "3px" }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: "3px", fontSize: "10px", padding: "1px 6px", borderRadius: "999px", background: log.kind === "substitute_reply" ? "rgba(167,139,250,0.22)" : "rgba(56,189,248,0.2)", color: log.kind === "substitute_reply" ? "#ddd6fe" : "#bae6fd" }}>
+                                  {log.kind === "substitute_reply" ? "替回复" : <><Eye size={10} />反查</>}
+                                </span>
+                                <span style={{ fontSize: "12px", fontWeight: 600, color: "#f8fafc" }}>{log.title}</span>
+                                {log.reverted && (
+                                  <span style={{ fontSize: "10px", padding: "1px 5px", borderRadius: "4px", background: "rgba(148,163,184,0.25)", color: "#cbd5e1" }}>已还原</span>
+                                )}
+                              </div>
+                              <div style={{ fontSize: "11px", color: "rgba(226,232,240,0.82)", wordBreak: "break-word" }}>{log.detail}</div>
+                              <div style={{ fontSize: "10px", color: "rgba(148,163,184,0.75)" }}>
+                                {log.characterName} · {new Date(log.createdAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                              </div>
+                            </div>
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+                              {!log.reverted && (log.undoSubstitute || log.undoReverse) && (
+                                <button
+                                  type="button"
+                                  onClick={() => { void handleRevertActionLog(log.id); }}
+                                  style={{
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: "3px",
+                                    padding: "4px 8px",
+                                    borderRadius: "7px",
+                                    border: "1px solid rgba(56,189,248,0.45)",
+                                    background: "rgba(56,189,248,0.12)",
+                                    color: "#bae6fd",
+                                    fontSize: "11px",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  <RotateCcw size={11} />还原
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="cp-history-entry-delete"
+                                aria-label="删除该日志"
+                                onClick={() => handleDeleteActionLog(log.id)}
+                              >
+                                <Trash2 size={14} strokeWidth={1.8} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {historyGroups.length === 0 && (
+                      <div className="cp-history-empty">NO ACCESS RECORDS</div>
+                    )}
+                    {historyGroups.map((group) => (
+                      <div key={group.characterId} className="cp-history-group">
+                        <div className="cp-history-group-head">
+                          <span className="cp-history-group-name">{group.name}</span>
+                          <span className="cp-history-group-count">{group.entries.length} 条</span>
+                          <button
+                            type="button"
+                            className="cp-history-clear-btn"
+                            onClick={() => setConfirmClearHistoryCharId(group.characterId)}
+                          >
+                            清空
+                          </button>
+                        </div>
+                        {[...group.entries].reverse().map((entry) => (
+                          <div key={entry.id} className="cp-history-entry">
+                            <span className="cp-history-entry-text">
+                              {formatHistoryContent(entry.content, group.name)}
+                            </span>
+                            <button
+                              type="button"
+                              className="cp-history-entry-delete"
+                              aria-label="删除该记录"
+                              onClick={() => handleDeleteHistoryEntry(group.characterId, entry.id)}
+                            >
+                              <Trash2 size={14} strokeWidth={1.8} />
+                            </button>
+                          </div>
+                        ))}
                       </div>
                     ))}
-                  </div>
-                ))}
+                  </>
+                )}
               </div>
             </div>
           </div>
         )}
+        {reversePermissionDialogNode}
         {confirmClearHistoryCharId && (
           <ConfirmDialog
             title="清空该角色的查手机记录？"

@@ -218,14 +218,51 @@ export async function loadPhoneSnapshot<AppPayload = unknown>(
   return null;
 }
 
-export async function savePhoneSnapshot<AppPayload = unknown>(snapshot: CheckPhoneSnapshot<AppPayload>): Promise<void> {
+export const CHECKPHONE_SNAPSHOT_UPDATED_EVENT = "checkphone-snapshot-updated";
+
+export function recordCheckPhoneProjectionEntry(
+  characterId: string,
+  appId: CheckPhoneAppId,
+  content: string,
+  options?: { id?: string; timestamp?: string },
+): string | null {
+  if (typeof window === "undefined") return null;
+  const cleanCharId = cleanEventText(characterId, 160);
+  if (!cleanCharId || !(appId in CHECKPHONE_APP_SPECS)) return null;
+  const timestamp = options?.timestamp || new Date().toISOString();
+  const id = options?.id || `checkphone_custom_${appId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const entry: CheckPhoneProjectionEntry = {
+    id,
+    appId,
+    timestamp,
+    content: cleanEventText(content, 480),
+  };
+  const key = projectionStorageKey(cleanCharId);
+  const current = loadProjectionEventsByKey(key);
+  saveProjectionEventsByKey(key, [entry, ...current.filter(item => item.id !== entry.id)]);
+  return id;
+}
+
+export async function savePhoneSnapshot<AppPayload = unknown>(
+  snapshot: CheckPhoneSnapshot<AppPayload>,
+  options?: { skipProjectionEvent?: boolean },
+): Promise<void> {
   snapshotCache.set(snapshot.id, snapshot as CheckPhoneSnapshot);
   try {
     await db.snapshots.put(snapshot as CheckPhoneSnapshot);
   } catch (error) {
     console.warn("[CheckPhoneStorage] save snapshot error:", error);
   }
-  recordCheckPhoneSnapshotEvent(snapshot as CheckPhoneSnapshot);
+  if (!options?.skipProjectionEvent) {
+    recordCheckPhoneSnapshotEvent(snapshot as CheckPhoneSnapshot);
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(CHECKPHONE_SNAPSHOT_UPDATED_EVENT, {
+        detail: { characterId: snapshot.characterId, appId: snapshot.appId },
+      }),
+    );
+  }
 }
 
 export async function clearPhoneSnapshot(characterId: string, appId: CheckPhoneAppId): Promise<void> {
