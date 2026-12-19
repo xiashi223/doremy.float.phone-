@@ -24,6 +24,8 @@ import { loadCustomAppChatTools, type RegisteredCustomAppExtension } from "@/lib
 import type { CustomAppToolDefinition } from "@/lib/custom-app-types";
 import { downloadFile } from "@/lib/download-utils";
 import {
+    API_ACCOUNTANT_CAPABILITY_ID,
+    BUTLER_MASCOT_BRIDGE_CAPABILITY_ID,
     CALENDAR_MANAGEMENT_CAPABILITY_ID,
     AGENT_COMPUTER_CAPABILITY_ID,
     LOCAL_DATA_LIBRARY_CAPABILITY_ID,
@@ -35,6 +37,7 @@ import {
     NOTE_WALL_CAPABILITY_ID,
     TOOLBOX_MANAGEMENT_CAPABILITY_ID,
 } from "@/lib/internal-capability-storage";
+import { loadCharacters } from "@/lib/character-storage";
 import { discoverMcpTools, startMcpOAuth, testBuiltinSearchConnection } from "@/lib/tool-executor";
 import { SEARCH_PROVIDERS, normalizeSearchProvider, searchEndpoint, searchProviderMeta } from "@/lib/search-providers";
 import { getMaxToolRounds, loadChatAppSettings, saveChatAppSettings } from "@/lib/chat-storage";
@@ -270,7 +273,7 @@ export function ToolboxSettings() {
     }
 
     function defaultInternalMode(id: string): InternalCapabilityConfig["mode"] {
-        return id === NOTE_WALL_CAPABILITY_ID || id === MUSIC_CONTROL_CAPABILITY_ID || id === LOCAL_MUSIC_CAPABILITY_ID || id === CALENDAR_MANAGEMENT_CAPABILITY_ID || id === LOCAL_DATA_LIBRARY_CAPABILITY_ID || id === TOOLBOX_MANAGEMENT_CAPABILITY_ID ? "auto" : "confirm";
+        return id === NOTE_WALL_CAPABILITY_ID || id === MUSIC_CONTROL_CAPABILITY_ID || id === LOCAL_MUSIC_CAPABILITY_ID || id === CALENDAR_MANAGEMENT_CAPABILITY_ID || id === LOCAL_DATA_LIBRARY_CAPABILITY_ID || id === TOOLBOX_MANAGEMENT_CAPABILITY_ID || id === API_ACCOUNTANT_CAPABILITY_ID ? "auto" : "confirm";
     }
 
     function isAutoOnlyInternalCapability(id: string): boolean {
@@ -1090,7 +1093,10 @@ export function ToolboxSettings() {
                         <div className="flex-1 flex flex-col gap-1 min-w-0">
                             <div className="flex items-center gap-[6px] min-w-0">
                                 <span className="menu-label truncate min-w-0">{item.name}</span>
-                                <span className="ui-badge shrink-0">内置</span>
+                                <span className="ui-badge shrink-0">{item.createdBy === "ai" ? "AI 自建" : "内置"}</span>
+                                {Array.isArray(item.allowedCharacterIds) && item.allowedCharacterIds.length > 0 && (
+                                    <span className="ui-badge shrink-0">限 {item.allowedCharacterIds.length} 人</span>
+                                )}
                             </div>
                             <span className="menu-desc !mt-0 truncate">{item.description}</span>
                         </div>
@@ -1783,8 +1789,10 @@ export function ToolboxSettings() {
                                     className="text-xs"
                                 />
                                 <div className="flex items-center justify-between gap-2">
-                                    <span className="menu-desc !mt-0">改完立即生效；内置升级不会覆盖你的版本。</span>
-                                    <button type="button" onClick={() => resetInternalCapabilityDescription(capability.id)} className="ui-link-btn shrink-0 text-xs">恢复默认描述</button>
+                                    <span className="menu-desc !mt-0">{capability.createdBy === "ai" ? "改完立即生效；此为 AI 自建独立能力卡片。" : "改完立即生效；内置升级不会覆盖你的版本。"}</span>
+                                    {capability.createdBy !== "ai" && (
+                                        <button type="button" onClick={() => resetInternalCapabilityDescription(capability.id)} className="ui-link-btn shrink-0 text-xs">恢复默认描述</button>
+                                    )}
                                 </div>
                             </div>
                             <div className="flex flex-col gap-1">
@@ -1798,12 +1806,98 @@ export function ToolboxSettings() {
                                     <option value="auto">自动执行</option>
                                 </Select>
                             </div>
+                            {(capability.id === BUTLER_MASCOT_BRIDGE_CAPABILITY_ID || capability.id === API_ACCOUNTANT_CAPABILITY_ID || capability.createdBy === "ai") && (() => {
+                                const allChars = loadCharacters();
+                                const selectedIds = capability.allowedCharacterIds || [];
+                                return (
+                                    <div className="flex flex-col gap-1.5">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <label className="menu-desc ml-1">授权角色（不勾=全部角色可用）</label>
+                                            {selectedIds.length > 0 && (
+                                                <button
+                                                    type="button"
+                                                    className="ui-link-btn text-xs"
+                                                    onClick={() => updateInternalCapability(capability.id, { allowedCharacterIds: [] })}
+                                                >
+                                                    恢复全部
+                                                </button>
+                                            )}
+                                        </div>
+                                        {allChars.length === 0 ? (
+                                            <span className="menu-desc ml-1">暂无角色</span>
+                                        ) : (
+                                            <div className="flex flex-wrap gap-1.5 max-h-28 overflow-auto">
+                                                {allChars.map(char => {
+                                                    const checked = selectedIds.includes(char.id);
+                                                    return (
+                                                        <button
+                                                            key={char.id}
+                                                            type="button"
+                                                            className={`ui-btn ${checked ? "ui-btn-primary" : "ui-btn-ghost"} text-xs`}
+                                                            style={{ padding: "4px 10px", minHeight: 28 }}
+                                                            onClick={() => {
+                                                                const next = checked
+                                                                    ? selectedIds.filter(id => id !== char.id)
+                                                                    : [...selectedIds, char.id];
+                                                                updateInternalCapability(capability.id, { allowedCharacterIds: next });
+                                                            }}
+                                                        >
+                                                            {char.name}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })()}
+                            {capability.createdBy === "ai" && (
+                                <div className="flex flex-col gap-2">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="menu-desc ml-1">AI 自建实现（{capability.handlerKind || "script"}）</span>
+                                        <button
+                                            type="button"
+                                            className="ui-link-btn text-xs"
+                                            data-variant="danger"
+                                            onClick={() => {
+                                                persistInternal(internalCapabilities.filter(item => item.id !== capability.id));
+                                                setEditInternalId(null);
+                                            }}
+                                        >
+                                            删除该卡片
+                                        </button>
+                                    </div>
+                                    {capability.handlerKind === "script" && (
+                                        <Textarea
+                                            value={capability.handlerConfig?.script || ""}
+                                            rows={5}
+                                            className="font-mono ts-11"
+                                            onChange={event => updateInternalCapability(capability.id, {
+                                                handlerConfig: { ...(capability.handlerConfig || {}), script: event.target.value },
+                                            })}
+                                        />
+                                    )}
+                                    {capability.handlerKind === "rest" && (
+                                        <Input
+                                            value={capability.handlerConfig?.endpoint || ""}
+                                            placeholder="https://api.example.com/..."
+                                            onChange={event => updateInternalCapability(capability.id, {
+                                                handlerConfig: { ...(capability.handlerConfig || {}), endpoint: event.target.value },
+                                            })}
+                                        />
+                                    )}
+                                </div>
+                            )}
                             <div className="ui-group-card">
                                 <span className="menu-label">建议</span>
                                 <span className="menu-desc !mt-0">
                                     {capability.id === NOTE_WALL_CAPABILITY_ID || capability.id === MUSIC_CONTROL_CAPABILITY_ID || capability.id === LOCAL_MUSIC_CAPABILITY_ID
                                         ? "这是服务型工具，开启后日常提示词里只会出现服务入口，具体工具会在角色获取后返回。"
-                                        : "默认使用“执行前确认”。这样角色可以提出工具请求，但真正落库前仍由你决定。"}
+                                        : capability.id === BUTLER_MASCOT_BRIDGE_CAPABILITY_ID
+                                            ? "建议只勾选你信任的本命角色，并保持「执行前确认」，可随时撤销。"
+                                            : capability.id === API_ACCOUNTANT_CAPABILITY_ID
+                                                ? "已复用「设置 → API 设置」的余额查询引擎与调用日志，绝不会把 API Key 暴露给角色。"
+                                                : "默认使用“执行前确认”。这样角色可以提出工具请求，但真正落库前仍由你决定。"}
                                 </span>
                             </div>
                         </div>
