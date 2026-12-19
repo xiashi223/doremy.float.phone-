@@ -77,6 +77,7 @@ import {
 import type { ApiConfig, PresetConfig, RegexConfig, WorldBookConfig } from "./settings-types";
 import { DEFAULT_CHECKPHONE_BILINGUAL_PROMPT, resolveBilingualPrompt } from "./bilingual-prompt-defaults";
 import { loadCheckPhoneSettings } from "./checkphone-settings";
+import { applyDynamicUserRemarkChange } from "./checkphone-action-log";
 import { prepareShortTermContext } from "./short-term-assembler";
 import { loadPhoneSnapshot } from "./checkphone-storage";
 
@@ -1250,6 +1251,23 @@ async function buildCheckPhoneAppMessages(
       settings.bilingualTranslationPrompt,
     ),
   });
+  if (batchAppIds.includes("chat")) {
+    messages.push({
+      role: "system",
+      content: [
+        "【好友备注多样化要求】",
+        "为补充会话与补充联系人起名时，不要全写成千篇一律的正经全名。按角色性格和双方关系随机混用多种备注风格：",
+        "- 损友/互怼外号（如：饭搭子(欠我一杯)、凌晨三点还在喘）",
+        "- 功能/防社死标签（如：房东-别惹、修电脑的阿凯、A前任已拉黑）",
+        "- 简称/缩写/颜文字/符号（如：小陈.zip、林( ´▽` )、老周_别借钱）",
+        "- 备忘式备注（如：咖啡馆学姐(忌香菜)、社团部长-下周交稿）",
+        "可在补充会话中附加 [原名] 与 [备注风格]，在补充联系人中附加 [别名] 与 [备注风格]（保持原有必填字段完整）。",
+        ...(settings.dynamicUserRemarkEnabled
+          ? ["若觉得近期情绪/互动适合换个对用户的私聊备注，请在末尾单独一行输出 `[动态备注:新备注名|情绪或原因]`（不超过16字，可选）。"]
+          : []),
+      ].join("\n"),
+    });
+  }
   if (batchAppIds.length > 1) {
     messages.push({
       role: "system",
@@ -1284,8 +1302,9 @@ function normalizeNotesPayload(payload: unknown): CheckPhoneNotesPayload | null 
       const preview = deriveNotePreview(body);
       const updatedLabel = typeof note.updatedLabel === "string" ? note.updatedLabel.trim() : "";
       const pinned = note.pinned === true;
+      const userAnnotations = Array.isArray(note.userAnnotations) ? note.userAnnotations : undefined;
       if (!id || !title || !preview || !body || !updatedLabel) return null;
-      return { id, title, preview, body, imageDescription, tagLabel, updatedLabel, pinned, tone: "ivory" as const };
+      return { id, title, preview, body, imageDescription, tagLabel, updatedLabel, pinned, tone: "ivory" as const, ...(userAnnotations ? { userAnnotations } : {}) };
     })
     .filter(Boolean) as CheckPhoneNotesPayload["notes"];
 
@@ -5041,6 +5060,8 @@ function parseChatBlockPayload(text: string): PhoneBlockParseResult {
   const supplementalConversations = extractTopLevelTaggedBlocks(source, "补充会话").map((entry) => ({
     id: `supp_conv_${entry.order}`,
     name: entry.fields["名称"] || "",
+    originalName: entry.fields["原名"] || undefined,
+    remarkStyle: entry.fields["备注风格"] || undefined,
     muted: parseBlockBoolean(entry.fields["静音"]),
     pinned: parseBlockBoolean(entry.fields["置顶"]),
     tagLabel: entry.fields["标签"] || "补充会话",
@@ -5069,6 +5090,8 @@ function parseChatBlockPayload(text: string): PhoneBlockParseResult {
   const supplementalContacts = extractTopLevelTaggedBlocks(source, "补充联系人").map((entry) => ({
     id: `supp_contact_${entry.order}`,
     name: entry.fields["名称"] || "",
+    alias: entry.fields["别名"] || entry.fields["备注名"] || undefined,
+    remarkStyle: entry.fields["备注风格"] || undefined,
     tagLabel: entry.fields["标签"] || "联系人",
     relationLabel: entry.fields["关系"] || "关系",
     recentLabel: entry.fields["最近"] || "",
@@ -5134,6 +5157,8 @@ function normalizeChatPayload(payload: unknown): Partial<CheckPhoneChatPayload> 
       const thread = item as Record<string, unknown>;
       const id = typeof thread.id === "string" && thread.id.trim() ? thread.id.trim() : "";
       const name = typeof thread.name === "string" ? thread.name.trim() : "";
+      const originalName = typeof thread.originalName === "string" && thread.originalName.trim() ? thread.originalName.trim() : undefined;
+      const remarkStyle = typeof thread.remarkStyle === "string" && thread.remarkStyle.trim() ? thread.remarkStyle.trim() : undefined;
       const tagLabel = typeof thread.tagLabel === "string" && thread.tagLabel.trim() ? thread.tagLabel.trim() : "会话";
       const muted = thread.muted === true;
       const pinned = thread.pinned === true;
@@ -5146,6 +5171,8 @@ function normalizeChatPayload(payload: unknown): Partial<CheckPhoneChatPayload> 
       return {
         id,
         name,
+        ...(originalName ? { originalName } : {}),
+        ...(remarkStyle ? { remarkStyle } : {}),
         preview: lastMessage.text,
         timeLabel: lastMessage.timeLabel,
         muted,
@@ -5239,12 +5266,14 @@ function normalizeChatPayload(payload: unknown): Partial<CheckPhoneChatPayload> 
       const id = typeof contact.id === "string" && contact.id.trim() ? contact.id.trim() : "";
       const name = typeof contact.name === "string" ? contact.name.trim() : "";
       const tagLabel = typeof contact.tagLabel === "string" && contact.tagLabel.trim() ? contact.tagLabel.trim() : "联系人";
+      const alias = typeof contact.alias === "string" && contact.alias.trim() ? contact.alias.trim() : undefined;
+      const remarkStyle = typeof contact.remarkStyle === "string" && contact.remarkStyle.trim() ? contact.remarkStyle.trim() : undefined;
       const relationLabel =
         typeof contact.relationLabel === "string" && contact.relationLabel.trim() ? contact.relationLabel.trim() : "关系";
       const recentLabel = typeof contact.recentLabel === "string" && contact.recentLabel.trim() ? contact.recentLabel.trim() : "";
       const note = typeof contact.note === "string" ? contact.note.trim() : "";
       if (!id || !name || !tagLabel || !relationLabel || !recentLabel || !note) return null;
-      return { id, name, tagLabel, relationLabel, recentLabel, note };
+      return { id, name, ...(alias ? { alias } : {}), ...(remarkStyle ? { remarkStyle } : {}), tagLabel, relationLabel, recentLabel, note };
     })
     .filter(Boolean) as CheckPhoneChatPayload["contacts"];
 
@@ -5313,6 +5342,15 @@ export async function generateCheckPhoneChat(
         error: "无法解析补充聊天内容，已回退为真实数据",
         debugRawOutput: rawOutput,
       };
+    }
+    const cpSettings = loadCheckPhoneSettings();
+    if (cpSettings.dynamicUserRemarkEnabled) {
+      const remarkMatch = rawOutput.match(/\[动态备注[：:]([^|\]\n]+)(?:\|([^\]\n]+))?\]/);
+      const candidate = remarkMatch?.[1]?.trim() || "";
+      const moodOrReason = remarkMatch?.[2]?.trim() || "";
+      if (candidate) {
+        applyDynamicUserRemarkChange(characterId, candidate, moodOrReason ? { mood: moodOrReason } : undefined);
+      }
     }
     const merged = mergeChatPayload(realPayload, normalized, characterId);
     return {
@@ -7851,8 +7889,9 @@ function normalizeReadingPayload(payload: unknown): CheckPhoneReadingPayload | n
     const progressLabel = typeof item.progressLabel === "string" ? item.progressLabel.trim() : "";
     const summary = typeof item.summary === "string" ? item.summary.trim() : "";
     const tags = Array.isArray(item.tags) ? item.tags.map((tag) => String(tag).trim()).filter(Boolean).slice(0, 4) : [];
+    const userBookmarkNote = typeof item.userBookmarkNote === "string" && item.userBookmarkNote.trim() ? item.userBookmarkNote.trim() : undefined;
     if (!id || !title || !author || !coverIcon || !tone || !status || !progressLabel || !summary || tags.length === 0) return null;
-    return { id, title, author, coverIcon, tone, status, progressLabel, summary, tags };
+    return { id, title, author, coverIcon, tone, status, progressLabel, summary, tags, ...(userBookmarkNote ? { userBookmarkNote } : {}) };
   };
 
   const normalizeHighlight = (entry: unknown) => {
@@ -7863,8 +7902,9 @@ function normalizeReadingPayload(payload: unknown): CheckPhoneReadingPayload | n
     const quote = typeof item.quote === "string" ? item.quote.trim() : "";
     const chapterLabel = typeof item.chapterLabel === "string" ? item.chapterLabel.trim() : "";
     const note = typeof item.note === "string" ? item.note.trim() : "";
+    const userAnnotations = Array.isArray(item.userAnnotations) ? item.userAnnotations : undefined;
     if (!id || !bookId || !quote || !chapterLabel || !note) return null;
-    return { id, bookId, quote, chapterLabel, note };
+    return { id, bookId, quote, chapterLabel, note, ...(userAnnotations ? { userAnnotations } : {}) };
   };
 
   const normalizeNote = (entry: unknown) => {
@@ -7875,8 +7915,9 @@ function normalizeReadingPayload(payload: unknown): CheckPhoneReadingPayload | n
     const title = typeof item.title === "string" ? item.title.trim() : "";
     const body = typeof item.body === "string" ? item.body.trim() : "";
     const updatedLabel = typeof item.updatedLabel === "string" ? item.updatedLabel.trim() : "";
+    const userAnnotations = Array.isArray(item.userAnnotations) ? item.userAnnotations : undefined;
     if (!id || !bookId || !title || !body || !updatedLabel) return null;
-    return { id, bookId, title, body, updatedLabel };
+    return { id, bookId, title, body, updatedLabel, ...(userAnnotations ? { userAnnotations } : {}) };
   };
 
   const currentBooks = (Array.isArray(record.currentBooks) ? record.currentBooks : Array.isArray(record.readingNow) ? record.readingNow : [])

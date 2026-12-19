@@ -44,6 +44,13 @@ export type CheckPhoneSnapshot<AppPayload = unknown> = {
   payload: AppPayload;
 };
 
+export type CheckPhoneAnnotation = {
+  id: string;
+  text: string;
+  createdAt: string;
+  kind?: "note" | "doodle" | "reply" | "bookmark" | "tail";
+};
+
 export type CheckPhoneNoteCard = {
   id: string;
   title: string;
@@ -54,6 +61,8 @@ export type CheckPhoneNoteCard = {
   updatedLabel: string;
   pinned?: boolean;
   tone?: "ivory" | "mist" | "stone";
+  /** 用户留痕批注 / 涂鸦 / 反查小尾巴（可一键还原） */
+  userAnnotations?: CheckPhoneAnnotation[];
 };
 
 export type CheckPhoneNotesPayload = {
@@ -154,6 +163,9 @@ export type CheckPhoneChatBubble = {
 export type CheckPhoneChatConversation = {
   id: string;
   name: string;
+  /** 角色给好友起的备注风格（如损友外号/防社死/颜文字/缩写等） */
+  originalName?: string;
+  remarkStyle?: string;
   preview: string;
   timeLabel: string;
   muted?: boolean;
@@ -198,6 +210,9 @@ export type CheckPhoneChatMomentItem = {
 export type CheckPhoneChatContact = {
   id: string;
   name: string;
+  /** 角色给该联系人起的个性备注名 */
+  alias?: string;
+  remarkStyle?: string;
   tagLabel: string;
   relationLabel: string;
   recentLabel: string;
@@ -1029,6 +1044,8 @@ export type CheckPhoneReadingBook = {
   progressLabel: string;
   summary: string;
   tags: string[];
+  /** 用户夹在书页里的便签/书签留言 */
+  userBookmarkNote?: string;
 };
 
 export type CheckPhoneReadingHighlight = {
@@ -1037,6 +1054,7 @@ export type CheckPhoneReadingHighlight = {
   quote: string;
   chapterLabel: string;
   note: string;
+  userAnnotations?: CheckPhoneAnnotation[];
 };
 
 export type CheckPhoneReadingNote = {
@@ -1045,6 +1063,7 @@ export type CheckPhoneReadingNote = {
   title: string;
   body: string;
   updatedLabel: string;
+  userAnnotations?: CheckPhoneAnnotation[];
 };
 
 export type CheckPhoneReadingProfile = {
