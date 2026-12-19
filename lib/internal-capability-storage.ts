@@ -38,6 +38,7 @@ export const MEMO_CAPABILITY_ID = "memo_archive";
 export const DUAL_PET_CAPABILITY_ID = "dual_pet_actions";
 export const BUTLER_MASCOT_BRIDGE_CAPABILITY_ID = "butler_mascot_bridge";
 export const API_ACCOUNTANT_CAPABILITY_ID = "api_accountant";
+export const AWAY_ASSISTANT_CAPABILITY_ID = "away_assistant";
 
 /**
  * 内置工具的保留名：用户给现实桥的快捷动作/数据项起名时必须避开。
@@ -108,6 +109,7 @@ export const RESERVED_INTERNAL_TOOL_NAMES: string[] = [
     "整机管家授权", "读取小卷权能目录", "调用小卷工具", "查询主题概览",
     "API账房与模型参谋", "查看API余额", "统计模型消耗", "列出API配置", "建议模型切换",
     "创建独立能力", "更新独立能力", "启停独立能力", "删除独立能力",
+    "离线小助手", "配置离线小助手", "设置离线勿扰状态", "切换小助手接管", "查看代收留言",
 ];
 
 export type InternalToolDefinition = {
@@ -2120,6 +2122,16 @@ const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
         createdAt: 0,
         updatedAt: 0,
     },
+    {
+        id: AWAY_ASSISTANT_CAPABILITY_ID,
+        name: "离线小助手",
+        description: "让角色在睡觉、忙碌或临时勿扰时拥有专属离线小助手：默认先按概率触发 0-token 静态自动回复，持续发消息时由小助手接管代收留言；角色可随时自定义隐藏设定档案（常规界面不可查看），并决定切回亲自回复或继续由小助手沟通。",
+        enabled: false,
+        mode: "auto",
+        createdBy: "builtin",
+        createdAt: 0,
+        updatedAt: 0,
+    },
 ];
 
 export function loadInternalCapabilities(): InternalCapabilityConfig[] {
@@ -2225,6 +2237,66 @@ const API_ACCOUNTANT_SUBTOOLS: InternalToolDefinition[] = [
     },
 ];
 
+const AWAY_ASSISTANT_SUBTOOLS: InternalToolDefinition[] = [
+    {
+        name: "配置离线小助手",
+        description: "自定义你名下的离线小助手隐藏设定档案（名称、语气人设、职责边界、可选静态自动回复模板、触发概率与升级接管条数）。这些设定不会在常规界面向用户展示。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                name: { type: "string", description: "小助手昵称（20字内）" },
+                persona: { type: "string", description: "小助手语气与人设（隐藏，不向用户展示）" },
+                rules: { type: "string", description: "小助手允许做什么/边界规则（隐藏）" },
+                impersonateHint: { type: "string", description: "可选：是否允许小助手提及或模拟本人；留空表示严禁假装本人" },
+                staticReplyTemplate: { type: "string", description: "可选：0-token 静态自动回复模板，支持 {reason} 占位符" },
+                autoReplyProbability: { type: "number", description: "可选：触发静态自动回复的概率 0~1" },
+                escalateAfterMessages: { type: "number", description: "可选：连续发几条消息后升级由小助手接管（1~10）" },
+            },
+        }),
+    },
+    {
+        name: "设置离线勿扰状态",
+        description: "设置或清除你的临时勿扰状态与原因（如“开会中，18点后看手机”）；传入 clear=true 可立即清除。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                reason: { type: "string", description: "离开/勿扰原因" },
+                durationMinutes: { type: "number", description: "持续分钟数（5~1440，默认 120）" },
+                clear: { type: "boolean", description: "true=立即清除临时勿扰" },
+            },
+        }),
+    },
+    {
+        name: "切换小助手接管",
+        description: "随时决定当前聊天是由你自己亲自回复、继续由小助手沟通，还是恢复智能切换。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                mode: { type: "string", enum: ["auto", "assistant", "self"], description: "auto=按情景智能切换；assistant=继续由小助手沟通；self=切回你本人亲自回复" },
+            },
+            required: ["mode"],
+        }),
+    },
+    {
+        name: "查看代收留言",
+        description: "查看你离线/忙碌期间小助手代收的留言与紧急度；传入 clear=true 可在阅读完毕后清空。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                clear: { type: "boolean", description: "可选：true=读取后标记已处理并清空" },
+            },
+        }),
+    },
+];
+
+const AWAY_ASSISTANT_USAGE_GUIDE = [
+    "以下是「离线小助手」服务。你可以自主设定专属小助手并决定何时由它代回、何时亲自回复。",
+    "- 配置离线小助手：自定义隐藏人设、规则、静态自动回复模板（{reason} 占位符）、触发概率与升级接管条数；常规界面不会向用户展示这些设定正文。",
+    "- 设置离线勿扰状态：临时告诉小助手你为什么不在以及预计多久回来。",
+    "- 切换小助手接管：mode=self（本人亲自回复）/ assistant（继续由小助手沟通）/ auto（智能切换）。",
+    "- 查看代收留言：集中补看不在期间的消息与紧急度。",
+].join("\n");
+
 const API_ACCOUNTANT_USAGE_GUIDE = [
     "以下是「API 账房与模型参谋」服务。它直接复用「设置 → API 设置」的余额查询能力与本地调用日志，且绝不会返回或泄漏用户的 API Key。",
     "- 列出API配置：看用户配了哪些线路、默认模型及绑在哪些功能上。",
@@ -2239,6 +2311,7 @@ export function getEnabledInternalCapabilities(appId?: string): InternalCapabili
         if (!item.enabled || item.mode === "off") return false;
         // 角色电脑是可插拔模块：没连接就不注入，模型完全看不见
         if (item.id === MEMO_CAPABILITY_ID && appId === "group_chat") return false;
+        if (item.id === AWAY_ASSISTANT_CAPABILITY_ID && appId === "group_chat") return false;
         if (item.id === AGENT_COMPUTER_CAPABILITY_ID && !isAgentComputerConfigured()) return false;
         // 手机本地音乐依赖安卓壳的 MediaStore 桥；浏览器/桌面里执行不了，不占工具位。
         if (item.id === LOCAL_MUSIC_CAPABILITY_ID && !isShellEnvironment()) return false;
@@ -2368,6 +2441,14 @@ export function getInternalCapabilityToolDefinition(capability: InternalCapabili
             description: capability.description,
             parameterSchema: "{}",
             usageGuide: API_ACCOUNTANT_USAGE_GUIDE,
+        };
+    }
+    if (capability.id === AWAY_ASSISTANT_CAPABILITY_ID) {
+        return {
+            name: capability.name,
+            description: capability.description,
+            parameterSchema: "{}",
+            usageGuide: AWAY_ASSISTANT_USAGE_GUIDE,
         };
     }
     if (capability.createdBy === "ai") {
@@ -3038,6 +3119,9 @@ export function getInternalCapabilitySubToolDefinition(
     if (capability.id === API_ACCOUNTANT_CAPABILITY_ID) {
         return API_ACCOUNTANT_SUBTOOLS.find(tool => tool.name === name) ?? null;
     }
+    if (capability.id === AWAY_ASSISTANT_CAPABILITY_ID) {
+        return AWAY_ASSISTANT_SUBTOOLS.find(tool => tool.name === name) ?? null;
+    }
     if (capability.id === REALITY_BRIDGE_RULE_CAPABILITY_ID) {
         return REALITY_BRIDGE_RULE_SUBTOOLS.find(tool => tool.name === name) ?? null;
     }
@@ -3097,6 +3181,9 @@ export function getInternalCapabilitySubToolDefinitions(
     }
     if (capability.id === API_ACCOUNTANT_CAPABILITY_ID) {
         return API_ACCOUNTANT_SUBTOOLS;
+    }
+    if (capability.id === AWAY_ASSISTANT_CAPABILITY_ID) {
+        return AWAY_ASSISTANT_SUBTOOLS;
     }
     if (capability.id === REALITY_BRIDGE_RULE_CAPABILITY_ID) {
         return REALITY_BRIDGE_RULE_SUBTOOLS;

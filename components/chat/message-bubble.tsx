@@ -155,9 +155,16 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
             if (msg.mediaType?.startsWith("plugin:")) {
                 return <PluginKindBubble msg={msg} kind={msg.mediaType.slice("plugin:".length)} />;
             }
+            const awayKind = msg.mediaData?.awayReplyKind;
+            const awayBadge = awayKind === "static"
+                ? <div className="chat-away-badge">自动回复 · 0 token</div>
+                : awayKind === "assistant"
+                    ? <div className="chat-away-badge is-assistant">{msg.mediaData?.awayAssistantName || "小助手"} · 代收留言</div>
+                    : null;
             const textBubble = <TextBubble content={displayContent ?? msg.content} onActionSelect={onActionSelect} defaultTranslationExpanded={defaultTranslationExpanded} />;
             return (
                 <>
+                    {awayBadge}
                     {textBubble}
                     <ChatPluginSlot name="message.footer" slotProps={{ sessionId: msg.sessionId, message: msg }} className="chat-plugin-message-footer" />
                 </>
@@ -193,6 +200,8 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
         if (prev.msg.mediaData?.lyricShare?.text !== next.msg.mediaData?.lyricShare?.text) return false;
         if (prev.msg.mediaData?.momentShare?.body !== next.msg.mediaData?.momentShare?.body) return false;
         if (prev.msg.mediaData?.thoughtSecret !== next.msg.mediaData?.thoughtSecret) return false;
+        if (prev.msg.mediaData?.awayReplyKind !== next.msg.mediaData?.awayReplyKind) return false;
+        if (prev.msg.mediaData?.awayAssistantName !== next.msg.mediaData?.awayAssistantName) return false;
         if (prev.msg.mediaUrl !== next.msg.mediaUrl) return false;
     }
     if (prev.charName !== next.charName) return false;

@@ -390,6 +390,10 @@ export type ChatMessage = {
         petEvent?: { event: string; count: number };
         /** NovelNow 章节分享快照，点击气泡可阅读全文或跳转原章节。 */
         novelChapterSnapshot?: import("./novel-storage").NovelChapterSnapshot;
+        /** 角色离线自动回复/小助手代回标记 */
+        awayReplyKind?: "static" | "assistant";
+        awayAssistantName?: string;
+        awayPendingForCharacter?: boolean;
     };
     isTyping?: boolean; // temporary flag for UI rendering
     statusPanel?: string; // AI display-only status content from [状态栏] tags
