@@ -106,6 +106,12 @@ export type ChatSession = {
     groupMutes?: Record<string, string>; // (characterId | "self") → mute expiry ISO
     allowAdminActionsOnUser?: boolean; // characters may kick/mute the user (default off)
     isSpectator?: boolean; // 围观群：用户不在群内，只能生成/线下
+    // Group nicknames, titles & coup mini-game
+    groupNicknames?: Record<string, string>; // (characterId | "self") → 群昵称
+    groupTitles?: Record<string, string>; // (characterId | "self") → 群头衔
+    groupCoupEnabled?: boolean; // 谋权篡位小玩法开关（默认关）
+    groupCoupWinTitle?: string; // 谋权篡位胜者头衔词条
+    groupCoupLoseTitle?: string; // 谋权篡位败者头衔词条（默认「手下败将」）
 };
 
 export type ChatChannel =
@@ -252,6 +258,7 @@ export type ChatMessage = {
         adminActorName?: string;  // 群管理操作执行人显示名
         adminTargetName?: string; // 群管理操作目标显示名
         adminMuteMinutes?: number;// 禁言时长（分钟）
+        groupCoupEvent?: { challengerKey: string; defenderKey: string; game: "dice" | "rps"; challengerDetail: string; defenderDetail: string; won: boolean; swappedRole?: string; winTitle?: string; loseTitle?: string };
         blacklistEvent?: "block" | "unblock"; // 仿真拉黑系统事件类型（私聊：用户拉黑/解除拉黑角色）
         blacklistCharacterName?: string; // 拉黑事件发生时的角色名（用于事件详情与上下文）
         blacklistUserName?: string;      // 拉黑事件发生时的用户名（用于事件详情与上下文）

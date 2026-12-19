@@ -135,6 +135,163 @@ export function canGroupAdminAct(
 // ── Name resolution ────────────────────────────────────
 
 /** Resolve a display name from AI output to a member key. Returns null if unknown. */
+export function getGroupNickname(session: ChatSession, key: string): string {
+    return (session.groupNicknames?.[key] || "").trim();
+}
+
+export function getGroupTitle(session: ChatSession, key: string): string {
+    return (session.groupTitles?.[key] || "").trim();
+}
+
+export function getGroupMemberPreferredName(session: ChatSession, key: string, userName: string): string {
+    const nick = getGroupNickname(session, key);
+    if (nick) return nick;
+    return getGroupMemberDisplayName(key, userName);
+}
+
+export function setGroupMemberProfile(
+    session: ChatSession,
+    key: string,
+    profile: { nickname?: string; title?: string },
+): Partial<ChatSession> {
+    const updates: Partial<ChatSession> = {};
+    if (profile.nickname !== undefined) {
+        const next = { ...(session.groupNicknames || {}) };
+        const clean = profile.nickname.trim().slice(0, 24);
+        if (clean) next[key] = clean;
+        else delete next[key];
+        updates.groupNicknames = next;
+    }
+    if (profile.title !== undefined) {
+        const next = { ...(session.groupTitles || {}) };
+        const clean = profile.title.trim().slice(0, 16);
+        if (clean) next[key] = clean;
+        else delete next[key];
+        updates.groupTitles = next;
+    }
+    const sessions = loadChatSessions();
+    const idx = sessions.findIndex(s => s.id === session.id);
+    if (idx !== -1) {
+        sessions[idx] = { ...sessions[idx], ...updates };
+        saveChatSessions(sessions);
+    }
+    Object.assign(session, updates);
+    return updates;
+}
+
+export type GroupCoupGame = "dice" | "rps";
+export type GroupCoupRpsChoice = "rock" | "paper" | "scissors";
+export type GroupCoupResult = {
+    game: GroupCoupGame;
+    won: boolean;
+    draw: boolean;
+    challengerDetail: string;
+    defenderDetail: string;
+    swappedRole?: "owner" | "admin";
+    winTitle: string;
+    loseTitle: string;
+    noticeText: string;
+};
+
+const RPS_LABEL: Record<GroupCoupRpsChoice, string> = {
+    rock: "石头",
+    paper: "布",
+    scissors: "剪刀",
+};
+
+export function resolveGroupCoupDuel(
+    session: ChatSession,
+    challengerKey: string,
+    defenderKey: string,
+    game: GroupCoupGame,
+    userName: string,
+    rpsChoice?: GroupCoupRpsChoice,
+): GroupCoupResult {
+    const winTitle = (session.groupCoupWinTitle || "").trim() || "新任掌权者";
+    const loseTitle = (session.groupCoupLoseTitle || "").trim() || "手下败将";
+    const challengerName = getGroupMemberPreferredName(session, challengerKey, userName);
+    const defenderName = getGroupMemberPreferredName(session, defenderKey, userName);
+
+    let won = false;
+    let draw = false;
+    let challengerDetail = "";
+    let defenderDetail = "";
+    if (game === "dice") {
+        const cRoll = Math.floor(Math.random() * 6) + 1;
+        const dRoll = Math.floor(Math.random() * 6) + 1;
+        challengerDetail = `🎲 ${cRoll} 点`;
+        defenderDetail = `🎲 ${dRoll} 点`;
+        draw = cRoll === dRoll;
+        won = cRoll > dRoll;
+    } else {
+        const choices: GroupCoupRpsChoice[] = ["rock", "paper", "scissors"];
+        const cPick = rpsChoice && choices.includes(rpsChoice) ? rpsChoice : choices[Math.floor(Math.random() * 3)];
+        const dPick = choices[Math.floor(Math.random() * 3)];
+        challengerDetail = RPS_LABEL[cPick];
+        defenderDetail = RPS_LABEL[dPick];
+        if (cPick === dPick) {
+            draw = true;
+        } else {
+            won = (cPick === "rock" && dPick === "scissors")
+                || (cPick === "scissors" && dPick === "paper")
+                || (cPick === "paper" && dPick === "rock");
+        }
+    }
+
+    if (draw) {
+        return {
+            game,
+            won: false,
+            draw: true,
+            challengerDetail,
+            defenderDetail,
+            winTitle,
+            loseTitle,
+            noticeText: `【谋权篡位】${challengerName}挑战${defenderName}（${challengerDetail} vs ${defenderDetail}），打成平手，职位不变！`,
+        };
+    }
+
+    const updates: Partial<ChatSession> = {};
+    const nextTitles = { ...(session.groupTitles || {}) };
+    let swappedRole: "owner" | "admin" | undefined;
+
+    if (won) {
+        const defRole = getGroupRole(session, defenderKey);
+        const chalRole = getGroupRole(session, challengerKey);
+        const nextAdmins = new Set((session.groupAdminIds || []).filter(id => id !== challengerKey && id !== defenderKey));
+        if (defRole === "owner") {
+            updates.groupOwnerId = challengerKey;
+            if (chalRole === "admin") nextAdmins.add(defenderKey);
+            swappedRole = "owner";
+        } else if (defRole === "admin") {
+            nextAdmins.add(challengerKey);
+            if (chalRole === "owner") updates.groupOwnerId = defenderKey;
+            swappedRole = "admin";
+        }
+        updates.groupAdminIds = [...nextAdmins];
+        nextTitles[challengerKey] = winTitle;
+        nextTitles[defenderKey] = loseTitle;
+    } else {
+        nextTitles[challengerKey] = loseTitle;
+    }
+    updates.groupTitles = nextTitles;
+
+    const sessions = loadChatSessions();
+    const idx = sessions.findIndex(s => s.id === session.id);
+    if (idx !== -1) {
+        sessions[idx] = { ...sessions[idx], ...updates };
+        saveChatSessions(sessions);
+    }
+    Object.assign(session, updates);
+
+    const gameLabel = game === "dice" ? "骰子比大小" : "石头剪刀布";
+    const noticeText = won
+        ? `【谋权篡位】${challengerName}在${gameLabel}中击败了${defenderName}（${challengerDetail} vs ${defenderDetail}）！${swappedRole === "owner" ? "双方互换群主职位" : "双方互换管理员职位"}，${challengerName}获得头衔「${winTitle}」，${defenderName}挂上「${loseTitle}」。`
+        : `【谋权篡位】${challengerName}挑战${defenderName}（${gameLabel}：${challengerDetail} vs ${defenderDetail}）惨遭反杀，自动挂上头衔「${loseTitle}」！`;
+
+    return { game, won, draw: false, challengerDetail, defenderDetail, swappedRole, winTitle, loseTitle, noticeText };
+}
+
 export function resolveGroupMemberKeyByName(
     session: ChatSession,
     name: string,
@@ -143,11 +300,12 @@ export function resolveGroupMemberKeyByName(
 ): string | null {
     const trimmed = name.trim();
     if (!trimmed) return null;
-    if (trimmed === userName || trimmed === "你") return GROUP_SELF_KEY;
+    const selfNick = getGroupNickname(session, GROUP_SELF_KEY);
+    if (trimmed === userName || trimmed === "你" || (selfNick && trimmed === selfNick)) return GROUP_SELF_KEY;
     const chars = loadCharacters();
     const inGroup = (session.participantIds || [])
         .map(id => chars.find(c => c.id === id))
-        .find(c => c && c.name === trimmed);
+        .find(c => c && (c.name === trimmed || getGroupNickname(session, c.id) === trimmed));
     if (inGroup) return inGroup.id;
     if (options?.includeOutsiders) {
         const outsider = chars.find(c => c.name === trimmed);
@@ -315,8 +473,11 @@ export function buildGroupRosterMacro(
 ): string {
     pruneExpiredGroupMutes(session);
     const nameOf = (key: string): string => {
-        if (key === GROUP_SELF_KEY) return `${userName}（用户本人）`;
-        return memberNames.find(m => m.id === key)?.name || "未知";
+        const raw = key === GROUP_SELF_KEY ? `${userName}（用户本人）` : (memberNames.find(m => m.id === key)?.name || "未知");
+        const nick = getGroupNickname(session, key);
+        const title = getGroupTitle(session, key);
+        const withNick = nick ? `${nick}（原名：${raw}）` : raw;
+        return title ? `${withNick}〔头衔：${title}〕` : withNick;
     };
     const ownerKey = getGroupOwnerKey(session);
     const adminKeys = (session.groupAdminIds || []).filter(key => key !== ownerKey && isGroupMemberKey(session, key));
@@ -339,6 +500,11 @@ export function buildGroupRosterMacro(
         .filter(Boolean);
     if (mutedEntries.length > 0) {
         lines.push(`禁言中：${mutedEntries.join("、")}（被禁言者在解除前不得发出任何群消息，线下场景不受影响）`);
+    }
+    if (session.groupCoupEnabled) {
+        const winTitle = (session.groupCoupWinTitle || "").trim() || "新任掌权者";
+        const loseTitle = (session.groupCoupLoseTitle || "").trim() || "手下败将";
+        lines.push(`本群已开启「谋权篡位」小玩法：成员间可向群主/管理员发起骰子或石头剪刀布挑战；胜者获得「${winTitle}」并接管职位，败者挂上「${loseTitle}」。遇到谋权篡位系统通知时，请群友自然围观调侃。若用户当前是群主/管理员，你也可以在合适气氛下起哄或表示想发起造反（在发言中写 [发起造反] 即可触发用户的应战卡）。`);
     }
     lines.push("</group_roster>");
     return lines.join("\n");
