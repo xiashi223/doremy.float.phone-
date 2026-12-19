@@ -792,14 +792,24 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
         } catch { /* storage may be unavailable */ }
     }, []);
     const savePinnedToolLabels = (labels: string[]) => {
-        setPinnedToolLabels(labels);
-        try { window.localStorage.setItem("chat-toolbars-pinned-v1", JSON.stringify(labels)); } catch { /* storage may be unavailable */ }
+        const sanitized = labels.filter(label => label !== "管理工具栏");
+        setPinnedToolLabels(sanitized);
+        try { window.localStorage.setItem("chat-toolbars-pinned-v1", JSON.stringify(sanitized)); } catch { /* storage may be unavailable */ }
+    };
+    const resetToolbarDefaults = () => {
+        const defaultPinned = ["线下模式", "表情", "贴图"];
+        setPinnedToolLabels(defaultPinned);
+        setPlusMenuOrder([]);
+        try {
+            window.localStorage.removeItem("chat-toolbars-pinned-v1");
+            window.localStorage.removeItem("chat-plus-menu-order-v1");
+        } catch { /* storage may be unavailable */ }
     };
     const [draggingPlusItem, setDraggingPlusItem] = useState<string | null>(null);
     const [dropTargetPlusItem, setDropTargetPlusItem] = useState<string | null>(null);
     const plusMenuContainerRef = useRef<HTMLDivElement | null>(null);
     const plusMenuDragTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const plusMenuDragRef = useRef<{ label: string; x: number; y: number; scrollLeft: number; started: boolean; moved: boolean; targetLabel?: string } | null>(null);
+    const plusMenuDragRef = useRef<{ label: string; x: number; y: number; started: boolean; moved: boolean; targetLabel?: string } | null>(null);
     const suppressPlusClickRef = useRef(false);
 
     // 表情包搜索联想：ESC/失焦置 true 隐藏，输入变化重新开启
@@ -918,7 +928,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     };
     const handlePlusPointerDown = (event: React.PointerEvent<HTMLButtonElement>, label: string) => {
         if (event.pointerType === "mouse" && event.button !== 0) return;
-        plusMenuDragRef.current = { label, x: event.clientX, y: event.clientY, scrollLeft: plusMenuContainerRef.current?.scrollLeft ?? 0, started: false, moved: false };
+        plusMenuDragRef.current = { label, x: event.clientX, y: event.clientY, started: false, moved: false };
         try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* optional on older WebViews */ }
         if (plusMenuDragTimerRef.current) clearTimeout(plusMenuDragTimerRef.current);
         plusMenuDragTimerRef.current = setTimeout(() => {
@@ -938,7 +948,6 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                 drag.moved = true;
                 if (plusMenuDragTimerRef.current) clearTimeout(plusMenuDragTimerRef.current);
                 plusMenuDragTimerRef.current = null;
-                if (Math.abs(dx) > Math.abs(dy) && plusMenuContainerRef.current) plusMenuContainerRef.current.scrollLeft = drag.scrollLeft - dx;
             }
             return;
         }
@@ -1103,10 +1112,13 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
             </div>
 
             {showToolbarSettings && (
-                <div className="chat-plus-menu" role="dialog" aria-label="自定义聊天工具栏" style={{ display: "flex", flexDirection: "column", alignItems: "stretch", gap: 8, maxHeight: "45vh", overflowY: "auto", padding: 12 }}>
+                <div className="chat-plus-menu chat-toolbar-settings-panel" role="dialog" aria-label="自定义聊天工具栏">
                     <div className="flex items-center justify-between gap-3">
                         <strong className="ts-13 text-[var(--c-text)]">自定义工具栏</strong>
-                        <button type="button" className="ui-bare-btn" onClick={() => setShowToolbarSettings(false)} aria-label="关闭"><X size={18} /></button>
+                        <div className="flex items-center gap-2">
+                            <button type="button" className="ui-bare-btn ts-12 text-[var(--c-icon)]" onClick={resetToolbarDefaults}>恢复默认</button>
+                            <button type="button" className="ui-bare-btn" onClick={() => setShowToolbarSettings(false)} aria-label="关闭"><X size={18} /></button>
+                        </div>
                     </div>
                     <p className="menu-desc !mt-0">勾选的工具显示在输入框下方；未勾选的工具收纳在「＋」里。可在「＋」菜单中的“管理工具栏”调整。长按工具可拖动排序。</p>
                     <div className="flex flex-col gap-2">

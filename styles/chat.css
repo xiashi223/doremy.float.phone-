@@ -2887,6 +2887,15 @@
   transform-origin: top center;
   animation: chatPanelExpand 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
+.chat-plus-menu.chat-toolbar-settings-panel {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 8px;
+  max-height: 45vh !important;
+  overflow-y: auto !important;
+  padding: 12px;
+}
 .chat-plugin-input-toolbar {
   flex: 0 0 100%;
   width: 100%;
