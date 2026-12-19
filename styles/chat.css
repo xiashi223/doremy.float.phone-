@@ -7446,10 +7446,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  background: color-mix(in srgb, var(--c-card, rgba(255, 255, 255, 0.88)) 86%, #d385a4 14%);
+  background: color-mix(in srgb, var(--c-card, #fff) 92%, #d385a4 8%);
   border: 1px solid rgba(211, 133, 164, 0.28);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 4px 14px rgba(135, 76, 102, 0.1);
 }
 .chat-listening-bar-info { flex: 1; min-width: 0; cursor: pointer; }
@@ -7561,11 +7559,9 @@
   padding: 9px 13px 10px;
   border-radius: 18px 18px 6px 18px;
   border: 1.5px dashed color-mix(in srgb, var(--c-text, #493c34) 24%, transparent);
-  background: linear-gradient(145deg, color-mix(in srgb, var(--c-card-bg, #fff) 86%, #ede6ff 14%), color-mix(in srgb, var(--c-card-bg, #fff) 92%, #f7effa 8%));
+  background: linear-gradient(145deg, color-mix(in srgb, var(--c-card-bg, #fff) 90%, #ede6ff 10%), color-mix(in srgb, var(--c-card-bg, #fff) 95%, #f7effa 5%));
   color: var(--c-text, #2f2a28);
-  box-shadow: 0 4px 14px rgba(45, 36, 58, 0.08);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 2px 8px rgba(45, 36, 58, 0.06);
   max-width: 100%;
 }
 .chat-user-thought-bubble.is-secret {

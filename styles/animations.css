@@ -38,8 +38,8 @@
 /* ── Rich Media Animations ── */
 
 @keyframes redPacketPulse {
-  0%, 100% { filter: brightness(1); }
-  50%      { filter: brightness(1.04); }
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.9; }
 }
 
 .red-packet-pulse {

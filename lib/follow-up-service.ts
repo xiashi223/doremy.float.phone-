@@ -67,6 +67,34 @@ function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
+function findLastUserMessage(messages: ChatMessage[]): ChatMessage | undefined {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+        if (messages[i].role === "user") return messages[i];
+    }
+    return undefined;
+}
+
+function countAssistantMessages(messages: ChatMessage[]): number {
+    let count = 0;
+    for (let i = 0; i < messages.length; i += 1) {
+        if (messages[i].role === "assistant") count += 1;
+    }
+    return count;
+}
+
+function findLastPendingUserMediaMessage(
+    messages: ChatMessage[],
+    targetMediaType: "payment_request" | "red_packet" | "transfer",
+): ChatMessage | undefined {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+        const m = messages[i];
+        if (m.role === "user" && m.mediaType === targetMediaType && m.mediaData?.status === "pending") {
+            return m;
+        }
+    }
+    return undefined;
+}
+
 // ── Constants ──────────────────────────────────────────────
 const MAX_FOLLOW_UPS = 10;
 const POLL_INTERVAL_MS = 3000; // check every 3 s
@@ -105,7 +133,7 @@ function resolveFollowUpSenderName(sessionId: string): string {
 
 function resolveTimedWakeElapsedMinutes(sched: TimedWakeSchedule, history: ChatMessage[], atMs: number): number {
     if (sched.source === "user") {
-        const lastUser = [...history].reverse().find(message => message.role === "user");
+        const lastUser = findLastUserMessage(history);
         const lastUserAt = lastUser ? Date.parse(lastUser.createdAt) : sched.createdAt;
         return Math.max(1, Math.round((atMs - lastUserAt) / 60000));
     }
@@ -442,11 +470,7 @@ function pollSchedules() {
         const schedules = loadAllFollowUpSchedules();
         const now = Date.now();
         for (const sched of schedules) {
-            if (sched.fireAt > now) {
-                const remainSec = Math.round((sched.fireAt - now) / 1000);
-                if (remainSec % 10 === 0) console.log(`[FollowUp] Waiting: session=${sched.sessionId}, ${remainSec}s remaining`);
-                continue;
-            }
+            if (sched.fireAt > now) continue;
             if (firingSet.has(sched.sessionId)) continue; // already in-flight
             console.log(`[FollowUp] Firing now for session=${sched.sessionId}, count=${sched.count}`);
             fireFollowUp(sched); // intentionally not awaited — fire & forget
@@ -532,7 +556,7 @@ async function fireFollowUp(sched: { sessionId: string; count: number; delaySec?
         const count = sched.count + 1;
 
         // Find the last user message timestamp to calculate silence duration
-        const lastUserMsg = [...latestMessages].reverse().find(m => m.role === "user");
+        const lastUserMsg = findLastUserMessage(latestMessages);
         const lastUserTime = lastUserMsg ? new Date(lastUserMsg.createdAt).getTime() : Date.now();
 
         // Build message list with follow-up round markers so AI knows its history
@@ -650,14 +674,15 @@ function pollIdleReconnect(now: number) {
     if (now - lastIdleReconnectPollAt < IDLE_RECONNECT_POLL_INTERVAL_MS) return;
     lastIdleReconnectPollAt = now;
 
+    const activeFollowUpSessionIds = new Set(loadAllFollowUpSchedules().map(sched => sched.sessionId));
     for (const rule of loadIdleReconnectRules()) {
         if (idleReconnectFiringSet.has(rule.id)) continue;
         if (firingSet.has(rule.sessionId)) continue;
         // 追问链正在管这个会话时不叠加打扰
-        if (loadAllFollowUpSchedules().some(sched => sched.sessionId === rule.sessionId)) continue;
+        if (activeFollowUpSessionIds.has(rule.sessionId)) continue;
 
         const messages = loadChatMessages(rule.sessionId);
-        const lastUser = [...messages].reverse().find(m => m.role === "user");
+        const lastUser = findLastUserMessage(messages);
         if (!lastUser) continue;
         const lastUserAt = new Date(lastUser.createdAt).getTime();
 
@@ -697,9 +722,9 @@ async function awaitServerGenerated(
     assistantBefore: number,
     graceMs: number,
 ): Promise<boolean> {
-    const countAssistant = () => loadChatMessages(sessionId).filter(m => m.role === "assistant").length;
+    const countAssistant = () => countAssistantMessages(loadChatMessages(sessionId));
     const newestUserAt = () => {
-        const newest = [...loadChatMessages(sessionId)].reverse().find(m => m.role === "user");
+        const newest = findLastUserMessage(loadChatMessages(sessionId));
         return newest ? Date.parse(newest.createdAt) : 0;
     };
     if (countAssistant() > assistantBefore) return true;
@@ -735,7 +760,7 @@ async function fireIdleReconnect(rule: IdleReconnectRule, lastUserAt: number) {
         // 先让服务端跑，别和它抢：它已经生成并推送过这一轮就不必再本地跑第二遍，
         // 否则通知栏（服务端那次输出）和聊天里（本地这次输出）会是两套不同的内容。
         // 连发次数与重挂都已由 consumeServerOutbox 处理，这里不必再动。
-        const assistantBefore = loadChatMessages(session.id).filter(m => m.role === "assistant").length;
+        const assistantBefore = countAssistantMessages(loadChatMessages(session.id));
         if (await awaitServerGenerated(session.id, assistantBefore, ACTIVE_MESSAGE_SERVER_GRACE_MS)) {
             window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId: session.id } }));
             return;
@@ -773,7 +798,7 @@ async function fireIdleReconnect(rule: IdleReconnectRule, lastUserAt: number) {
         // A proactive generation can take tens of seconds. Re-check the source
         // conversation immediately before committing it: if the user has returned
         // while the model was thinking, discard the stale unsolicited message.
-        const newestUserMessage = [...loadChatMessages(session.id)].reverse().find(message => message.role === "user");
+        const newestUserMessage = findLastUserMessage(loadChatMessages(session.id));
         if (!newestUserMessage || Date.parse(newestUserMessage.createdAt) > lastUserAt || isWithinPushQuietHours(Date.now())) {
             window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId: session.id } }));
             return;
@@ -850,11 +875,11 @@ async function fireTimedWake(sched: TimedWakeSchedule) {
 
         // 同冷场重连：服务端常常先于本地生成，先把它那轮并进来，避免通知与聊天
         // 各是两次不同的模型输出。
-        const assistantBeforeWake = loadChatMessages(session.id).filter(m => m.role === "assistant").length;
+        const assistantBeforeWake = countAssistantMessages(loadChatMessages(session.id));
         await import("./push-outbox-client")
             .then(m => m.consumeServerOutbox({ force: true }))
             .catch(() => undefined);
-        if (loadChatMessages(session.id).filter(m => m.role === "assistant").length > assistantBeforeWake) {
+        if (countAssistantMessages(loadChatMessages(session.id)) > assistantBeforeWake) {
             window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId: session.id } }));
             return;
         }
@@ -1005,9 +1030,7 @@ export function handleFollowUpMediaAction(
     const targetMediaType = actionType.includes("payment_request")
         ? "payment_request"
         : actionType.includes("red_packet") ? "red_packet" : "transfer";
-    const targetMsg = [...contextMessages].reverse().find(
-        m => m.role === "user" && m.mediaType === targetMediaType && m.mediaData?.status === "pending"
-    );
+    const targetMsg = findLastPendingUserMediaMessage(contextMessages, targetMediaType);
     if (!targetMsg) return;
 
     const charName = resolveFollowUpSenderName(sessionId);
