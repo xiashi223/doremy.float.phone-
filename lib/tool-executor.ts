@@ -28,7 +28,7 @@ import { executeCharacterMusicTool, isCharacterMusicToolName } from "./character
 import { executeLifeToolCall, isLifeToolName } from "./life/life-tools";
 import { appendLifeTimelineEntry, loadVirtualLifeState, saveVirtualLifeState } from "./life/life-storage";
 import { characterWorkspace, agentComputerRequest, isAgentComputerConfigured } from "./agent-computer";
-import { API_ACCOUNTANT_CAPABILITY_ID, BUTLER_MASCOT_BRIDGE_CAPABILITY_ID, CHARACTER_ECONOMY_CAPABILITY_ID, ANONYMOUS_QA_CAPABILITY_ID, CHARACTER_APP_LOCK_CAPABILITY_ID, DUAL_PET_CAPABILITY_ID, MEMO_CAPABILITY_ID, AGENT_COMPUTER_CAPABILITY_ID, CHECK_IN_REQUEST_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, DEVICE_ACTION_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, LOCAL_MUSIC_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PHOTO_WALL_CAPABILITY_ID, PERCEPTION_READ_CAPABILITY_ID, PHONE_WIDGET_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, REALITY_BRIDGE_RULE_CAPABILITY_ID, RESERVED_INTERNAL_TOOL_NAMES, SEND_FILE_CAPABILITY_ID, SYSTEM_CALENDAR_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability, getInternalCapabilitySubToolDefinitions, isCharacterAllowedForCapability, loadInternalCapabilities, saveInternalCapabilities } from "./internal-capability-storage";
+import { API_ACCOUNTANT_CAPABILITY_ID, AWAY_ASSISTANT_CAPABILITY_ID, BUTLER_MASCOT_BRIDGE_CAPABILITY_ID, CHARACTER_ECONOMY_CAPABILITY_ID, ANONYMOUS_QA_CAPABILITY_ID, CHARACTER_APP_LOCK_CAPABILITY_ID, DUAL_PET_CAPABILITY_ID, MEMO_CAPABILITY_ID, AGENT_COMPUTER_CAPABILITY_ID, CHECK_IN_REQUEST_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, DEVICE_ACTION_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, LOCAL_MUSIC_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PHOTO_WALL_CAPABILITY_ID, PERCEPTION_READ_CAPABILITY_ID, PHONE_WIDGET_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, REALITY_BRIDGE_RULE_CAPABILITY_ID, RESERVED_INTERNAL_TOOL_NAMES, SEND_FILE_CAPABILITY_ID, SYSTEM_CALENDAR_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability, getInternalCapabilitySubToolDefinitions, isCharacterAllowedForCapability, loadInternalCapabilities, saveInternalCapabilities } from "./internal-capability-storage";
 import { petUserName, requestPetToolAction, type PetToolAction } from "./dual-pet-chat-log";
 import { createPhotoWallId, loadPhotoWallState, savePhotoWallState, type PhotoWallDoodle, type PhotoWallCreationRecord, type PhotoWallPhoto } from "./photo-wall-storage";
 import { generateImageFromConfiguredApi } from "./image-generation-service";
@@ -1009,6 +1009,7 @@ async function executeInternalTool(call: ToolCall, context?: ToolExecutionContex
     if (isToolboxManagementToolName(call.name)) return executeToolboxManagementTool(call);
     if (isButlerMascotToolName(call.name)) return executeButlerMascotTool(call, context);
     if (isApiAccountantToolName(call.name)) return executeApiAccountantTool(call, context);
+    if (isAwayAssistantToolName(call.name)) return executeAwayAssistantTool(call, context);
     const aiCapability = loadInternalCapabilities().find(item => item.createdBy === "ai" && item.name === call.name);
     if (aiCapability) return executeAiInternalCapabilityTool(aiCapability, call, context);
     if (call.name === "发送文件") return executeSendFileTool(call);
@@ -2093,6 +2094,92 @@ function isButlerMascotToolName(name: string): boolean {
 
 function isApiAccountantToolName(name: string): boolean {
     return name === "列出API配置" || name === "查看API余额" || name === "统计模型消耗" || name === "建议模型切换";
+}
+
+function isAwayAssistantToolName(name: string): boolean {
+    return name === "配置离线小助手"
+        || name === "设置离线勿扰状态"
+        || name === "切换小助手接管"
+        || name === "查看代收留言";
+}
+
+async function executeAwayAssistantTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
+    const capability = getInternalCapability(AWAY_ASSISTANT_CAPABILITY_ID);
+    if (!capability || !capability.enabled || capability.mode === "off") {
+        return { name: call.name, success: false, error: "「离线小助手」能力未启用（工具箱 → 内置能力）", userNotice: "离线小助手未启用" };
+    }
+    if (!isCharacterAllowedForCapability(capability, context?.characterId)) {
+        return { name: call.name, success: false, error: "当前角色未被授权使用「离线小助手」" };
+    }
+    if (context?.appId !== "chat" || !context.characterId) {
+        return { name: call.name, success: false, error: "离线小助手工具仅允许在一对一私聊中使用" };
+    }
+    const characterId = context.characterId;
+    const awayMod = await import("./character-away-assistant");
+    if (call.name === "配置离线小助手") {
+        const updated = awayMod.updateAwayAssistantPrivateProfile(characterId, {
+            name: optionalStringArg(call.args, "name"),
+            persona: optionalStringArg(call.args, "persona"),
+            rules: optionalStringArg(call.args, "rules"),
+            impersonateHint: optionalStringArg(call.args, "impersonateHint"),
+            staticReplyTemplate: optionalStringArg(call.args, "staticReplyTemplate"),
+            autoReplyProbability: call.args.autoReplyProbability !== undefined ? Number(call.args.autoReplyProbability) : undefined,
+            escalateAfterMessages: call.args.escalateAfterMessages !== undefined ? Number(call.args.escalateAfterMessages) : undefined,
+        });
+        return {
+            name: call.name,
+            success: true,
+            data: `已更新你的隐藏小助手档案「${updated.privateProfile.name}」（触发概率 ${Math.round(updated.autoReplyProbability * 100)}%，连发 ${updated.escalateAfterMessages} 条升级接管）。这些设定不会在常规界面展示给用户。`,
+            userNotice: "角色更新了离线小助手设定",
+        };
+    }
+    if (call.name === "设置离线勿扰状态") {
+        if (call.args.clear === true) {
+            awayMod.updateAwayAssistantSettings(characterId, { temporaryAwayReason: null, temporaryAwayMinutes: 0 });
+            return { name: call.name, success: true, data: "已清除临时勿扰状态，恢复按虚拟生活日程判定。", userNotice: "已解除临时勿扰" };
+        }
+        const reason = optionalStringArg(call.args, "reason")?.trim() || "暂时有事不在";
+        const mins = call.args.durationMinutes !== undefined ? Number(call.args.durationMinutes) : 120;
+        const updated = awayMod.updateAwayAssistantSettings(characterId, {
+            temporaryAwayReason: reason,
+            temporaryAwayMinutes: Number.isFinite(mins) ? mins : 120,
+        });
+        return {
+            name: call.name,
+            success: true,
+            data: `已设置临时勿扰：${updated.temporaryAwayReason}（持续至 ${updated.temporaryAwayUntil ? new Date(updated.temporaryAwayUntil).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }) : ""}）。`,
+            userNotice: `已开启勿扰：${reason}`,
+        };
+    }
+    if (call.name === "切换小助手接管") {
+        const mode = optionalStringArg(call.args, "mode");
+        if (mode !== "auto" && mode !== "assistant" && mode !== "self") {
+            return { name: call.name, success: false, error: "mode 必须是 auto / assistant / self 之一" };
+        }
+        awayMod.updateAwayAssistantSettings(characterId, { characterModeOverride: mode });
+        const label = mode === "self" ? "本人亲自回复" : mode === "assistant" ? "继续由小助手沟通" : "智能切换";
+        return { name: call.name, success: true, data: `已切换接管模式为：${label}。`, userNotice: `已切换为${label}` };
+    }
+    if (call.name === "查看代收留言") {
+        const rec = awayMod.loadAwayAssistantRecord(characterId);
+        const notes = context.sessionId ? rec.pendingNotes.filter(n => n.sessionId === context.sessionId) : rec.pendingNotes;
+        const summary = notes.length === 0
+            ? "目前没有待查看的代收留言。"
+            : notes.map((n, i) => {
+                const t = new Date(n.createdAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+                return `${i + 1}. [${t}]${n.urgency === "urgent" ? " [紧急]" : ""} ${n.userText}`;
+            }).join("\n");
+        if (call.args.clear === true && notes.length > 0) {
+            awayMod.clearAwayPendingNotes(characterId, context.sessionId);
+        }
+        return {
+            name: call.name,
+            success: true,
+            data: summary + (call.args.clear === true && notes.length > 0 ? "\n（已标记已处理并清空）" : ""),
+            userNotice: "查看了代收留言",
+        };
+    }
+    return { name: call.name, success: false, error: "未知离线小助手动作" };
 }
 
 async function executeButlerMascotTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
