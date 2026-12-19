@@ -2,17 +2,31 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useCheckPhoneRefresh } from "@/lib/checkphone-refresh-tracker";
-import { ChevronLeft, ChevronRight, RefreshCw, Search, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, RefreshCw, Search, Send, Trash2 } from "lucide-react";
 import { CheckPhoneBilingualText } from "@/components/checkphone/checkphone-bilingual-text";
 import { ConfirmDialog } from "@/components/ui";
 import type { Character } from "@/lib/character-types";
 import type {
+  CheckPhoneMessageBubble,
   CheckPhoneMessagesPayload,
   CheckPhoneMessageThread,
   CheckPhoneSnapshot,
 } from "@/lib/checkphone-config";
 import { generateCheckPhoneMessages } from "@/lib/checkphone-engine";
-import { clearPhoneSnapshot, loadPhoneSnapshot, savePhoneSnapshot } from "@/lib/checkphone-storage";
+import {
+  CHECKPHONE_SNAPSHOT_UPDATED_EVENT,
+  clearPhoneSnapshot,
+  loadPhoneSnapshot,
+  recordCheckPhoneProjectionEntry,
+  savePhoneSnapshot,
+} from "@/lib/checkphone-storage";
+import {
+  CHECKPHONE_SETTINGS_CHANGED_EVENT,
+  loadCheckPhoneSettings,
+  type CheckPhoneSettings,
+} from "@/lib/checkphone-settings";
+import { appendCheckPhoneActionLog } from "@/lib/checkphone-action-log";
+import { formatPromptTimestamp } from "@/lib/prompt-time";
 import { formatChatUiTime } from "@/lib/chat-time";
 import { CheckPhoneDebugErrorCard } from "./checkphone-debug-error-card";
 import { normalizeBilingualTextInput, splitBilingualText } from "@/lib/bilingual-text";
@@ -54,6 +68,115 @@ export function CheckPhoneMessagesPage({ character, onBack }: CheckPhoneMessages
   const [debugParseError, setDebugParseError] = useState<string | null>(null);
   const [debugNormalizeError, setDebugNormalizeError] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [replyDraft, setReplyDraft] = useState("");
+  const [sendingReply, setSendingReply] = useState(false);
+  const [replyNotice, setReplyNotice] = useState<string | null>(null);
+  const [cpSettings, setCpSettings] = useState<CheckPhoneSettings>(() => loadCheckPhoneSettings());
+
+  useEffect(() => {
+    const onSettingsChanged = (event: Event) => {
+      const detail = (event as CustomEvent<CheckPhoneSettings>).detail;
+      setCpSettings(detail ?? loadCheckPhoneSettings());
+    };
+    const onSnapshotUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ characterId?: string; appId?: string }>).detail;
+      if (detail?.characterId !== character.id || detail?.appId !== "messages") return;
+      void loadPhoneSnapshot<CheckPhoneMessagesPayload>(character.id, "messages").then((cached) => {
+        setSnapshot(cached);
+      });
+    };
+    window.addEventListener(CHECKPHONE_SETTINGS_CHANGED_EVENT, onSettingsChanged);
+    window.addEventListener(CHECKPHONE_SNAPSHOT_UPDATED_EVENT, onSnapshotUpdated);
+    return () => {
+      window.removeEventListener(CHECKPHONE_SETTINGS_CHANGED_EVENT, onSettingsChanged);
+      window.removeEventListener(CHECKPHONE_SNAPSHOT_UPDATED_EVENT, onSnapshotUpdated);
+    };
+  }, [character.id]);
+
+  useEffect(() => {
+    setReplyDraft("");
+    setReplyNotice(null);
+  }, [selectedThreadId]);
+
+  async function handleSendSubstituteReply() {
+    const text = replyDraft.trim();
+    if (!text || sendingReply || !snapshot?.payload || !selectedThreadId || !cpSettings.substituteReplyEnabled) return;
+    const target = snapshot.payload.threads.find((t) => t.id === selectedThreadId);
+    if (!target) return;
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const timeLabel = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const messageId = `sub_msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const newBubble: CheckPhoneMessageBubble = {
+      id: messageId,
+      text,
+      timeLabel,
+      direction: "outgoing",
+    };
+    const prevPreview = target.preview;
+    const prevTimeLabel = target.timeLabel;
+    const nextPayload: CheckPhoneMessagesPayload = {
+      ...snapshot.payload,
+      threads: snapshot.payload.threads.map((thread) =>
+        thread.id === target.id
+          ? {
+              ...thread,
+              messages: [...thread.messages, newBubble],
+              preview: text,
+              timeLabel,
+              unread: false,
+            }
+          : thread,
+      ),
+    };
+    setSendingReply(true);
+    try {
+      const nextSnapshot: CheckPhoneSnapshot<CheckPhoneMessagesPayload> = {
+        ...snapshot,
+        updatedAt: nowIso,
+        payload: nextPayload,
+      };
+      await savePhoneSnapshot(nextSnapshot, { skipProjectionEvent: true });
+      setSnapshot(nextSnapshot);
+      setReplyDraft("");
+
+      let projectionEntryId: string | null = null;
+      if (cpSettings.substituteReplyRecordMemory) {
+        const formattedTime = formatPromptTimestamp(nowIso);
+        projectionEntryId = recordCheckPhoneProjectionEntry(
+          character.id,
+          "messages",
+          `${formattedTime ? `[查手机替回复 ${formattedTime}]` : "[查手机替回复]"} {{user}}在{{char}}的手机短信中替TA给「${target.sender}」发送了：「${text.slice(0, 80)}」。`,
+          { timestamp: nowIso },
+        );
+      }
+
+      appendCheckPhoneActionLog({
+        kind: "substitute_reply",
+        characterId: character.id,
+        characterName: character.name || "未知角色",
+        appId: "messages",
+        title: `替回复 · 短信「${target.sender}」`,
+        detail: text.slice(0, 120),
+        createdAt: nowIso,
+        undoSubstitute: {
+          appId: "messages",
+          targetKind: "message_thread",
+          targetId: target.id,
+          targetName: target.sender,
+          messageId,
+          prevPreview,
+          prevTimeLabel,
+          sentText: text,
+          projectionEntryId,
+        },
+      });
+      setReplyNotice(cpSettings.substituteReplyRecordMemory ? "已发送（可在操作日志一键还原）" : "已无痕发送（可在操作日志一键还原）");
+      window.setTimeout(() => setReplyNotice(null), 2600);
+    } finally {
+      setSendingReply(false);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -307,6 +430,79 @@ export function CheckPhoneMessagesPage({ character, onBack }: CheckPhoneMessages
                   </span>
                 </div>
               ))}
+            </div>
+            {replyNotice ? (
+              <div style={{ textAlign: "center", fontSize: "11px", color: "#0284c7", padding: "4px 12px" }}>
+                {replyNotice}
+              </div>
+            ) : null}
+            <div
+              style={{
+                marginTop: "12px",
+                padding: "10px 12px calc(10px + env(safe-area-inset-bottom, 0px))",
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                borderTop: "1px solid rgba(148,163,184,0.22)",
+                background: "rgba(255,255,255,0.68)",
+                borderRadius: "14px",
+              }}
+            >
+              {cpSettings.substituteReplyEnabled ? (
+                <>
+                  <input
+                    type="text"
+                    value={replyDraft}
+                    onChange={(event) => setReplyDraft(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                        event.preventDefault();
+                        void handleSendSubstituteReply();
+                      }
+                    }}
+                    disabled={sendingReply}
+                    placeholder={`替 ${character.name || "角色"} 回复短信…`}
+                    aria-label="替角色回复短信"
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      height: "36px",
+                      borderRadius: "18px",
+                      border: "1px solid rgba(148,163,184,0.35)",
+                      padding: "0 14px",
+                      background: "#fff",
+                      color: "#0f172a",
+                      fontSize: "12px",
+                      outline: "none",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => { void handleSendSubstituteReply(); }}
+                    disabled={sendingReply || !replyDraft.trim()}
+                    aria-label="发送替回复短信"
+                    style={{
+                      width: "36px",
+                      height: "36px",
+                      borderRadius: "50%",
+                      border: "none",
+                      background: !sendingReply && replyDraft.trim() ? "#0284c7" : "rgba(148,163,184,0.3)",
+                      color: "#fff",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                      cursor: !sendingReply && replyDraft.trim() ? "pointer" : "default",
+                    }}
+                  >
+                    <Send size={15} strokeWidth={2.2} />
+                  </button>
+                </>
+              ) : (
+                <span style={{ fontSize: "12px", color: "rgba(15,23,42,0.45)", padding: "4px 2px" }}>
+                  替回复已在查手机设置中关闭
+                </span>
+              )}
             </div>
           </div>
         )}

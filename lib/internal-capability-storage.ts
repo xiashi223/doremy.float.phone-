@@ -36,6 +36,8 @@ export const LIFE_FOLLOW_CAPABILITY_ID = "life_follow";
 export const LIFE_SCHEDULE_CAPABILITY_ID = "life_schedule";
 export const MEMO_CAPABILITY_ID = "memo_archive";
 export const DUAL_PET_CAPABILITY_ID = "dual_pet_actions";
+export const BUTLER_MASCOT_BRIDGE_CAPABILITY_ID = "butler_mascot_bridge";
+export const API_ACCOUNTANT_CAPABILITY_ID = "api_accountant";
 
 /**
  * 内置工具的保留名：用户给现实桥的快捷动作/数据项起名时必须避开。
@@ -103,6 +105,9 @@ export const RESERVED_INTERNAL_TOOL_NAMES: string[] = [
     "在照片墙涂鸦",
     "翻看备忘录", "阅读备忘录", "新建备忘录", "修改备忘录", "整理待办", "整理档案盒", "翻阅归档", "删除备忘录", "完成备忘录维护",
     "抱抱用户", "亲亲用户", "牵住用户的手", "松开手", "查看桌宠状态",
+    "整机管家授权", "读取小卷权能目录", "调用小卷工具", "查询主题概览",
+    "API账房与模型参谋", "查看API余额", "统计模型消耗", "列出API配置", "建议模型切换",
+    "创建独立能力", "更新独立能力", "启停独立能力", "删除独立能力",
 ];
 
 export type InternalToolDefinition = {
@@ -1672,6 +1677,68 @@ const TOOLBOX_MANAGEMENT_SUBTOOLS: InternalToolDefinition[] = [
         description: "删除 AI 自己创建的组合工具；不允许删除用户手动创建或内置组合工具。",
         parameterSchema: TOOLBOX_DELETE_COMPOSITE_TOOL_PARAMETER_SCHEMA,
     },
+    {
+        name: "创建独立能力",
+        description: "直接新建一张与「角色收支」「查看手机状态」「备忘录」同级的顶层独立大工具卡片（AI 自建），自带独立开关、执行模式与可选角色授权；底层支持 script / rest / composite。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                name: { type: "string", description: "独立能力名称（必须唯一，不能与内置保留名冲突）" },
+                description: { type: "string", description: "用途说明，直接展示在能力卡片上并注入模型工具描述" },
+                handlerKind: { type: "string", enum: ["script", "rest", "composite"], description: "底层执行形态：script=异步JS脚本 / rest=HTTP接口 / composite=多步组合流程" },
+                parameterSchema: { type: "string", description: "合法 JSON Schema 字符串，描述该大工具接收的参数" },
+                script: { type: "string", description: "handlerKind=script 时必填：支持 await 与 return，可用 input/args/context 及 window/fetch/localStorage" },
+                endpoint: { type: "string", description: "handlerKind=rest 时必填：HTTP/HTTPS 接口地址" },
+                method: { type: "string", enum: ["GET", "POST"], description: "handlerKind=rest 时使用，默认 GET" },
+                headers: { type: "object", description: "handlerKind=rest 可选请求头" },
+                bodyTemplate: { type: "string", description: "handlerKind=rest POST 请求体 JSON 模板" },
+                fixedParams: { type: "object", description: "handlerKind=rest 可选固定参数" },
+                directFetch: { type: "boolean", description: "handlerKind=rest 是否直连，默认 true" },
+                steps: { type: "array", description: "handlerKind=composite 时必填：步骤数组（与组合工具相同）" },
+                outputTemplate: { type: "string", description: "handlerKind=composite 可选输出模板" },
+                mode: { type: "string", enum: ["auto", "confirm"], description: "默认执行模式：auto=自动执行，confirm=执行前确认（默认 confirm）" },
+                enabled: { type: "boolean", description: "是否立即启用，默认 true" },
+            },
+            required: ["name", "description", "handlerKind"],
+        }),
+    },
+    {
+        name: "更新独立能力",
+        description: "修改 AI 自己创建的顶层独立大工具卡片（不能修改系统内置卡片）。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                id: { type: "string", description: "目标 AI 自建独立能力 id" },
+                name: { type: "string", description: "目标 AI 自建独立能力名称" },
+                updates: { type: "object", description: "要更新的字段（name/description/mode/enabled/handlerKind/parameterSchema/script/endpoint/method/headers/bodyTemplate/fixedParams/directFetch/steps/outputTemplate）" },
+            },
+            required: ["updates"],
+        }),
+    },
+    {
+        name: "启停独立能力",
+        description: "启用或停用 AI 自己创建的顶层独立大工具卡片。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                id: { type: "string", description: "目标 id" },
+                name: { type: "string", description: "目标名称" },
+                enabled: { type: "boolean", description: "true 启用，false 停用" },
+            },
+            required: ["enabled"],
+        }),
+    },
+    {
+        name: "删除独立能力",
+        description: "删除 AI 自己创建的顶层独立大工具卡片（不能删除系统内置卡片）。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                id: { type: "string", description: "目标 id" },
+                name: { type: "string", description: "目标名称" },
+            },
+        }),
+    },
 ];
 
 const TOOLBOX_MANAGEMENT_USAGE_GUIDE = [
@@ -1779,6 +1846,14 @@ const TOOLBOX_MANAGEMENT_USAGE_GUIDE = [
     "",
     "动作：更新组合工具 / 更新组合工具套件 / 设置组合工具启用 / 设置组合工具套件启用 / 删除组合工具 / 删除组合工具套件",
     "说明：与 REST 工具对应动作类似，只能操作 AI 自己创建的组合工具或组合工具套件。",
+    "",
+    "动作：创建独立能力（创建与内置能力同级的 AI 自建大工具卡片，直接显示在 工具箱 → Internal Capabilities）",
+    "说明：每个独立能力卡片自带启停开关、执行模式（auto/confirm）与可选授权角色；支持 handlerKind=script（异步 JS）、rest（HTTP 接口）、composite（多步组合流程）。只能管理 createdBy=ai 的卡片，不能覆盖系统内置能力。",
+    "示例：",
+    '[执行动作:创建独立能力({"name":"早安简报","description":"抓取天气与日程并生成早安播报","handlerKind":"script","mode":"auto","parameterSchema":"{\\"type\\":\\"object\\",\\"properties\\":{}}","script":"return { greeting: \\"早上好\\", time: new Date().toLocaleString() };"})]',
+    "",
+    "动作：更新独立能力 / 启停独立能力 / 删除独立能力",
+    "说明：按 id 或 name 管理你自己创建的独立大工具卡片；系统会拒绝修改或删除系统内置卡片。",
 ].join("\n");
 
 const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
@@ -2025,6 +2100,26 @@ const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
         createdAt: 0,
         updatedAt: 0,
     },
+    {
+        id: BUTLER_MASCOT_BRIDGE_CAPABILITY_ID,
+        name: "整机管家授权",
+        description: "将桌面小卷的高定美化与档案管理权能桥接给已授权的角色：支持修改整机主题色、壁纸、图标与九宫格切图、桌面方案、全局 CSS、自定义 HTML 开屏，以及编辑角色卡/世界书/预设/正则/桌面组件。可在卡片设置里勾选允许调用的本命角色。",
+        enabled: false,
+        mode: "confirm",
+        createdBy: "builtin",
+        createdAt: 0,
+        updatedAt: 0,
+    },
+    {
+        id: API_ACCOUNTANT_CAPABILITY_ID,
+        name: "API 账房与模型参谋",
+        description: "读取「设置 → API 设置」里已接通的站点余额查询接口（DeepSeek、OpenRouter、SiliconFlow、Moonshot、OneAPI/NewAPI 等），并从本地调用日志统计各模型真实单次 Token 消耗，辅助提醒额度预警与给出省钱/切换建议（绝不暴露 API Key）。",
+        enabled: false,
+        mode: "auto",
+        createdBy: "builtin",
+        createdAt: 0,
+        updatedAt: 0,
+    },
 ];
 
 export function loadInternalCapabilities(): InternalCapabilityConfig[] {
@@ -2046,6 +2141,97 @@ export function saveInternalCapabilities(items: InternalCapabilityConfig[]): voi
 export function getInternalCapability(id: string): InternalCapabilityConfig | null {
     return loadInternalCapabilities().find(item => item.id === id) || null;
 }
+
+export function isCharacterAllowedForCapability(
+    capability: InternalCapabilityConfig,
+    characterId?: string,
+): boolean {
+    const allow = capability.allowedCharacterIds;
+    if (!allow || allow.length === 0) return true;
+    if (!characterId) return false;
+    return allow.includes(characterId);
+}
+
+const BUTLER_MASCOT_BRIDGE_SUBTOOLS: InternalToolDefinition[] = [
+    {
+        name: "读取小卷权能目录",
+        description: "列出整机管家（小卷同款权能）包含的全部套件、子工具名称和用途（含主题配色、壁纸、宫格切图换图标、桌面方案、全局 CSS、自定义 HTML 开屏、角色卡、世界书、预设、正则、桌面组件、独家特调等）。调用「调用小卷工具」前建议先看。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                packId: { type: "string", description: "可选：只展开某个套件的详细参数 schema（如 css_pack / widget_pack / character_pack / worldbook_pack / preset_pack / regex_pack）" },
+            },
+        }),
+    },
+    {
+        name: "查询主题概览",
+        description: "快捷读取当前整机主题名称、核心配色变量、壁纸/全局CSS/图标皮肤/自定义开屏与已保存桌面方案列表。",
+        parameterSchema: "{}",
+    },
+    {
+        name: "调用小卷工具",
+        description: "直接执行小卷底层的任意美化或档案工具（仅限已在「整机管家授权」中被授权的角色调用）。先用「读取小卷权能目录」确认 action 名称与参数。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                action: { type: "string", description: "小卷子工具中文名，如 设置主题配色 / 覆写CSS / 设置桌面图标 / 切图批量换图标 / 保存桌面方案 / 应用桌面方案 / 设置自定义开屏 / 读取角色 / 更新角色字段 / 创建词条 等" },
+                args: { type: "object", description: "传给该子工具的参数对象" },
+            },
+            required: ["action"],
+        }),
+    },
+];
+
+const BUTLER_MASCOT_BRIDGE_USAGE_GUIDE = [
+    "以下是「整机管家授权」服务（小卷权能桥接）。",
+    "只有在工具箱里被用户勾选授权的角色才能真正执行；未授权时会明确拒绝，不要假装改好了。",
+    "- 读取小卷权能目录：先看有哪些套件和工具；传 packId 可查看该套件每个子工具的完整参数 schema。",
+    "- 查询主题概览：快速看当前整机主题色、壁纸、全局 CSS、图标、桌面方案和开屏状态。",
+    "- 调用小卷工具：传 action（小卷子工具中文名）与 args（参数对象）。修改主题/CSS/角色/世界书后实时生效。",
+    "示例：[执行动作:调用小卷工具({\"action\":\"设置主题配色\",\"args\":{\"colors\":{\"--c-page-body-bg\":\"#111216\",\"--c-text-title\":\"#f5e6c8\"}}})]",
+].join("\n");
+
+const API_ACCOUNTANT_SUBTOOLS: InternalToolDefinition[] = [
+    {
+        name: "列出API配置",
+        description: "列出「设置 → API 设置」里的全部方案名称、服务商、默认模型、当前绑定用途及最近缓存的余额摘要（绝不暴露 API Key）。",
+        parameterSchema: "{}",
+    },
+    {
+        name: "查看API余额",
+        description: "直接复用「设置 → API 设置」内置余额查询引擎（兼容 DeepSeek、OpenRouter、SiliconFlow、Moonshot、OneAPI/NewAPI 等），读取缓存或实时查询网站余额并提示低额度预警。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                configName: { type: "string", description: "可选：按配置名或 id 查指定方案；留空则查全部方案" },
+                refresh: { type: "boolean", description: "true=强制实时联网刷新；false（默认）=有缓存时优先读缓存，无缓存时尝试查询" },
+            },
+        }),
+    },
+    {
+        name: "统计模型消耗",
+        description: "从本地底层调用日志（api-log-store）统计各模型真实调用次数、平均/总 Token 消耗与峰值，辅助分析哪条线或哪个模型最耗额度。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                limit: { type: "number", description: "最近分析多少条调用日志，默认 100，最大 150" },
+            },
+        }),
+    },
+    {
+        name: "建议模型切换",
+        description: "结合当前缓存的 API 余额与真实 Token 消耗统计，给出省钱、切换备用线路或调整输出长度的实用建议。",
+        parameterSchema: "{}",
+    },
+];
+
+const API_ACCOUNTANT_USAGE_GUIDE = [
+    "以下是「API 账房与模型参谋」服务。它直接复用「设置 → API 设置」的余额查询能力与本地调用日志，且绝不会返回或泄漏用户的 API Key。",
+    "- 列出API配置：看用户配了哪些线路、默认模型及绑在哪些功能上。",
+    "- 查看API余额：查剩余额度（支持实时 refresh=true）；遇到余额偏低（如 <$2 / <¥10）时可用你的性格自然提醒用户。",
+    "- 统计模型消耗：看各模型真实平均/总 Token 消耗。",
+    "- 建议模型切换：综合余额与消耗给出切换/省额建议。",
+].join("\n");
 
 export function getEnabledInternalCapabilities(appId?: string): InternalCapabilityConfig[] {
     if (appId !== "chat" && appId !== "group_chat") return [];
@@ -2166,6 +2352,30 @@ export function getInternalCapabilityToolDefinition(capability: InternalCapabili
             description: capability.description,
             parameterSchema: "{}",
             usageGuide: TOOLBOX_MANAGEMENT_USAGE_GUIDE,
+        };
+    }
+    if (capability.id === BUTLER_MASCOT_BRIDGE_CAPABILITY_ID) {
+        return {
+            name: capability.name,
+            description: capability.description,
+            parameterSchema: "{}",
+            usageGuide: BUTLER_MASCOT_BRIDGE_USAGE_GUIDE,
+        };
+    }
+    if (capability.id === API_ACCOUNTANT_CAPABILITY_ID) {
+        return {
+            name: capability.name,
+            description: capability.description,
+            parameterSchema: "{}",
+            usageGuide: API_ACCOUNTANT_USAGE_GUIDE,
+        };
+    }
+    if (capability.createdBy === "ai") {
+        return {
+            name: capability.name,
+            description: capability.description,
+            parameterSchema: capability.handlerConfig?.parameterSchema?.trim() || "{}",
+            usageGuide: `以下是 AI 自建独立能力「${capability.name}」的说明：\n${capability.description}\n执行形态：${capability.handlerKind || "script"}`,
         };
     }
     if (capability.id === TIMED_WAKE_CAPABILITY_ID) {
@@ -2822,6 +3032,12 @@ export function getInternalCapabilitySubToolDefinition(
     if (capability.id === TOOLBOX_MANAGEMENT_CAPABILITY_ID) {
         return TOOLBOX_MANAGEMENT_SUBTOOLS.find(tool => tool.name === name) ?? null;
     }
+    if (capability.id === BUTLER_MASCOT_BRIDGE_CAPABILITY_ID) {
+        return BUTLER_MASCOT_BRIDGE_SUBTOOLS.find(tool => tool.name === name) ?? null;
+    }
+    if (capability.id === API_ACCOUNTANT_CAPABILITY_ID) {
+        return API_ACCOUNTANT_SUBTOOLS.find(tool => tool.name === name) ?? null;
+    }
     if (capability.id === REALITY_BRIDGE_RULE_CAPABILITY_ID) {
         return REALITY_BRIDGE_RULE_SUBTOOLS.find(tool => tool.name === name) ?? null;
     }
@@ -2876,6 +3092,12 @@ export function getInternalCapabilitySubToolDefinitions(
     if (capability.id === TOOLBOX_MANAGEMENT_CAPABILITY_ID) {
         return TOOLBOX_MANAGEMENT_SUBTOOLS;
     }
+    if (capability.id === BUTLER_MASCOT_BRIDGE_CAPABILITY_ID) {
+        return BUTLER_MASCOT_BRIDGE_SUBTOOLS;
+    }
+    if (capability.id === API_ACCOUNTANT_CAPABILITY_ID) {
+        return API_ACCOUNTANT_SUBTOOLS;
+    }
     if (capability.id === REALITY_BRIDGE_RULE_CAPABILITY_ID) {
         return REALITY_BRIDGE_RULE_SUBTOOLS;
     }
@@ -2912,6 +3134,10 @@ function ensureBuiltinInternalCapabilities(items: InternalCapabilityConfig[]): I
             items.push({ ...builtin });
             changed = true;
         } else {
+            if (existing.createdBy !== "builtin") {
+                existing.createdBy = "builtin";
+                changed = true;
+            }
             if (existing.name !== builtin.name) {
                 existing.name = builtin.name;
                 changed = true;

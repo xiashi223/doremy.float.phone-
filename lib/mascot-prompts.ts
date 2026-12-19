@@ -794,10 +794,10 @@ export const WIDGET_PROMPT = `===== 桌面组件写作规范 =====
 
 ===== DIY 插画锚点跳 App（桌面可交互小组件）=====
 在 DIY 组件 HTML 内部，可以通过向父窗口 postMessage 触发桌面动作（如做成插画拍立得/痛机快捷贴纸，点击某个区域直接打开指定 App）：
-- 打开内置应用：`window.parent.postMessage({ type: 'OS_CMD', action: 'open_app', appId: 'chat' }, '*')`
+- 打开内置应用：\`window.parent.postMessage({ type: 'OS_CMD', action: 'open_app', appId: 'chat' }, '*')\`
   常用 appId：chat(聊天)、moments(朋友圈)、story(故事)、vn(漫卷)、characters(角色)、music(音乐)、calendar(日历)、diary(日记)、wallet(钱包)、shopping(购物)、xiaohongshu(小红书)、settings(设置)、theme(外观)、mixology(独家特调)
-- 弹出桌面顶部提示：`window.parent.postMessage({ type: 'OS_CMD', action: 'show_notice', message: '今日宜开心 ✨' }, '*')`
-- 模拟角色来电：`window.parent.postMessage({ type: 'OS_CMD', action: 'simulate_call', charName: '角色名' }, '*')`
+- 弹出桌面顶部提示：\`window.parent.postMessage({ type: 'OS_CMD', action: 'show_notice', message: '今日宜开心 ✨' }, '*')\`
+- 模拟角色来电：\`window.parent.postMessage({ type: 'OS_CMD', action: 'simulate_call', charName: '角色名' }, '*')\`
 
 ===== 桌面图标替换、九宫格切图与电影级开屏 =====
 · 单图标替换：用「设置桌面图标」传入 app 名和素材 assetId。

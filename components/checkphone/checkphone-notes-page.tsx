@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useCheckPhoneRefresh } from "@/lib/checkphone-refresh-tracker";
-import { ChevronLeft, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronLeft, MessageSquarePlus, RefreshCw, Send, Trash2 } from "lucide-react";
 import { CheckPhoneBilingualText } from "@/components/checkphone/checkphone-bilingual-text";
 import { CheckPhoneDebugErrorCard } from "@/components/checkphone/checkphone-debug-error-card";
 import { ConfirmDialog } from "@/components/ui";
@@ -13,10 +13,15 @@ import type {
 } from "@/lib/checkphone-config";
 import { generateCheckPhoneNotes } from "@/lib/checkphone-engine";
 import {
+  CHECKPHONE_SNAPSHOT_UPDATED_EVENT,
   clearPhoneSnapshot,
   loadPhoneSnapshot,
+  recordCheckPhoneProjectionEntry,
   savePhoneSnapshot,
 } from "@/lib/checkphone-storage";
+import { loadCheckPhoneSettings } from "@/lib/checkphone-settings";
+import { appendCheckPhoneActionLog } from "@/lib/checkphone-action-log";
+import { formatPromptTimestamp } from "@/lib/prompt-time";
 
 type CheckPhoneNotesPageProps = {
   character: Character;
@@ -34,6 +39,85 @@ export function CheckPhoneNotesPage({
   const [error, setError] = useState<string | null>(null);
   const [debugRawOutput, setDebugRawOutput] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [noteNotice, setNoteNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onSnapshotUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ characterId?: string; appId?: string }>).detail;
+      if (detail?.characterId !== character.id || detail?.appId !== "notes") return;
+      void loadPhoneSnapshot<CheckPhoneNotesPayload>(character.id, "notes").then((cached) => {
+        setSnapshot(cached);
+      });
+    };
+    window.addEventListener(CHECKPHONE_SNAPSHOT_UPDATED_EVENT, onSnapshotUpdated);
+    return () => window.removeEventListener(CHECKPHONE_SNAPSHOT_UPDATED_EVENT, onSnapshotUpdated);
+  }, [character.id]);
+
+  async function handleLeaveNoteAnnotation(noteId: string, noteTitle: string) {
+    const text = noteDraft.trim();
+    if (!text || !snapshot?.payload) return;
+    const nowIso = new Date().toISOString();
+    const annotationId = `cp_note_ann_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const nextPayload: CheckPhoneNotesPayload = {
+      ...snapshot.payload,
+      notes: snapshot.payload.notes.map((n) =>
+        n.id === noteId
+          ? {
+              ...n,
+              userAnnotations: [
+                ...(n.userAnnotations ?? []),
+                { id: annotationId, text, createdAt: nowIso, kind: "note" },
+              ],
+            }
+          : n,
+      ),
+    };
+    const nextSnapshot: CheckPhoneSnapshot<CheckPhoneNotesPayload> = {
+      ...snapshot,
+      updatedAt: nowIso,
+      payload: nextPayload,
+    };
+    await savePhoneSnapshot(nextSnapshot, { skipProjectionEvent: true });
+    setSnapshot(nextSnapshot);
+    setNoteDraft("");
+    setActiveNoteId(null);
+
+    const cpSettings = loadCheckPhoneSettings();
+    let projectionEntryId: string | null = null;
+    if (cpSettings.substituteReplyRecordMemory) {
+      const formattedTime = formatPromptTimestamp(nowIso);
+      projectionEntryId = recordCheckPhoneProjectionEntry(
+        character.id,
+        "notes",
+        `${formattedTime ? `[备忘录小纸条 ${formattedTime}]` : "[备忘录小纸条]"} {{user}}在{{char}}的备忘录《${noteTitle || "碎片"}》里偷偷留了纸条：「${text.slice(0, 80)}」。`,
+        { timestamp: nowIso },
+      );
+    }
+    appendCheckPhoneActionLog({
+      kind: "substitute_reply",
+      characterId: character.id,
+      characterName: character.name || "未知角色",
+      appId: "notes",
+      title: `备忘录留纸条 · 《${noteTitle || "碎片"}》`,
+      detail: text.slice(0, 120),
+      createdAt: nowIso,
+      undoSubstitute: {
+        appId: "notes",
+        targetKind: "note_annotation",
+        targetId: noteId,
+        targetName: noteTitle || "碎片",
+        messageId: annotationId,
+        prevPreview: "",
+        prevTimeLabel: "",
+        sentText: text,
+        projectionEntryId,
+      },
+    });
+    setNoteNotice("已贴上小纸条（可在操作日志一键还原）");
+    window.setTimeout(() => setNoteNotice(null), 2400);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -262,6 +346,11 @@ export function CheckPhoneNotesPage({
 
         {error ? <CheckPhoneDebugErrorCard error={error} debugRawOutput={debugRawOutput} /> : null}
 
+        {noteNotice && (
+          <div style={{ margin: "0 0 12px", padding: "7px 12px", borderRadius: "10px", background: "rgba(245,158,11,0.14)", color: "#92400e", fontSize: "12px", textAlign: "center" }}>
+            {noteNotice}
+          </div>
+        )}
         {payload && (
           <div>
             {notes.map((note) => {
@@ -435,6 +524,109 @@ export function CheckPhoneNotesPage({
                       <CheckPhoneBilingualText text={note.imageDescription} tone="notes" />
                     </div>
                   )}
+                  {(note.userAnnotations ?? []).length > 0 && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginTop: "14px" }}>
+                      {(note.userAnnotations ?? []).map((ann) => (
+                        <div
+                          key={ann.id}
+                          style={{
+                            padding: "7px 10px",
+                            borderRadius: "8px",
+                            background: ann.kind === "tail" ? "rgba(56,189,248,0.12)" : "rgba(250,204,21,0.18)",
+                            borderLeft: ann.kind === "tail" ? "3px solid #0284c7" : "3px solid #eab308",
+                            color: ann.kind === "tail" ? "#0c4a6e" : "#713f12",
+                            fontSize: "calc(11px*var(--app-text-scale,1))",
+                            lineHeight: 1.5,
+                            wordBreak: "break-word",
+                          }}
+                        >
+                          <span style={{ fontWeight: 700, marginRight: "6px" }}>
+                            {ann.kind === "tail" ? "反查尾巴" : "小纸条"}
+                          </span>
+                          {ann.text}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div style={{ marginTop: "12px", display: "flex", flexDirection: "column", gap: "6px" }}>
+                    {activeNoteId === note.id ? (
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        <input
+                          type="text"
+                          value={noteDraft}
+                          onChange={(e) => setNoteDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                              e.preventDefault();
+                              void handleLeaveNoteAnnotation(note.id, note.title);
+                            }
+                          }}
+                          placeholder="偷偷留一张便签/涂鸦吐槽…"
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            height: "32px",
+                            borderRadius: "16px",
+                            border: "1px solid rgba(180,145,40,0.35)",
+                            background: "#fffdf0",
+                            padding: "0 12px",
+                            fontSize: "12px",
+                            color: "#333",
+                            outline: "none",
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => { void handleLeaveNoteAnnotation(note.id, note.title); }}
+                          disabled={!noteDraft.trim()}
+                          aria-label="贴小纸条"
+                          style={{
+                            width: "32px",
+                            height: "32px",
+                            borderRadius: "50%",
+                            border: "none",
+                            background: noteDraft.trim() ? "#f59e0b" : "rgba(245,158,11,0.3)",
+                            color: "#fff",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            flexShrink: 0,
+                            cursor: noteDraft.trim() ? "pointer" : "default",
+                          }}
+                        >
+                          <Send size={13} strokeWidth={2.2} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setActiveNoteId(null); setNoteDraft(""); }}
+                          style={{ border: "none", background: "transparent", fontSize: "11px", color: "#888", cursor: "pointer", padding: "0 4px" }}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => { setActiveNoteId(note.id); setNoteDraft(""); }}
+                        style={{
+                          alignSelf: "flex-start",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "4px",
+                          border: "1px dashed rgba(180,145,40,0.45)",
+                          background: "rgba(254,249,195,0.45)",
+                          color: "#854d0e",
+                          fontSize: "11px",
+                          padding: "4px 10px",
+                          borderRadius: "999px",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <MessageSquarePlus size={12} />
+                        留张小纸条
+                      </button>
+                    )}
+                  </div>
                 </article>
               );
             })}

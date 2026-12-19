@@ -104,7 +104,8 @@ import {
     rollChatDiceFace,
 } from "@/lib/chat-screen-effects";
 import { abortableDelay, throwIfAborted } from "@/lib/abort-utils";
-import { GROUP_SELF_KEY, canGroupAdminAct, applyGroupAdminAction, buildGroupAdminNoticeText, getGroupMemberDisplayName, getGroupMuteRemainingMs, getGroupRole, isGroupMuted, formatMuteRemainingLabel, resolveGroupMemberKeyByName, type GroupAdminAction } from "@/lib/group-admin";
+import { GROUP_SELF_KEY, canGroupAdminAct, applyGroupAdminAction, buildGroupAdminNoticeText, getGroupMemberDisplayName, getGroupMemberPreferredName, getGroupMuteRemainingMs, getGroupRole, getGroupTitle, isGroupMuted, formatMuteRemainingLabel, resolveGroupMemberKeyByName, resolveGroupCoupDuel, type GroupAdminAction, type GroupCoupGame, type GroupCoupRpsChoice } from "@/lib/group-admin";
+import { GroupUsurpModal } from "./group-usurp-modal";
 import { extractTextToolDirectiveText } from "@/lib/text-tool-protocol";
 import { emitChatPluginEvent, getChatPluginHookBus, runChatPluginTransform } from "@/lib/chat-plugin-hooks";
 import { CHAT_PLUGIN_TOAST_EVENT, getChatPluginRuntime } from "@/lib/chat-plugin-runtime";
@@ -1451,6 +1452,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
     const [showPlusMenu, setShowPlusMenu] = useState(false);
     const [showMusicPanel, setShowMusicPanel] = useState(false);
     const [profileCharacter, setProfileCharacter] = useState<Character | null>(null);
+    const [coupChallengeActorId, setCoupChallengeActorId] = useState<string | null>(null);
     const [customPlusActions, setCustomPlusActions] = useState<RegisteredCustomAppChatPlusAction[]>(() => loadCustomAppChatPlusActions());
     const [activeCustomChatPlus, setActiveCustomChatPlus] = useState<ActiveCustomChatPlus | null>(null);
     const [showSettings, setShowSettings] = useState(false);
@@ -2883,7 +2885,16 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
             if (!(session.participantIds || []).includes(r.characterId)) continue;
             if (isGroupMuted(session, r.characterId)) continue;
             const responseBatchId = createResponseBatchId();
-            const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(r.responseText, getCurrentStateForCharacter(r.characterId));
+            let groupSegText = r.responseText;
+            if (session.groupCoupEnabled && !session.isSpectator && /\[发起造反\]/.test(groupSegText)) {
+                groupSegText = groupSegText.replace(/\[发起造反\]/g, "").trim();
+                const myRole = getGroupRole(session, GROUP_SELF_KEY);
+                const chalRole = getGroupRole(session, r.characterId);
+                if ((myRole === "owner" && chalRole !== "owner") || (myRole === "admin" && chalRole === "member")) {
+                    setCoupChallengeActorId(r.characterId);
+                }
+            }
+            const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(groupSegText, getCurrentStateForCharacter(r.characterId));
             const parts = filterDuplicateFocusDirectiveParts(session.id, stripInvalidStickerParts(rawParts, r.characterId));
             let attachedState = false;
             let savedAnyPart = false;
@@ -3762,14 +3773,20 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
         return text;
     };
 
-    // QQ 式头衔徽标：群主/管理员，按当前群身份实时计算（被踢/卸任后旧消息不再显示）
+    // QQ 式头衔徽标：群主/管理员 + 自定义群头衔，按当前群身份实时计算
     const renderGroupRoleBadge = (senderCharacterId?: string) => {
         if (!session.isGroup || !senderCharacterId) return null;
         if (!(session.participantIds || []).includes(senderCharacterId)) return null;
         const role = getGroupRole(session, senderCharacterId);
-        if (role === "owner") return <span className="chat-role-badge chat-role-badge-owner">群主</span>;
-        if (role === "admin") return <span className="chat-role-badge chat-role-badge-admin">管理员</span>;
-        return null;
+        const customTitle = getGroupTitle(session, senderCharacterId);
+        if (role === "member" && !customTitle) return null;
+        return (
+            <>
+                {role === "owner" && <span className="chat-role-badge chat-role-badge-owner">群主</span>}
+                {role === "admin" && <span className="chat-role-badge chat-role-badge-admin">管理员</span>}
+                {customTitle && <span className="chat-role-badge" style={{ background: "rgba(124, 58, 237, 0.14)", color: "#6d28d9" }}>{customTitle}</span>}
+            </>
+        );
     };
 
     const runManagedGeneration = async ({
@@ -6889,7 +6906,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                                                 <div key={gMsg.id} className={`flex ${gMsg.role === "user" ? "justify-end" : "justify-start"}`}>
                                                     <div className="flex flex-col min-w-0 max-w-[75%]">
                                                         {session.isGroup && gMsg.role !== "user" && (
-                                                            <span className="chat-group-sender-name">{gMsg.senderName || ""}{renderGroupRoleBadge(gMsg.senderCharacterId)}</span>
+                                                            <span className="chat-group-sender-name">{(gMsg.senderCharacterId ? getGroupMemberPreferredName(session, gMsg.senderCharacterId, userIdentity?.name || "用户") : gMsg.senderName) || gMsg.senderName || ""}{renderGroupRoleBadge(gMsg.senderCharacterId)}</span>
                                                         )}
                                                         <div
                                                             onPointerDown={(e) => { e.stopPropagation(); handleMessagePointerDown(e, gMsg.id); }}
@@ -7247,7 +7264,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                                             {...(isStandaloneHtmlPreview ? { "data-html": "true" } : {})}
                                         >
                                             {session.isGroup && msg.role !== "user" && (
-                                                <span className="chat-group-sender-name">{msg.senderName || ""}{renderGroupRoleBadge(msg.senderCharacterId)}</span>
+                                                <span className="chat-group-sender-name">{(msg.senderCharacterId ? getGroupMemberPreferredName(session, msg.senderCharacterId, userIdentity?.name || "用户") : msg.senderName) || msg.senderName || ""}{renderGroupRoleBadge(msg.senderCharacterId)}</span>
                                             )}
                                             <div
                                             {...(editingMessageId !== msg.id ? {
@@ -7582,6 +7599,40 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                     cancelLabel="取消"
                     onConfirm={handleMultiDeleteConfirmed}
                     onCancel={() => setShowConfirmMultiDelete(false)}
+                />
+            )}
+
+            {coupChallengeActorId && (
+                <GroupUsurpModal
+                    mode="defend"
+                    challengerName={getGroupMemberPreferredName(session, coupChallengeActorId, userIdentity?.name || "用户")}
+                    defenderName={getGroupMemberPreferredName(session, GROUP_SELF_KEY, userIdentity?.name || "用户")}
+                    winTitle={(session.groupCoupWinTitle || "").trim() || "新任掌权者"}
+                    loseTitle={(session.groupCoupLoseTitle || "").trim() || "手下败将"}
+                    onResolve={(game: GroupCoupGame, rpsChoice?: GroupCoupRpsChoice) => {
+                        const res = resolveGroupCoupDuel(session, coupChallengeActorId, GROUP_SELF_KEY, game, userIdentity?.name || "用户", rpsChoice);
+                        const sysMsg = pushChatMessage({
+                            sessionId: session.id,
+                            role: "system",
+                            content: res.noticeText,
+                            mediaData: {
+                                groupCoupEvent: {
+                                    challengerKey: coupChallengeActorId,
+                                    defenderKey: GROUP_SELF_KEY,
+                                    game,
+                                    challengerDetail: res.challengerDetail,
+                                    defenderDetail: res.defenderDetail,
+                                    won: res.won,
+                                    swappedRole: res.swappedRole,
+                                    winTitle: res.winTitle,
+                                    loseTitle: res.loseTitle,
+                                },
+                            },
+                        });
+                        setMessages(prev => [...prev, sysMsg]);
+                        return res;
+                    }}
+                    onClose={() => setCoupChallengeActorId(null)}
                 />
             )}
 

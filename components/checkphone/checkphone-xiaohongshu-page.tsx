@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type TouchEvent, type UIEvent, type WheelEvent } from "react";
 import { useCheckPhoneRefresh } from "@/lib/checkphone-refresh-tracker";
-import { ChevronDown, ChevronLeft, CirclePlus, Eraser, Heart, House, MessageCircleMore, Mic, MoreHorizontal, RotateCcw, Settings, Smile, Plus, Search, Share } from "lucide-react";
+import { ChevronDown, ChevronLeft, CirclePlus, Eraser, Heart, House, MessageCircleMore, Mic, MoreHorizontal, RotateCcw, Send, Settings, Smile, Plus, Search, Share } from "lucide-react";
 import { CheckPhoneBilingualText } from "@/components/checkphone/checkphone-bilingual-text";
 import { ConfirmDialog } from "@/components/ui";
 import { CheckPhoneDebugErrorCard } from "@/components/checkphone/checkphone-debug-error-card";
@@ -15,7 +15,16 @@ import type {
   CheckPhoneXiaohongshuTone,
 } from "@/lib/checkphone-config";
 import { generateCheckPhoneXiaohongshu } from "@/lib/checkphone-engine";
-import { clearPhoneSnapshot, loadPhoneSnapshot, savePhoneSnapshot } from "@/lib/checkphone-storage";
+import {
+  CHECKPHONE_SNAPSHOT_UPDATED_EVENT,
+  clearPhoneSnapshot,
+  loadPhoneSnapshot,
+  recordCheckPhoneProjectionEntry,
+  savePhoneSnapshot,
+} from "@/lib/checkphone-storage";
+import { loadCheckPhoneSettings } from "@/lib/checkphone-settings";
+import { appendCheckPhoneActionLog } from "@/lib/checkphone-action-log";
+import { formatPromptTimestamp } from "@/lib/prompt-time";
 import { normalizeBilingualTextInput, splitBilingualText } from "@/lib/bilingual-text";
 import { kvGet, kvSet } from "@/lib/kv-db";
 
@@ -372,6 +381,187 @@ export function CheckPhoneXiaohongshuPage({ character, onBack }: CheckPhoneXiaoh
   const [readThreadIds, setReadThreadIds] = useState<Set<string>>(() => new Set());
   const [profileTopbarVisible, setProfileTopbarVisible] = useState(false);
   const [videoCommentsOpen, setVideoCommentsOpen] = useState(false);
+  const [xhsCommentDraft, setXhsCommentDraft] = useState("");
+  const [xhsThreadDraft, setXhsThreadDraft] = useState("");
+  const [xhsNotice, setXhsNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onSnapshotUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ characterId?: string; appId?: string }>).detail;
+      if (detail?.characterId !== character.id || detail?.appId !== "xiaohongshu") return;
+      void loadPhoneSnapshot<CheckPhoneXiaohongshuPayload>(character.id, "xiaohongshu").then((cached) => {
+        setSnapshot(cached);
+      });
+    };
+    window.addEventListener(CHECKPHONE_SNAPSHOT_UPDATED_EVENT, onSnapshotUpdated);
+    return () => window.removeEventListener(CHECKPHONE_SNAPSHOT_UPDATED_EVENT, onSnapshotUpdated);
+  }, [character.id]);
+
+  const showXhsNotice = (msg: string) => {
+    setXhsNotice(msg);
+    window.setTimeout(() => setXhsNotice(null), 2200);
+  };
+
+  const mapXhsNoteInPayload = (
+    base: CheckPhoneXiaohongshuPayload,
+    noteId: string,
+    updater: (n: CheckPhoneXiaohongshuNote) => CheckPhoneXiaohongshuNote,
+  ): CheckPhoneXiaohongshuPayload => ({
+    ...base,
+    homeNotes: base.homeNotes.map((n) => (n.id === noteId ? updater(n) : n)),
+    videoNotes: (base.videoNotes ?? []).map((n) => (n.id === noteId ? updater(n) : n)),
+    myNotes: base.myNotes.map((n) => (n.id === noteId ? updater(n) : n)),
+  });
+
+  async function handleToggleXhsNoteFlag(note: CheckPhoneXiaohongshuNote, kind: "like" | "save") {
+    if (!snapshot?.payload) return;
+    const nowIso = new Date().toISOString();
+    const prevBool = kind === "like" ? Boolean(note.liked) : Boolean(note.saved);
+    const prevCount = kind === "like" ? note.likeCount : note.saveCount;
+    const nextBool = !prevBool;
+    const nextCount = Math.max(0, prevCount + (nextBool ? 1 : -1));
+    const nextPayload = mapXhsNoteInPayload(snapshot.payload, note.id, (n) =>
+      kind === "like" ? { ...n, liked: nextBool, likeCount: nextCount } : { ...n, saved: nextBool, saveCount: nextCount },
+    );
+    const nextSnapshot: CheckPhoneSnapshot<CheckPhoneXiaohongshuPayload> = { ...snapshot, updatedAt: nowIso, payload: nextPayload };
+    await savePhoneSnapshot(nextSnapshot, { skipProjectionEvent: true });
+    setSnapshot(nextSnapshot);
+    appendCheckPhoneActionLog({
+      kind: "substitute_reply",
+      characterId: character.id,
+      characterName: character.name || "未知角色",
+      appId: "xiaohongshu",
+      title: `小红书${nextBool ? (kind === "like" ? "点赞" : "收藏") : (kind === "like" ? "取消点赞" : "取消收藏")} · ${note.title.slice(0, 16)}`,
+      detail: `${kind === "like" ? "点赞数" : "收藏数"} ${prevCount} → ${nextCount}`,
+      createdAt: nowIso,
+      undoSubstitute: {
+        appId: "xiaohongshu",
+        targetKind: kind === "like" ? "xhs_note_like" : "xhs_note_save",
+        targetId: note.id,
+        targetName: note.title,
+        messageId: "",
+        prevPreview: "",
+        prevTimeLabel: "",
+        sentText: String(nextBool),
+        prevBool,
+        prevCount,
+      },
+    });
+    showXhsNotice(nextBool ? (kind === "like" ? "已点赞（可还原）" : "已收藏（可还原）") : "已取消（可还原）");
+  }
+
+  async function handleAddXhsComment(note: CheckPhoneXiaohongshuNote) {
+    const text = xhsCommentDraft.trim();
+    if (!text || !snapshot?.payload) return;
+    const nowIso = new Date().toISOString();
+    const commentId = `cp_xhs_c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const prevCount = note.commentCount;
+    const nextPayload = mapXhsNoteInPayload(snapshot.payload, note.id, (n) => ({
+      ...n,
+      commentCount: prevCount + 1,
+      comments: [
+        ...n.comments,
+        { id: commentId, authorName: character.name || "我", text },
+      ],
+    }));
+    const nextSnapshot: CheckPhoneSnapshot<CheckPhoneXiaohongshuPayload> = { ...snapshot, updatedAt: nowIso, payload: nextPayload };
+    await savePhoneSnapshot(nextSnapshot, { skipProjectionEvent: true });
+    setSnapshot(nextSnapshot);
+    setXhsCommentDraft("");
+    const cpSettings = loadCheckPhoneSettings();
+    let projectionEntryId: string | null = null;
+    if (cpSettings.substituteReplyRecordMemory) {
+      const formattedTime = formatPromptTimestamp(nowIso);
+      projectionEntryId = recordCheckPhoneProjectionEntry(
+        character.id,
+        "xiaohongshu",
+        `${formattedTime ? `[小红书评论 ${formattedTime}]` : "[小红书评论]"} {{user}}替{{char}}在小红书笔记「${note.title.slice(0, 20)}」下评论：「${text.slice(0, 80)}」。`,
+        { timestamp: nowIso },
+      );
+    }
+    appendCheckPhoneActionLog({
+      kind: "substitute_reply",
+      characterId: character.id,
+      characterName: character.name || "未知角色",
+      appId: "xiaohongshu",
+      title: `小红书评论 · ${note.title.slice(0, 16)}`,
+      detail: text.slice(0, 120),
+      createdAt: nowIso,
+      undoSubstitute: {
+        appId: "xiaohongshu",
+        targetKind: "xhs_note_comment",
+        targetId: note.id,
+        targetName: note.title,
+        messageId: commentId,
+        prevPreview: "",
+        prevTimeLabel: "",
+        sentText: text,
+        prevCount,
+        projectionEntryId,
+      },
+    });
+    showXhsNotice("评论已发出（可在操作日志还原）");
+  }
+
+  async function handleSendXhsThreadReply(thread: CheckPhoneXiaohongshuThread, customText?: string) {
+    const text = (customText ?? xhsThreadDraft).trim();
+    if (!text || !snapshot?.payload) return;
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const timeLabel = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const msgId = `cp_xhs_m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const nextPayload: CheckPhoneXiaohongshuPayload = {
+      ...snapshot.payload,
+      messageThreads: snapshot.payload.messageThreads.map((t) =>
+        t.id === thread.id
+          ? {
+              ...t,
+              unread: false,
+              messages: [
+                ...t.messages,
+                { id: msgId, authorName: snapshot.payload.profile.name || character.name || "我", text, timeLabel, direction: "outgoing" },
+              ],
+            }
+          : t,
+      ),
+    };
+    const nextSnapshot: CheckPhoneSnapshot<CheckPhoneXiaohongshuPayload> = { ...snapshot, updatedAt: nowIso, payload: nextPayload };
+    await savePhoneSnapshot(nextSnapshot, { skipProjectionEvent: true });
+    setSnapshot(nextSnapshot);
+    setXhsThreadDraft("");
+    const cpSettings = loadCheckPhoneSettings();
+    let projectionEntryId: string | null = null;
+    if (cpSettings.substituteReplyRecordMemory) {
+      const formattedTime = formatPromptTimestamp(nowIso);
+      projectionEntryId = recordCheckPhoneProjectionEntry(
+        character.id,
+        "xiaohongshu",
+        `${formattedTime ? `[小红书私信替回复 ${formattedTime}]` : "[小红书私信替回复]"} {{user}}在{{char}}的小红书替TA回复了「${thread.name}」：「${text.slice(0, 80)}」。`,
+        { timestamp: nowIso },
+      );
+    }
+    appendCheckPhoneActionLog({
+      kind: "substitute_reply",
+      characterId: character.id,
+      characterName: character.name || "未知角色",
+      appId: "xiaohongshu",
+      title: `小红书替回复 · ${thread.name}`,
+      detail: text.slice(0, 120),
+      createdAt: nowIso,
+      undoSubstitute: {
+        appId: "xiaohongshu",
+        targetKind: "xhs_thread_reply",
+        targetId: thread.id,
+        targetName: thread.name,
+        messageId: msgId,
+        prevPreview: "",
+        prevTimeLabel: "",
+        sentText: text,
+        projectionEntryId,
+      },
+    });
+    showXhsNotice("已发送替回复（可在操作日志还原）");
+  }
   const videoSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const videoLastWheelAtRef = useRef(0);
   const videoSettleTimerRef = useRef<number | null>(null);
@@ -395,6 +585,7 @@ export function CheckPhoneXiaohongshuPage({ character, onBack }: CheckPhoneXiaoh
     setVideoCaptionExpanded(false);
     setVideoCaptionCanExpand(false);
     setCollapsedVideoCaption("");
+    setXhsCommentDraft("");
   }, [selectedNoteId]);
 
   useEffect(() => {
@@ -1145,12 +1336,12 @@ export function CheckPhoneXiaohongshuPage({ character, onBack }: CheckPhoneXiaoh
             {renderVideoMovingLayer(activeNote, videoMovableStyle)}
 
             <footer className="cp-xhs-video-actions">
-              <div className="cp-xhs-video-input">说点什么...</div>
-              <button type="button" className={`cp-xhs-video-action ${activeNote.liked ? "is-active" : ""}`} aria-label="Like">
+              <button type="button" className="cp-xhs-video-input" onClick={() => setVideoCommentsOpen(true)} style={{ border: "none", textAlign: "left", cursor: "pointer" }}>说点什么...</button>
+              <button type="button" className={`cp-xhs-video-action ${activeNote.liked ? "is-active" : ""}`} aria-label="Like" onClick={() => { void handleToggleXhsNoteFlag(activeNote, "like"); }}>
                 <Heart size={24} strokeWidth={2.1} fill={activeNote.liked ? "currentColor" : "none"} />
                 <span>{formatCount(activeNoteEngagementCounts?.likeCount ?? activeNote.likeCount)}</span>
               </button>
-              <button type="button" className={`cp-xhs-video-action ${activeNote.saved ? "is-active" : ""}`} aria-label="Save">
+              <button type="button" className={`cp-xhs-video-action ${activeNote.saved ? "is-active" : ""}`} aria-label="Save" onClick={() => { void handleToggleXhsNoteFlag(activeNote, "save"); }}>
                 <svg width="24" height="24" viewBox="0 0 24 24" fill={activeNote.saved ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
                 <span>{formatCount(activeNoteEngagementCounts?.saveCount ?? activeNote.saveCount)}</span>
               </button>
@@ -1170,6 +1361,24 @@ export function CheckPhoneXiaohongshuPage({ character, onBack }: CheckPhoneXiaoh
                   </header>
                   <div className="cp-xhs-comment-list">
                     <XiaohongshuCommentList comments={activeNote.comments} />
+                  </div>
+                  <div style={{ display: "flex", gap: "8px", alignItems: "center", padding: "8px 14px calc(10px + env(safe-area-inset-bottom, 0px))", borderTop: "1px solid rgba(0,0,0,0.08)" }}>
+                    <input
+                      type="text"
+                      value={xhsCommentDraft}
+                      onChange={(e) => setXhsCommentDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          void handleAddXhsComment(activeNote);
+                        }
+                      }}
+                      placeholder="悄悄留一条评论…"
+                      style={{ flex: 1, minWidth: 0, height: "34px", borderRadius: "17px", border: "1px solid rgba(0,0,0,0.12)", padding: "0 12px", fontSize: "12px" }}
+                    />
+                    <button type="button" onClick={() => { void handleAddXhsComment(activeNote); }} disabled={!xhsCommentDraft.trim()} aria-label="发送评论" style={{ width: "34px", height: "34px", borderRadius: "50%", border: "none", background: xhsCommentDraft.trim() ? "#ff2442" : "rgba(255,36,66,0.3)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", cursor: xhsCommentDraft.trim() ? "pointer" : "default" }}>
+                      <Send size={14} />
+                    </button>
                   </div>
                 </section>
               </div>
@@ -1213,21 +1422,43 @@ export function CheckPhoneXiaohongshuPage({ character, onBack }: CheckPhoneXiaoh
 
             {/* 底部固定互动栏 */}
             <div className="cp-xhs-detail-bottom-bar">
-              <div className="cp-xhs-input-box">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
-                说点什么...
+              <div className="cp-xhs-input-box" style={{ gap: "6px" }}>
+                <input
+                  type="text"
+                  value={xhsCommentDraft}
+                  onChange={(e) => setXhsCommentDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void handleAddXhsComment(activeNote);
+                    }
+                  }}
+                  placeholder="说点什么…"
+                  aria-label="评论小红书笔记"
+                  style={{ flex: 1, minWidth: 0, border: "none", outline: "none", background: "transparent", fontSize: "12px", color: "#222" }}
+                />
+                {xhsCommentDraft.trim() ? (
+                  <button
+                    type="button"
+                    onClick={() => { void handleAddXhsComment(activeNote); }}
+                    aria-label="发送评论"
+                    style={{ border: "none", background: "#ff2442", color: "#fff", borderRadius: "999px", padding: "3px 9px", fontSize: "11px", cursor: "pointer" }}
+                  >
+                    发送
+                  </button>
+                ) : null}
               </div>
               <div className="cp-xhs-action-icons">
-                <button className={`cp-xhs-action-btn ${activeNote.liked ? "is-liked" : ""}`}>
+                <button type="button" className={`cp-xhs-action-btn ${activeNote.liked ? "is-liked" : ""}`} onClick={() => { void handleToggleXhsNoteFlag(activeNote, "like"); }}>
                   <Heart size={22} strokeWidth={2} fill={activeNote.liked ? "currentColor" : "none"} />
                   <span>{formatCount(activeNoteEngagementCounts?.likeCount ?? activeNote.likeCount)}</span>
                 </button>
-                <button className={`cp-xhs-action-btn ${activeNote.saved ? "is-saved" : ""}`}>
+                <button type="button" className={`cp-xhs-action-btn ${activeNote.saved ? "is-saved" : ""}`} onClick={() => { void handleToggleXhsNoteFlag(activeNote, "save"); }}>
                   {/* 收藏图标 (Star) */}
                   <svg width="22" height="22" viewBox="0 0 24 24" fill={activeNote.saved ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
                   <span>{formatCount(activeNoteEngagementCounts?.saveCount ?? activeNote.saveCount)}</span>
                 </button>
-                <button className="cp-xhs-action-btn">
+                <button type="button" className="cp-xhs-action-btn" onClick={() => { void handleAddXhsComment(activeNote); }}>
                   <MessageCircleMore size={22} strokeWidth={2} />
                   <span>{formatCount(activeNoteEngagementCounts?.commentCount ?? activeNote.commentCount)}</span>
                 </button>
@@ -1284,20 +1515,54 @@ export function CheckPhoneXiaohongshuPage({ character, onBack }: CheckPhoneXiaoh
             </div>
 
             <div className="cp-xhs-thread-composer">
-              <div className="cp-xhs-thread-quick-replies" aria-hidden="true">
-                {["hello", "谢谢宝", "嗯", "在干嘛", "喜欢"].map((item) => <span key={item}>{item}</span>)}
+              <div className="cp-xhs-thread-quick-replies">
+                {["hello", "谢谢宝", "嗯", "在干嘛", "喜欢"].map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => { void handleSendXhsThreadReply(activeThread, item); }}
+                    style={{ border: "none", background: "transparent", padding: 0, cursor: "pointer" }}
+                  >
+                    <span>{item}</span>
+                  </button>
+                ))}
               </div>
               <div className="cp-xhs-thread-inputbar">
                 <button type="button" aria-label="Voice"><Mic size={24} strokeWidth={2.4} /></button>
-                <div className="cp-xhs-thread-input-placeholder">发消息...</div>
-                <button type="button" aria-label="Emoji"><Smile size={24} strokeWidth={2.4} /></button>
-                <button type="button" aria-label="More"><CirclePlus size={25} strokeWidth={2.4} /></button>
+                <input
+                  type="text"
+                  value={xhsThreadDraft}
+                  onChange={(e) => setXhsThreadDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void handleSendXhsThreadReply(activeThread);
+                    }
+                  }}
+                  placeholder={`替 ${character.name || "角色"} 发消息…`}
+                  aria-label="小红书私信替回复"
+                  style={{ flex: 1, minWidth: 0, border: "none", outline: "none", background: "transparent", fontSize: "13px", color: "#222" }}
+                />
+                <button
+                  type="button"
+                  onClick={() => { void handleSendXhsThreadReply(activeThread); }}
+                  disabled={!xhsThreadDraft.trim()}
+                  aria-label="发送替回复"
+                  style={{ color: xhsThreadDraft.trim() ? "#ff2442" : undefined }}
+                >
+                  <Send size={20} strokeWidth={2.2} />
+                </button>
               </div>
             </div>
           </div>
         )}
       </div>
 
+      {xhsNotice && (
+        <div style={{ position: "absolute", left: "50%", bottom: "74px", transform: "translateX(-50%)", zIndex: 90, background: "rgba(17,24,39,0.86)", color: "#fff", padding: "6px 14px", borderRadius: "999px", fontSize: "12px", whiteSpace: "nowrap", pointerEvents: "none" }}>
+          {xhsNotice}
+        </div>
+      )}
       {confirmClearOpen && (
         <ConfirmDialog
           title="清空小红书内容？"

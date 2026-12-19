@@ -30,11 +30,18 @@ import {
     formatMuteDurationLabel,
     formatMuteRemainingLabel,
     getGroupMemberDisplayName,
+    getGroupMemberPreferredName,
     getGroupMuteRemainingMs,
+    getGroupNickname,
     getGroupOwnerKey,
     getGroupRole,
+    getGroupTitle,
     pruneExpiredGroupMutes,
+    resolveGroupCoupDuel,
+    setGroupMemberProfile,
     type GroupAdminAction,
+    type GroupCoupGame,
+    type GroupCoupRpsChoice,
 } from "@/lib/group-admin";
 import { clearChatOfflineTurns } from "@/lib/chat-offline-storage";
 import { removeChatSessionCompletely } from "@/lib/chat-session-remove";
@@ -51,6 +58,7 @@ import { getSchemes, saveScheme, deleteScheme, type CSSScheme } from "@/lib/css-
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { KeyboardAutoSendDebounceItem } from "@/components/chat/keyboard-auto-send-debounce-item";
 import { SessionChatSoundsSection } from "@/components/chat/session-chat-sounds";
+import { GroupUsurpModal } from "@/components/chat/group-usurp-modal";
 import { loadVoiceTapToText, saveVoiceTapToText, VOICE_TAP_TO_TEXT_CHANGED_EVENT } from "@/lib/chat-voice-prefs";
 import { ChevronRight, Image as ImageIcon, Video, Mic, UserMinus, UserPlus, Users, Pin, Ban, MessageSquare, Search, AlertCircle, Code, Laptop, Trash2, Smile, Sparkles, X, Play, Upload, Download, Save, FolderOpen, Camera, RefreshCw, type LucideIcon } from "lucide-react";
 import { BINDING_ACCENTS, CONTENT_APP_ACCENTS } from "@/lib/ui-accent-colors";
@@ -689,6 +697,13 @@ export function ChatSettingsPanel({
     const [mutePickerKey, setMutePickerKey] = useState<string | null>(null);
     const [showInvitePicker, setShowInvitePicker] = useState(false);
     const [allowAdminOnUser, setAllowAdminOnUser] = useState(session.allowAdminActionsOnUser === true);
+    const [editingProfileKey, setEditingProfileKey] = useState<string | null>(null);
+    const [profileNickDraft, setProfileNickDraft] = useState("");
+    const [profileTitleDraft, setProfileTitleDraft] = useState("");
+    const [groupCoupEnabled, setGroupCoupEnabled] = useState(session.groupCoupEnabled === true);
+    const [groupCoupWinTitle, setGroupCoupWinTitle] = useState(session.groupCoupWinTitle || "新任掌权者");
+    const [groupCoupLoseTitle, setGroupCoupLoseTitle] = useState(session.groupCoupLoseTitle || "手下败将");
+    const [coupDuelTargetKey, setCoupDuelTargetKey] = useState<string | null>(null);
     if (session.isGroup) pruneExpiredGroupMutes(session);
     const userName = userIdentity?.name || "用户";
     const ownerKey = session.isGroup ? getGroupOwnerKey(session) : "";
@@ -696,23 +711,36 @@ export function ChatSettingsPanel({
         const role = getGroupRole(session, key);
         return role === "owner" ? "群主" : role === "admin" ? "管理员" : "";
     };
-    type MemberEntry = { key: string; name: string; avatar?: string; muteMs: number };
+    type MemberEntry = { key: string; name: string; rawName: string; title: string; avatar?: string; muteMs: number };
     const memberEntries: MemberEntry[] = session.isGroup
         ? [
             ...(session.isSpectator ? [] : [{
                 key: GROUP_SELF_KEY,
-                name: `${userName}（我）`,
+                name: getGroupNickname(session, GROUP_SELF_KEY) ? `${getGroupNickname(session, GROUP_SELF_KEY)}（我）` : `${userName}（我）`,
+                rawName: getGroupNickname(session, GROUP_SELF_KEY) ? `原名：${userName}` : "",
+                title: getGroupTitle(session, GROUP_SELF_KEY),
                 avatar: effectiveUserAvatar || undefined,
                 muteMs: getGroupMuteRemainingMs(session, GROUP_SELF_KEY),
             }]),
             ...groupChars.map(c => ({
                 key: c!.id,
-                name: c!.name,
+                name: getGroupNickname(session, c!.id) || c!.name,
+                rawName: getGroupNickname(session, c!.id) ? `原名：${c!.name}` : "",
+                title: getGroupTitle(session, c!.id),
                 avatar: c!.avatar || undefined,
                 muteMs: getGroupMuteRemainingMs(session, c!.id),
             })),
         ]
         : [];
+    const canChallengeForCoup = (targetKey: string): boolean => {
+        if (!session.isGroup || session.isSpectator || !groupCoupEnabled) return false;
+        if (targetKey === GROUP_SELF_KEY) return false;
+        const myRole = getGroupRole(session, GROUP_SELF_KEY);
+        const targetRole = getGroupRole(session, targetKey);
+        if (targetRole === "owner") return myRole !== "owner";
+        if (targetRole === "admin") return myRole === "member";
+        return false;
+    };
     const memberActionsFor = (key: string): { action: GroupAdminAction; label: string; danger?: boolean }[] => {
         if (!session.isGroup || session.isSpectator) return [];
         const items: { action: GroupAdminAction; label: string; danger?: boolean }[] = [];
@@ -1196,26 +1224,33 @@ export function ChatSettingsPanel({
                         </div>
                         {memberEntries.map(entry => {
                             const badge = roleLabel(entry.key);
-                            const actionable = memberActionsFor(entry.key).length > 0;
                             return (
                                 <button
                                     key={entry.key}
                                     className="menu-item"
-                                    style={{ paddingLeft: 72, ...(actionable ? {} : { cursor: "default" }) }}
-                                    onClick={() => { if (actionable) setMemberActionKey(entry.key); }}
+                                    style={{ paddingLeft: 72 }}
+                                    onClick={() => setMemberActionKey(entry.key)}
                                 >
                                     <div className="w-[24px] h-[24px] rounded-full overflow-hidden bg-[var(--c-input)] shrink-0 flex items-center justify-center">
                                         {entry.avatar ? <img src={entry.avatar} className="w-full h-full object-cover" alt="" /> : <ChatFallbackAvatar />}
                                     </div>
                                     <div className="menu-label-group">
-                                        <span className="menu-label">{entry.name}</span>
+                                        <div className="flex items-center gap-1.5 min-w-0">
+                                            <span className="menu-label truncate">{entry.name}</span>
+                                            {entry.title && (
+                                                <span className="ui-badge shrink-0" style={{ fontSize: 10 }}>{entry.title}</span>
+                                            )}
+                                        </div>
+                                        {entry.rawName && (
+                                            <span className="menu-desc">{entry.rawName}</span>
+                                        )}
                                         {entry.muteMs > 0 && (
                                             <span className="menu-desc">禁言中 · 剩余{formatMuteRemainingLabel(entry.muteMs)}</span>
                                         )}
                                     </div>
                                     <div className="menu-right">
                                         {badge && <span className="menu-desc mr-1">{badge}</span>}
-                                        {actionable && <ChevronRight size={14} />}
+                                        <ChevronRight size={14} />
                                     </div>
                                 </button>
                             );
@@ -1228,19 +1263,62 @@ export function ChatSettingsPanel({
                             </button>
                         )}
                         {!session.isSpectator && (
-                            <div className="menu-item">
-                                <ChatInfoIcon icon={AlertCircle} color={BINDING_ACCENTS.memory} />
-                                <div className="menu-label-group">
-                                    <span className="menu-label">允许角色对我使用管理操作</span>
-                                    <span className="menu-desc">开启后群主/管理员角色可以禁言你（不能踢你）</span>
+                            <>
+                                <div className="menu-item">
+                                    <ChatInfoIcon icon={AlertCircle} color={BINDING_ACCENTS.memory} />
+                                    <div className="menu-label-group">
+                                        <span className="menu-label">允许角色对我使用管理操作</span>
+                                        <span className="menu-desc">开启后群主/管理员角色可以禁言你（不能踢你）</span>
+                                    </div>
+                                    <div className="menu-right">
+                                        <Toggle
+                                            checked={allowAdminOnUser}
+                                            onChange={c => { setAllowAdminOnUser(c); updateSession({ allowAdminActionsOnUser: c }); }}
+                                        />
+                                    </div>
                                 </div>
-                                <div className="menu-right">
-                                    <Toggle
-                                        checked={allowAdminOnUser}
-                                        onChange={c => { setAllowAdminOnUser(c); updateSession({ allowAdminActionsOnUser: c }); }}
-                                    />
+                                <div className="menu-item">
+                                    <ChatInfoIcon icon={Sparkles} color={BINDING_ACCENTS.preset} />
+                                    <div className="menu-label-group">
+                                        <span className="menu-label">谋权篡位小玩法</span>
+                                        <span className="menu-desc">开启后可点击群主/管理员发起骰子或石头剪刀布篡位对决</span>
+                                    </div>
+                                    <div className="menu-right">
+                                        <Toggle
+                                            checked={groupCoupEnabled}
+                                            onChange={c => { setGroupCoupEnabled(c); updateSession({ groupCoupEnabled: c }); }}
+                                        />
+                                    </div>
                                 </div>
-                            </div>
+                                {groupCoupEnabled && (
+                                    <div className="px-4 pb-3 flex flex-col gap-2">
+                                        <div className="flex items-center gap-2">
+                                            <span className="menu-desc shrink-0 w-16">胜者头衔</span>
+                                            <Input
+                                                value={groupCoupWinTitle}
+                                                placeholder="新任掌权者"
+                                                onChange={e => {
+                                                    const val = e.target.value;
+                                                    setGroupCoupWinTitle(val);
+                                                    updateSession({ groupCoupWinTitle: val });
+                                                }}
+                                            />
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <span className="menu-desc shrink-0 w-16">败者头衔</span>
+                                            <Input
+                                                value={groupCoupLoseTitle}
+                                                placeholder="手下败将"
+                                                onChange={e => {
+                                                    const val = e.target.value;
+                                                    setGroupCoupLoseTitle(val);
+                                                    updateSession({ groupCoupLoseTitle: val });
+                                                }}
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                            </>
                         )}
                         {!session.isSpectator && ownerKey !== GROUP_SELF_KEY && (
                             <button className="menu-item" onClick={reclaimOwnership}>
@@ -1716,10 +1794,32 @@ export function ChatSettingsPanel({
                 <div className="modal-overlay" onClick={() => setMemberActionKey(null)}>
                     <div className="modal-dialog" onClick={e => e.stopPropagation()}>
                         <span className="modal-header-title">
-                            {getGroupMemberDisplayName(memberActionKey, userName)}
+                            {getGroupMemberPreferredName(session, memberActionKey, userName)}
                             {roleLabel(memberActionKey) ? `（${roleLabel(memberActionKey)}）` : ""}
                         </span>
                         <div className="flex flex-col gap-2 w-full">
+                            <button
+                                className="ui-btn ui-btn-ghost flex-1"
+                                onClick={() => {
+                                    setProfileNickDraft(getGroupNickname(session, memberActionKey));
+                                    setProfileTitleDraft(getGroupTitle(session, memberActionKey));
+                                    setEditingProfileKey(memberActionKey);
+                                    setMemberActionKey(null);
+                                }}
+                            >
+                                设置群昵称 / 头衔
+                            </button>
+                            {canChallengeForCoup(memberActionKey) && (
+                                <button
+                                    className="ui-btn ui-btn-danger flex-1"
+                                    onClick={() => {
+                                        setCoupDuelTargetKey(memberActionKey);
+                                        setMemberActionKey(null);
+                                    }}
+                                >
+                                    ⚔️ 发起谋权篡位
+                                </button>
+                            )}
                             {memberActionsFor(memberActionKey).map(item => (
                                 <button
                                     key={item.action}
@@ -1740,6 +1840,82 @@ export function ChatSettingsPanel({
                         <button className="ui-btn ui-btn-ghost w-full" onClick={() => setMemberActionKey(null)}>取消</button>
                     </div>
                 </div>
+            )}
+
+            {/* Modal: Edit Group Nickname & Title */}
+            {editingProfileKey && (
+                <div className="modal-overlay" onClick={() => setEditingProfileKey(null)}>
+                    <div className="modal-dialog" onClick={e => e.stopPropagation()}>
+                        <span className="modal-header-title">
+                            设置群昵称 / 头衔（{getGroupMemberDisplayName(editingProfileKey, userName)}）
+                        </span>
+                        <div className="flex flex-col gap-2 w-full">
+                            <label className="menu-desc ml-1">群昵称（留空恢复原名）</label>
+                            <Input
+                                value={profileNickDraft}
+                                placeholder={getGroupMemberDisplayName(editingProfileKey, userName)}
+                                onChange={e => setProfileNickDraft(e.target.value)}
+                            />
+                            <label className="menu-desc ml-1">群头衔（如「锦鲤」「摸鱼大王」，留空清除）</label>
+                            <Input
+                                value={profileTitleDraft}
+                                placeholder="输入自定义头衔"
+                                onChange={e => setProfileTitleDraft(e.target.value)}
+                            />
+                        </div>
+                        <div className="flex gap-2 w-full">
+                            <button className="ui-btn ui-btn-ghost flex-1" onClick={() => setEditingProfileKey(null)}>取消</button>
+                            <button
+                                className="ui-btn ui-btn-success flex-1"
+                                onClick={() => {
+                                    setGroupMemberProfile(session, editingProfileKey, {
+                                        nickname: profileNickDraft,
+                                        title: profileTitleDraft,
+                                    });
+                                    setEditingProfileKey(null);
+                                    setRosterVersion(v => v + 1);
+                                }}
+                            >
+                                保存
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Modal: Group Coup Duel */}
+            {coupDuelTargetKey && (
+                <GroupUsurpModal
+                    mode="challenge"
+                    challengerName={getGroupMemberPreferredName(session, GROUP_SELF_KEY, userName)}
+                    defenderName={getGroupMemberPreferredName(session, coupDuelTargetKey, userName)}
+                    winTitle={groupCoupWinTitle.trim() || "新任掌权者"}
+                    loseTitle={groupCoupLoseTitle.trim() || "手下败将"}
+                    onResolve={(game: GroupCoupGame, rpsChoice?: GroupCoupRpsChoice) => {
+                        const res = resolveGroupCoupDuel(session, GROUP_SELF_KEY, coupDuelTargetKey, game, userName, rpsChoice);
+                        pushChatMessage({
+                            sessionId: session.id,
+                            role: "system",
+                            content: res.noticeText,
+                            mediaData: {
+                                groupCoupEvent: {
+                                    challengerKey: GROUP_SELF_KEY,
+                                    defenderKey: coupDuelTargetKey,
+                                    game,
+                                    challengerDetail: res.challengerDetail,
+                                    defenderDetail: res.defenderDetail,
+                                    won: res.won,
+                                    swappedRole: res.swappedRole,
+                                    winTitle: res.winTitle,
+                                    loseTitle: res.loseTitle,
+                                },
+                            },
+                        });
+                        setRosterVersion(v => v + 1);
+                        return res;
+                    }}
+                    onClose={() => setCoupDuelTargetKey(null)}
+                />
             )}
 
             {/* Modal: Mute duration picker */}

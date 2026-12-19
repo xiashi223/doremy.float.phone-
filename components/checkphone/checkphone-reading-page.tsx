@@ -2,18 +2,28 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useCheckPhoneRefresh } from "@/lib/checkphone-refresh-tracker";
-import { BookOpenText, ChevronLeft, Highlighter, LibraryBig, NotebookText, RefreshCw, Trash2 } from "lucide-react";
+import { BookOpenText, BookmarkPlus, ChevronLeft, Highlighter, LibraryBig, NotebookText, RefreshCw, Send, Trash2 } from "lucide-react";
 import { CheckPhoneBilingualText } from "@/components/checkphone/checkphone-bilingual-text";
 import { CheckPhoneDebugErrorCard } from "@/components/checkphone/checkphone-debug-error-card";
 import { ConfirmDialog } from "@/components/ui";
 import type { Character } from "@/lib/character-types";
 import type {
   CheckPhoneReadingBook,
+  CheckPhoneReadingBookStatus,
   CheckPhoneReadingPayload,
   CheckPhoneSnapshot,
 } from "@/lib/checkphone-config";
 import { generateCheckPhoneReading } from "@/lib/checkphone-engine";
-import { clearPhoneSnapshot, loadPhoneSnapshot, savePhoneSnapshot } from "@/lib/checkphone-storage";
+import {
+  CHECKPHONE_SNAPSHOT_UPDATED_EVENT,
+  clearPhoneSnapshot,
+  loadPhoneSnapshot,
+  recordCheckPhoneProjectionEntry,
+  savePhoneSnapshot,
+} from "@/lib/checkphone-storage";
+import { loadCheckPhoneSettings } from "@/lib/checkphone-settings";
+import { appendCheckPhoneActionLog } from "@/lib/checkphone-action-log";
+import { formatPromptTimestamp } from "@/lib/prompt-time";
 
 type CheckPhoneReadingPageProps = {
   character: Character;
@@ -95,6 +105,190 @@ export function CheckPhoneReadingPage({ character, onBack }: CheckPhoneReadingPa
   const [debugSanitizedOutput, setDebugSanitizedOutput] = useState<string | null>(null);
   const [debugParseError, setDebugParseError] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [bookmarkDraft, setBookmarkDraft] = useState("");
+  const [activeAnnotateKey, setActiveAnnotateKey] = useState<string | null>(null);
+  const [annotateDraft, setAnnotateDraft] = useState("");
+  const [readingNotice, setReadingNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onSnapshotUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ characterId?: string; appId?: string }>).detail;
+      if (detail?.characterId !== character.id || detail?.appId !== "reading") return;
+      void loadPhoneSnapshot<CheckPhoneReadingPayload>(character.id, "reading").then((cached) => {
+        setSnapshot(cached);
+      });
+    };
+    window.addEventListener(CHECKPHONE_SNAPSHOT_UPDATED_EVENT, onSnapshotUpdated);
+    return () => window.removeEventListener(CHECKPHONE_SNAPSHOT_UPDATED_EVENT, onSnapshotUpdated);
+  }, [character.id]);
+
+  const showReadingNotice = (msg: string) => {
+    setReadingNotice(msg);
+    window.setTimeout(() => setReadingNotice(null), 2400);
+  };
+
+  async function handleSaveBookmarkNote(book: CheckPhoneReadingBook) {
+    const text = bookmarkDraft.trim();
+    if (!text || !snapshot?.payload) return;
+    const nowIso = new Date().toISOString();
+    const prevBookmarkNote = book.userBookmarkNote || "";
+    const updateBook = (item: CheckPhoneReadingBook) =>
+      item.id === book.id ? { ...item, userBookmarkNote: text } : item;
+    const nextPayload: CheckPhoneReadingPayload = {
+      ...snapshot.payload,
+      currentBooks: snapshot.payload.currentBooks.map(updateBook),
+      libraryBooks: snapshot.payload.libraryBooks.map(updateBook),
+    };
+    const nextSnapshot: CheckPhoneSnapshot<CheckPhoneReadingPayload> = {
+      ...snapshot,
+      updatedAt: nowIso,
+      payload: nextPayload,
+    };
+    await savePhoneSnapshot(nextSnapshot, { skipProjectionEvent: true });
+    setSnapshot(nextSnapshot);
+    setBookmarkDraft("");
+
+    const cpSettings = loadCheckPhoneSettings();
+    let projectionEntryId: string | null = null;
+    if (cpSettings.substituteReplyRecordMemory) {
+      const formattedTime = formatPromptTimestamp(nowIso);
+      projectionEntryId = recordCheckPhoneProjectionEntry(
+        character.id,
+        "reading",
+        `${formattedTime ? `[书页便签 ${formattedTime}]` : "[书页便签]"} {{user}}在{{char}}书架的《${book.title}》里夹了书签留言：「${text.slice(0, 80)}」。`,
+        { timestamp: nowIso },
+      );
+    }
+    appendCheckPhoneActionLog({
+      kind: "substitute_reply",
+      characterId: character.id,
+      characterName: character.name || "未知角色",
+      appId: "reading",
+      title: `书架夹书签 · 《${book.title}》`,
+      detail: text.slice(0, 120),
+      createdAt: nowIso,
+      undoSubstitute: {
+        appId: "reading",
+        targetKind: "reading_book_bookmark",
+        targetId: book.id,
+        targetName: book.title,
+        messageId: "",
+        prevPreview: "",
+        prevTimeLabel: "",
+        sentText: text,
+        prevBookmarkNote,
+        projectionEntryId,
+      },
+    });
+    showReadingNotice("已夹进书签纸条（可在操作日志还原）");
+  }
+
+  async function handleCycleBookStatus(book: CheckPhoneReadingBook, nextStatus: CheckPhoneReadingBookStatus) {
+    if (!snapshot?.payload || book.status === nextStatus) return;
+    const nowIso = new Date().toISOString();
+    const prevStatus = book.status;
+    const updateBook = (item: CheckPhoneReadingBook) =>
+      item.id === book.id ? { ...item, status: nextStatus } : item;
+    const nextPayload: CheckPhoneReadingPayload = {
+      ...snapshot.payload,
+      currentBooks: snapshot.payload.currentBooks.map(updateBook),
+      libraryBooks: snapshot.payload.libraryBooks.map(updateBook),
+    };
+    const nextSnapshot: CheckPhoneSnapshot<CheckPhoneReadingPayload> = {
+      ...snapshot,
+      updatedAt: nowIso,
+      payload: nextPayload,
+    };
+    await savePhoneSnapshot(nextSnapshot, { skipProjectionEvent: true });
+    setSnapshot(nextSnapshot);
+    appendCheckPhoneActionLog({
+      kind: "substitute_reply",
+      characterId: character.id,
+      characterName: character.name || "未知角色",
+      appId: "reading",
+      title: `改动阅读状态 · 《${book.title}》`,
+      detail: `${prevStatus} → ${nextStatus}`,
+      createdAt: nowIso,
+      undoSubstitute: {
+        appId: "reading",
+        targetKind: "reading_book_status",
+        targetId: book.id,
+        targetName: book.title,
+        messageId: "",
+        prevPreview: "",
+        prevTimeLabel: "",
+        sentText: nextStatus,
+        prevStatus,
+      },
+    });
+    showReadingNotice(`状态已改为 ${nextStatus}（可一键还原）`);
+  }
+
+  async function handleAddReadingAnnotation(kind: "highlight" | "note", targetId: string, targetTitle: string) {
+    const text = annotateDraft.trim();
+    if (!text || !snapshot?.payload) return;
+    const nowIso = new Date().toISOString();
+    const annId = `cp_read_ann_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const nextPayload: CheckPhoneReadingPayload = kind === "highlight"
+      ? {
+          ...snapshot.payload,
+          highlights: snapshot.payload.highlights.map((h) =>
+            h.id === targetId
+              ? { ...h, userAnnotations: [...(h.userAnnotations ?? []), { id: annId, text, createdAt: nowIso, kind: "note" }] }
+              : h,
+          ),
+        }
+      : {
+          ...snapshot.payload,
+          notes: snapshot.payload.notes.map((n) =>
+            n.id === targetId
+              ? { ...n, userAnnotations: [...(n.userAnnotations ?? []), { id: annId, text, createdAt: nowIso, kind: "note" }] }
+              : n,
+          ),
+        };
+    const nextSnapshot: CheckPhoneSnapshot<CheckPhoneReadingPayload> = {
+      ...snapshot,
+      updatedAt: nowIso,
+      payload: nextPayload,
+    };
+    await savePhoneSnapshot(nextSnapshot, { skipProjectionEvent: true });
+    setSnapshot(nextSnapshot);
+    setAnnotateDraft("");
+    setActiveAnnotateKey(null);
+
+    const cpSettings = loadCheckPhoneSettings();
+    let projectionEntryId: string | null = null;
+    if (cpSettings.substituteReplyRecordMemory) {
+      const formattedTime = formatPromptTimestamp(nowIso);
+      projectionEntryId = recordCheckPhoneProjectionEntry(
+        character.id,
+        "reading",
+        `${formattedTime ? `[书页批注 ${formattedTime}]` : "[书页批注]"} {{user}}在{{char}}的阅读${kind === "highlight" ? "书摘" : "笔记"}「${targetTitle.slice(0, 24)}」旁留了批注：「${text.slice(0, 80)}」。`,
+        { timestamp: nowIso },
+      );
+    }
+    appendCheckPhoneActionLog({
+      kind: "substitute_reply",
+      characterId: character.id,
+      characterName: character.name || "未知角色",
+      appId: "reading",
+      title: `${kind === "highlight" ? "书摘" : "读书笔记"}批注 · ${targetTitle.slice(0, 18)}`,
+      detail: text.slice(0, 120),
+      createdAt: nowIso,
+      undoSubstitute: {
+        appId: "reading",
+        targetKind: kind === "highlight" ? "reading_highlight_annotation" : "reading_note_annotation",
+        targetId,
+        targetName: targetTitle.slice(0, 24),
+        messageId: annId,
+        prevPreview: "",
+        prevTimeLabel: "",
+        sentText: text,
+        projectionEntryId,
+      },
+    });
+    showReadingNotice("已留下书页批注（可在操作日志还原）");
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -252,6 +446,11 @@ export function CheckPhoneReadingPage({ character, onBack }: CheckPhoneReadingPa
           />
         ) : null}
 
+        {readingNotice && (
+          <div style={{ margin: "8px 16px 0", padding: "6px 12px", borderRadius: "10px", background: "rgba(87,83,78,0.12)", color: "#44403c", fontSize: "12px", textAlign: "center" }}>
+            {readingNotice}
+          </div>
+        )}
         {payload && (
           <>
             <div key={selectedTab} className="cp-reading-scroll">
@@ -289,6 +488,38 @@ export function CheckPhoneReadingPage({ character, onBack }: CheckPhoneReadingPa
                           <span><CheckPhoneBilingualText text={book?.title || "未知书籍"} tone="reading" /></span>
                           <em>{item.chapterLabel}</em>
                         </div>
+                        {(item.userAnnotations ?? []).length > 0 && (
+                          <div style={{ display: "flex", flexDirection: "column", gap: "4px", marginTop: "8px" }}>
+                            {(item.userAnnotations ?? []).map((ann) => (
+                              <div key={ann.id} style={{ padding: "5px 8px", borderRadius: "6px", background: "rgba(120,113,108,0.1)", fontSize: "11px", color: "#44403c" }}>
+                                <b>批注：</b>{ann.text}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <div style={{ marginTop: "8px" }}>
+                          {activeAnnotateKey === `h:${item.id}` ? (
+                            <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                              <input
+                                type="text"
+                                value={annotateDraft}
+                                onChange={(e) => setAnnotateDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                                    e.preventDefault();
+                                    void handleAddReadingAnnotation("highlight", item.id, book?.title || item.quote);
+                                  }
+                                }}
+                                placeholder="在旁边写句批注…"
+                                style={{ flex: 1, minWidth: 0, height: "28px", borderRadius: "14px", border: "1px solid rgba(120,113,108,0.3)", padding: "0 10px", fontSize: "11px", background: "#fff" }}
+                              />
+                              <button type="button" onClick={() => { void handleAddReadingAnnotation("highlight", item.id, book?.title || item.quote); }} disabled={!annotateDraft.trim()} style={{ border: "none", borderRadius: "999px", padding: "5px 10px", fontSize: "11px", background: "#57534e", color: "#fff", cursor: "pointer" }}>写入</button>
+                              <button type="button" onClick={() => { setActiveAnnotateKey(null); setAnnotateDraft(""); }} style={{ border: "none", background: "transparent", fontSize: "11px", color: "#78716c", cursor: "pointer" }}>取消</button>
+                            </div>
+                          ) : (
+                            <button type="button" onClick={() => { setActiveAnnotateKey(`h:${item.id}`); setAnnotateDraft(""); }} style={{ border: "1px dashed rgba(120,113,108,0.35)", background: "transparent", color: "#57534e", fontSize: "11px", padding: "3px 9px", borderRadius: "999px", cursor: "pointer" }}>+ 写批注</button>
+                          )}
+                        </div>
                       </article>
                     );
                   })}
@@ -317,6 +548,38 @@ export function CheckPhoneReadingPage({ character, onBack }: CheckPhoneReadingPa
                         <div className="cp-reading-meta-row">
                           <span><CheckPhoneBilingualText text={book?.title || "未知书籍"} tone="reading" /></span>
                           <em>{item.updatedLabel}</em>
+                        </div>
+                        {(item.userAnnotations ?? []).length > 0 && (
+                          <div style={{ display: "flex", flexDirection: "column", gap: "4px", marginTop: "8px" }}>
+                            {(item.userAnnotations ?? []).map((ann) => (
+                              <div key={ann.id} style={{ padding: "5px 8px", borderRadius: "6px", background: "rgba(120,113,108,0.1)", fontSize: "11px", color: "#44403c" }}>
+                                <b>批注：</b>{ann.text}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <div style={{ marginTop: "8px" }}>
+                          {activeAnnotateKey === `n:${item.id}` ? (
+                            <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                              <input
+                                type="text"
+                                value={annotateDraft}
+                                onChange={(e) => setAnnotateDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                                    e.preventDefault();
+                                    void handleAddReadingAnnotation("note", item.id, item.title);
+                                  }
+                                }}
+                                placeholder="在旁边写句批注…"
+                                style={{ flex: 1, minWidth: 0, height: "28px", borderRadius: "14px", border: "1px solid rgba(120,113,108,0.3)", padding: "0 10px", fontSize: "11px", background: "#fff" }}
+                              />
+                              <button type="button" onClick={() => { void handleAddReadingAnnotation("note", item.id, item.title); }} disabled={!annotateDraft.trim()} style={{ border: "none", borderRadius: "999px", padding: "5px 10px", fontSize: "11px", background: "#57534e", color: "#fff", cursor: "pointer" }}>写入</button>
+                              <button type="button" onClick={() => { setActiveAnnotateKey(null); setAnnotateDraft(""); }} style={{ border: "none", background: "transparent", fontSize: "11px", color: "#78716c", cursor: "pointer" }}>取消</button>
+                            </div>
+                          ) : (
+                            <button type="button" onClick={() => { setActiveAnnotateKey(`n:${item.id}`); setAnnotateDraft(""); }} style={{ border: "1px dashed rgba(120,113,108,0.35)", background: "transparent", color: "#57534e", fontSize: "11px", padding: "3px 9px", borderRadius: "999px", cursor: "pointer" }}>+ 写批注</button>
+                          )}
                         </div>
                       </article>
                     );
@@ -384,6 +647,64 @@ export function CheckPhoneReadingPage({ character, onBack }: CheckPhoneReadingPa
                 {activeBook.tags.map((tag) => <em key={tag}>#{tag}</em>)}
               </div>
               <p className="cp-reading-detail-body"><CheckPhoneBilingualText text={activeBook.summary} tone="reading" /></p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", margin: "10px 0" }}>
+                {(["reading", "finished", "wishlist", "paused"] as CheckPhoneReadingBookStatus[]).map((st) => {
+                  const labelMap: Record<CheckPhoneReadingBookStatus, string> = {
+                    reading: "在读",
+                    finished: "读完",
+                    wishlist: "想读",
+                    paused: "搁置",
+                  };
+                  const isActive = activeBook.status === st;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => { void handleCycleBookStatus(activeBook, st); }}
+                      style={{
+                        padding: "4px 10px",
+                        borderRadius: "999px",
+                        fontSize: "11px",
+                        border: isActive ? "1px solid #44403c" : "1px solid rgba(120,113,108,0.3)",
+                        background: isActive ? "#44403c" : "transparent",
+                        color: isActive ? "#fff" : "#57534e",
+                        cursor: "pointer",
+                      }}
+                    >
+                      {labelMap[st]}
+                    </button>
+                  );
+                })}
+              </div>
+              {activeBook.userBookmarkNote && (
+                <div style={{ padding: "8px 10px", borderRadius: "8px", background: "rgba(217,119,6,0.12)", borderLeft: "3px solid #d97706", fontSize: "12px", color: "#78350f", marginBottom: "10px" }}>
+                  <b>书签纸条：</b>{activeBook.userBookmarkNote}
+                </div>
+              )}
+              <div style={{ display: "flex", gap: "6px", alignItems: "center", marginBottom: "12px" }}>
+                <input
+                  type="text"
+                  value={bookmarkDraft}
+                  onChange={(e) => setBookmarkDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void handleSaveBookmarkNote(activeBook);
+                    }
+                  }}
+                  placeholder="在这本书里夹一张书签留言…"
+                  style={{ flex: 1, minWidth: 0, height: "32px", borderRadius: "16px", border: "1px solid rgba(120,113,108,0.3)", padding: "0 12px", fontSize: "12px", background: "#fff" }}
+                />
+                <button
+                  type="button"
+                  onClick={() => { void handleSaveBookmarkNote(activeBook); }}
+                  disabled={!bookmarkDraft.trim()}
+                  aria-label="夹书签"
+                  style={{ display: "inline-flex", alignItems: "center", gap: "4px", border: "none", borderRadius: "999px", padding: "6px 12px", fontSize: "12px", background: bookmarkDraft.trim() ? "#57534e" : "rgba(120,113,108,0.3)", color: "#fff", cursor: bookmarkDraft.trim() ? "pointer" : "default" }}
+                >
+                  <BookmarkPlus size={13} /><Send size={12} />
+                </button>
+              </div>
               {(activeBookHighlights.length > 0 || activeBookNotes.length > 0) && (
                 <div className="cp-reading-related cp-reading-book-modal-related">
                   {activeBookHighlights.length > 0 && (

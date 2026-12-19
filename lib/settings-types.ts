@@ -473,6 +473,19 @@ export type McpServerConfig = {
 // --- Internal Capabilities ---
 export type InternalCapabilityMode = "off" | "confirm" | "auto";
 
+export type InternalCapabilityHandlerConfig = {
+    endpoint?: string;
+    method?: "GET" | "POST";
+    headers?: Record<string, string>;
+    bodyTemplate?: string;
+    fixedParams?: Record<string, string>;
+    directFetch?: boolean;
+    parameterSchema?: string;
+    steps?: CompositeToolStep[];
+    outputTemplate?: string;
+    script?: string;
+};
+
 export type InternalCapabilityConfig = {
     id: string;
     name: string;
@@ -481,6 +494,13 @@ export type InternalCapabilityConfig = {
     descriptionCustomized?: boolean;
     enabled: boolean;
     mode: InternalCapabilityMode;
+    /** builtin=系统内置；ai=角色通过「工具箱管理」创建的同级独立大工具卡片 */
+    createdBy?: "builtin" | "ai";
+    /** 可选角色授权白名单：未设置或为空表示全部角色可用；非空仅限勾选的角色调用 */
+    allowedCharacterIds?: string[];
+    /** AI 自建独立能力卡片的执行形态 */
+    handlerKind?: "rest" | "composite" | "script";
+    handlerConfig?: InternalCapabilityHandlerConfig;
     createdAt: number;
     updatedAt: number;
 };
