@@ -7406,20 +7406,20 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                             )}
                             {/* Inner monologue card (sticky note / journal style) */}
                             {hasFoldedPanel && expandedMonologueId === msg.id && renderMsg.innerMonologue && (
-                                <div className={`chat-thought-card${msg.role === "user" ? " is-user-thought" : ""}`}>
+                                <div className={`chat-thought-card${msg.role === "user" ? ` is-user-thought${msg.mediaData?.thoughtSecret ? " is-secret" : ""}` : ""}`}>
                                     {/* Decorative washi tape */}
                                     <div className="chat-thought-tape-left" />
                                     <div className="chat-thought-tape-right" />
                                     {/* Title */}
                                     <div className="chat-thought-title" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                                        <span>💭 {msg.role === "user" ? "我的潜台词" : "内心独白"}</span>
+                                        <span>{msg.role === "user" ? "我的潜台词" : "💭 内心独白"}</span>
                                         {msg.role === "user" && (
                                             <button
                                                 type="button"
+                                                className="chat-thought-subtext-btn"
                                                 onClick={(e) => { e.stopPropagation(); handleOpenUserSubtextModal(msg); }}
-                                                style={{ border: "none", background: "rgba(201,169,110,0.16)", color: "#8b6d3b", borderRadius: 999, padding: "1px 8px", fontSize: 10, cursor: "pointer" }}
                                             >
-                                                {msg.mediaData?.thoughtSecret ? "🔒 仅自己可见 · 编辑" : "💞 TA可感知 · 编辑"}
+                                                {msg.mediaData?.thoughtSecret ? "仅自己可见 · 编辑" : "TA可感知 · 编辑"}
                                             </button>
                                         )}
                                     </div>

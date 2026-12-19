@@ -2735,11 +2735,43 @@
 .chat-thought-card.is-user-thought {
   margin-left: auto;
   margin-right: 52px;
-  background: linear-gradient(135deg, #fef9ef 0%, #fdf3e0 50%, #fef6e8 100%);
-  box-shadow: 0 2px 8px rgba(0,0,0,0.06);
-  border: 1px solid rgba(222,184,135,0.3);
-  padding: 14px 14px 10px;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.05);
+  border: 1px solid rgba(17,17,17,0.16);
+  padding: 12px 14px 10px;
   animation: thoughtCardIn 0.3s ease-out;
+}
+.chat-thought-card.is-user-thought.is-secret {
+  border-style: dashed;
+  background: #f5f5f5;
+}
+.chat-thought-card.is-user-thought .chat-thought-tape-left,
+.chat-thought-card.is-user-thought .chat-thought-tape-right {
+  display: none;
+}
+.chat-thought-card.is-user-thought .chat-thought-title {
+  color: #18181b;
+}
+.chat-thought-card.is-user-thought .chat-thought-subtext-btn {
+  border: 1px solid rgba(17,17,17,0.16);
+  background: rgba(17,17,17,0.05);
+  color: #18181b;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 10px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.chat-thought-card.is-user-thought.is-secret .chat-thought-subtext-btn {
+  background: #18181b;
+  border-color: #18181b;
+  color: #ffffff;
+}
+.chat-thought-card.is-user-thought .chat-thought-body {
+  color: #18181b;
+}
+.chat-thought-card.is-user-thought .chat-thought-sig {
+  color: rgba(17,17,17,0.52);
 }
 .chat-thought-tape-left {
   position: absolute;
