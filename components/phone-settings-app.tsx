@@ -32,6 +32,7 @@ import { DeviceCompatibilitySettings } from "./settings/device-compatibility-set
 import { WidgetSettings } from "./widget/widget-settings";
 import { BackgroundEnhancementSettings } from "./settings/background-enhancement-settings";
 import { DualPetSettingsPanel } from "./dual-pet/dual-pet-settings";
+import { AutonomousWakeSettings } from "./settings/autonomous-wake-settings";
 import { fetchIsAdmin } from "@/lib/moderation-client";
 import { PageShell } from "./ui/page-shell";
 import { CardGrid, FeaturedCard, type CardItem, type FeaturedCardItem } from "./ui/card-grid";
@@ -77,6 +78,7 @@ type SubPage =
     | "diagnostics"
     | "background"
     | "dualPet"
+    | "autonomousWake"
     | "compatibility"
     | "about";
 
@@ -99,6 +101,7 @@ const SETTINGS_MENU = [
     { id: "screenshot", icon: Camera, label: "截屏", desc: "让角色看一眼你现在的屏幕", iconColor: BINDING_ACCENTS.voice , glass: "" },
     { id: "widget", icon: LayoutTemplate, label: "桌面小组件", desc: "角色留在桌面上的话", iconColor: BINDING_ACCENTS.memory , glass: "" },
     { id: "dualPet", icon: Activity, label: "双人桌宠", desc: "双人互动、持续牵手与心情", iconColor: BINDING_ACCENTS.memory, glass: "" },
+    { id: "autonomousWake", icon: Clock, label: "自主唤醒桥", desc: "定时唤醒、MCP/工具箱/美化与真实手机留言", iconColor: BINDING_ACCENTS.voice, glass: "" },
     { id: "agentComputer", icon: Laptop, label: "角色电脑", desc: "云端小电脑（自部署）", iconColor: BINDING_ACCENTS.memory , glass: "agent-computer" },
     { id: "identity", icon: UserCircle, label: "用户身份", desc: "个人信息", iconColor: BINDING_ACCENTS.identity , glass: "identity" },
     { id: "background", icon: BatteryCharging, label: "后台运行增强", desc: "原生任务提醒、自启动权限与后台诊断", iconColor: BINDING_ACCENTS.memory , glass: "" },
@@ -366,6 +369,8 @@ export function PhoneSettingsApp({ onClose, onNotice }: SettingsPageProps) {
                 return <WidgetSettings onNotice={onNotice} />;
             case "dualPet":
                 return <DualPetSettingsPanel />;
+            case "autonomousWake":
+                return <AutonomousWakeSettings onNotice={onNotice} />;
             case "background":
                 return <BackgroundEnhancementSettings onNotice={onNotice} />;
             case "diagnostics":
@@ -541,7 +546,7 @@ export function PhoneSettingsApp({ onClose, onNotice }: SettingsPageProps) {
                             </div>
                             <div className="mt-[10px]">
                                 <CardGrid
-                                    items={SETTINGS_MENU.filter(item => ["weixin", "toolbox", "callOverlay", "perception", "deviceAction", "systemCalendar", "screenshot", "widget", "dualPet"].includes(item.id)).map(makeCardItem)}
+                                    items={SETTINGS_MENU.filter(item => ["weixin", "toolbox", "autonomousWake", "callOverlay", "perception", "deviceAction", "systemCalendar", "screenshot", "widget", "dualPet"].includes(item.id)).map(makeCardItem)}
                                 />
                             </div>
                             <div className="mt-[10px]">

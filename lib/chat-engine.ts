@@ -2545,6 +2545,7 @@ async function generateNativeChatCompletion(
                     : undefined;
                 realResults = await executeToolCalls(textCalls, {
                     appId: options?.appId ?? "chat",
+                    appTags: requestAppTags,
                     sessionId: session.id,
                     characterId: character.id,
                     sourceEngine: "chat",
@@ -3045,6 +3046,7 @@ async function generateChatCompletionCore(
                 const onlyToolCall = toolCalls.length === 1 ? toolCalls[0] : undefined;
                 results = await executeToolCalls(toolCalls, {
                     appId: options?.appId ?? "chat",
+                    appTags: requestAppTags,
                     sessionId: session.id,
                     characterId: character.id,
                     sourceEngine: "chat",
