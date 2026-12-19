@@ -197,6 +197,19 @@ export function normalizeDesktopIconLayout(raw: unknown, folderIds?: Set<string>
   return normalized;
 }
 
+export function loadDesktopIconLayout(widgets: WidgetInstance[] = []): DesktopIconLayout {
+  const raw = kvGet(ICON_LAYOUT_STORAGE_KEY);
+  if (raw == null) {
+    return createDefaultDesktopIconLayout(widgets);
+  }
+  try {
+    const folderIds = new Set(Object.keys(loadDesktopFolders()));
+    return normalizeDesktopIconLayout(JSON.parse(raw), folderIds);
+  } catch {
+    return createDefaultDesktopIconLayout(widgets);
+  }
+}
+
 export function writeDesktopIconLayout(layout: DesktopIconLayout, folderIds?: Set<string>): DesktopIconLayout {
   const normalized = normalizeDesktopIconLayout(layout, folderIds);
   kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(normalized));
