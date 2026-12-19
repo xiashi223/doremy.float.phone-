@@ -6724,13 +6724,19 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                             setAwaySummary(getAwayAssistantPublicSummary(character.id));
                             void triggerAIResponse();
                         }}
-                    >叫醒 / 本人回复</button>
+                    >
+                        {awaySummary.awayStatus.kind === "sleep"
+                            ? "叫醒 TA"
+                            : (awaySummary.awayStatus.away || awaySummary.characterModeOverride === "assistant")
+                                ? "让本人补看"
+                                : "补看留言"}
+                    </button>
                 </div>
             )}
             {sleepNotice && !awaySummary?.enabled && !session.isGroup && (
-                <div className="chat-room-main-pane" style={{ display: "flex", alignItems: "center", gap: 8, margin: "0 12px 8px", padding: "8px 12px", borderRadius: 12, background: "rgba(118, 83, 77, 0.10)", border: "1px solid rgba(118, 83, 77, 0.18)", fontSize: 12, color: "var(--c-text, #493c34)" }}>
-                    <span style={{ flex: 1, minWidth: 0 }}>🌙 {character?.name || "TA"} 正在睡觉，已收到你 {sleepNotice.pending} 条消息。再发 {Math.max(0, sleepNotice.threshold - sleepNotice.pending)} 条左右会随机吵醒，也可以直接叫醒 TA。</span>
-                    <button type="button" style={{ flexShrink: 0, border: 0, borderRadius: 999, padding: "6px 10px", background: "var(--c-icon, #76534d)", color: "#fff", fontSize: 12 }} onClick={() => {
+                <div className="chat-room-main-pane chat-away-banner">
+                    <span style={{ flex: 1, minWidth: 0 }}>{character?.name || "TA"} 正在睡觉，已收到你 {sleepNotice.pending} 条消息。再发 {Math.max(0, sleepNotice.threshold - sleepNotice.pending)} 条左右会随机吵醒，也可以直接叫醒 TA。</span>
+                    <button type="button" className="chat-away-banner-btn" onClick={() => {
                         kvRemove("life-sleep-pending-reply:" + session.id);
                         kvRemove("life-sleep-wake-threshold:" + session.id + ":offline");
                         kvRemove("life-sleep-wake-threshold:" + session.id + ":online");
