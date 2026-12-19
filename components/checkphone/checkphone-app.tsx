@@ -974,6 +974,17 @@ export function CheckPhoneApp({ onClose }: CheckPhoneAppProps) {
                         />
                       </div>
                     )}
+                    <div className="cp-desktop-settings-row">
+                      <div>
+                        <strong>动态用户备注</strong>
+                        <span>刷新聊天时允许角色按情绪调整对你的备注（可一键还原）</span>
+                      </div>
+                      <Toggle
+                        checked={checkPhoneSettings.dynamicUserRemarkEnabled}
+                        onChange={(checked) => updateCheckPhoneSettings({ dynamicUserRemarkEnabled: checked })}
+                        disabled={!!activeState?.loading}
+                      />
+                    </div>
                     <div className="cp-desktop-settings-action">
                       <button
                         type="button"
