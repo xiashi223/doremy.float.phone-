@@ -52,7 +52,19 @@ export const REALITY_BRIDGE_SIGNALS = [
   "睡醒了",
 ] as const;
 
-export type RealityBridgeActionKind = "chat" | "notify" | "lockApp";
+export type RealityBridgeActionKind =
+  | "chat"
+  | "notify"
+  | "lockApp"
+  | "memory"
+  | "timeline"
+  | "calendar"
+  | "card"
+  | "shortcut"
+  | "outbox"
+  | "broadcast"
+  | "deviceAction"
+  | "tool";
 
 export function describeBridgeProcess(mode: BridgeProcessMode | undefined): string {
   if (mode === "ai") return "AI 加工";
