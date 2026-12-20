@@ -9,7 +9,6 @@ import type {
   BistroRarity,
   RingSummaryRecord,
 } from "./stardwell-bistro-storage";
-import { renderBistroPixelSprite } from "./stardwell-bistro-sprite";
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -207,17 +206,7 @@ export function craftBistroCreation(input: {
   const garnishLabel = [ringGarnish, moonGarnish, cometGarnish, auroraGarnish, weatherGarnish, motifGarnish].filter(Boolean).slice(0, 4).join(" + ");
 
   const name = buildCreationName(input.mode, input.ingredients, input.weatherLabel, input.solarTerm, seed);
-  const spriteDataUrl = renderBistroPixelSprite({
-    mode: input.mode,
-    palette,
-    weather: input.weatherCondition,
-    hasRing: anyRing,
-    moonCount: maxMoons,
-    edgeMotif: firstMotif,
-    isHiddenReaction,
-    seed,
-    ingredients: input.ingredients,
-  });
+  const spriteDataUrl = "";
 
   const arch = (primary?.archetype as PlanetArchetype) || "terran";
   const extraBases = input.ingredients.slice(1).map(i => i.baseLabel).join("与");
@@ -336,8 +325,8 @@ export function buildQuickRingSummary(input: {
   const body = [
     `在 ${periodStart}–${periodEnd} 这七天里，你与${input.characterName}在「${input.planetName}」附近留下了 ${weekCount} 条对话回响${peakDay ? `，其中 ${peakDay} 最热闹（${peakDayCount} 条）` : ""}。最常亮起灯火的时段落在 ${String(peakHour).padStart(2, "0")}:00 前后，往来内容以「${topMedia}」为主。`,
     input.recentFavoriteContents.length > 0
-      ? `期间值得珍藏的话语也妥帖收进了档案柜，例如“${input.recentFavoriteContents[0].slice(0, 48)}${input.recentFavoriteContents[0].length > 48 ? "…" : ""}”。${input.bistroCount > 0 ? `茶歇柜里则攒下了 ${input.bistroCount} 份限定作品，给这周添了微甜的注脚。` : "什么时候想换换口味，也可以去栖星茶歇调一杯今日限定。"}`
-      : `这周虽然还没添新收藏，但每一次停驻与回应都替星环存下了安稳的亮度。${input.bistroCount > 0 ? `茶歇柜里的 ${input.bistroCount} 份藏品依然在柜架上轻轻发亮。` : "去楼层里挑一句喜欢的话入酒，或点开茶歇柜小试一杯，都会很好玩。"}`,
+      ? `期间值得珍藏的话语也妥帖收进了收藏柜，例如“${input.recentFavoriteContents[0].slice(0, 48)}${input.recentFavoriteContents[0].length > 48 ? "…" : ""}”。`
+      : `这周虽然还没添新收藏，但每一次停驻与回应都替星环存下了安稳的亮度。去「楼层」里挑一句喜欢的话收藏下来，就能点亮更多记录。`,
     `以上速览完全由本地统计生成（0 Token）。若想读一段更鲜活、结合近期聊天内容的城市编年史或酒馆周报，随时点下方「AI 叙事总结」手动生成并永久留档。`,
   ].join("\n\n");
 

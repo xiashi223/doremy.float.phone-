@@ -131,7 +131,7 @@ function buildRingSummaryMessages(input: {
   worldBookHint?: string;
 }): Array<{ role: string; content: string }> {
   const styleGuide = input.style === "tavern"
-    ? "请以「星环酒馆掌柜/守灯人」的温暖随笔口吻写一份近期的茶歇与对话风味周报，自然穿插一两句酒馆意象，篇幅约 320~460 字，分 3 段。"
+    ? "请以「星环酒馆掌柜/守灯人」的温暖随笔口吻写一份近期的对话与星历随笔周报，自然穿插一两句灯火与夜色意象，篇幅约 320~460 字，分 3 段。"
     : "请以「星历编年史记录者」的克制细腻口吻写一份星球城市编年史，篇幅约 320~460 字，分 3 段，温柔记录这段日子的潮汐、灯火与停驻。";
 
   const system = [

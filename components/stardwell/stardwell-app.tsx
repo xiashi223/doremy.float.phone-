@@ -20,7 +20,6 @@ import {
   Shuffle,
   Sparkles,
   Trash2,
-  Wine,
   X,
 } from "lucide-react";
 import { loadCharacters, CHARACTERS_UPDATED_EVENT } from "@/lib/character-storage";
@@ -106,7 +105,6 @@ import {
   setBistroPrefs,
   type StardwellBistroState,
 } from "@/lib/stardwell-bistro-storage";
-import { StardwellBistroModal } from "./stardwell-bistro-modal";
 import { StardwellRingSummaryModal } from "./stardwell-ring-summary-modal";
 import "./stardwell.css";
 
@@ -292,7 +290,6 @@ export function StardwellApp({
   const [expandedChronicleId, setExpandedChronicleId] = useState<string | null>(null);
   const [storyExpanded, setStoryExpanded] = useState(false);
   const [spriteInfoOpen, setSpriteInfoOpen] = useState(false);
-  const [bistroOpen, setBistroOpen] = useState(false);
   const [ringSummaryOpen, setRingSummaryOpen] = useState(false);
   const [bistroState, setBistroState] = useState<StardwellBistroState>(() => loadBistroState());
   const [worldEventAiLoading, setWorldEventAiLoading] = useState(false);
@@ -1143,22 +1140,7 @@ export function StardwellApp({
                       </div>
                     </section>
 
-                    <section className="sd-card">
-                      <div className="sd-section-head">
-                        <span className="sd-section-title">茶歇与星环</span>
-                        <span className="sd-section-note">添头小玩法 · 默认 0 Token</span>
-                      </div>
-                      <div className="sd-grid-2">
-                        <button type="button" className="sd-btn" onClick={() => setBistroOpen(true)}>
-                          <Wine size={14} />
-                          <span>栖星茶歇{bistroState.items.length > 0 ? ` (${bistroState.items.length})` : ""}</span>
-                        </button>
-                        <button type="button" className="sd-btn" onClick={() => setRingSummaryOpen(true)}>
-                          <Sparkles size={14} />
-                          <span>星环总结</span>
-                        </button>
-                      </div>
-                    </section>
+
                   </>
                 )}
 
@@ -1693,6 +1675,22 @@ export function StardwellApp({
                       <div className="sd-stat-label">估算 Token · 点看分布</div>
                     </button>
                   </div>
+                </section>
+
+                <section className="sd-card">
+                  <div className="sd-section-head">
+                    <span className="sd-section-title">星环总结</span>
+                    <span className="sd-section-note">
+                      {(() => {
+                        const count = bistroState.summaries.filter(s => s.characterId === selectedChar.id).length;
+                        return count > 0 ? `已留档 ${count} 份 · 默认 0 Token` : "速览 0 Token · 可选 AI";
+                      })()}
+                    </span>
+                  </div>
+                  <button type="button" className="sd-btn" style={{ width: "100%" }} onClick={() => setRingSummaryOpen(true)}>
+                    <Sparkles size={14} />
+                    <span>打开星环总结</span>
+                  </button>
                 </section>
 
                 <section className="sd-card">
@@ -2247,20 +2245,6 @@ export function StardwellApp({
             </div>
           </div>
         </div>
-      )}
-
-      {selectedChar && (
-        <StardwellBistroModal
-          open={bistroOpen}
-          onClose={() => setBistroOpen(false)}
-          onNotice={notify}
-          characters={characters}
-          selectedChar={selectedChar}
-          stardwellState={state}
-          almanac={almanac}
-          weather={effectiveWeather}
-          favorites={state.favorites}
-        />
       )}
 
       {selectedChar && selectedPlanet && selectedSummary && (
