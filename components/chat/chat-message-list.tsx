@@ -147,7 +147,9 @@ export function ChatMessageList({ onCloseApp, onOpenHistorySearch, activeSession
         }
     }, [activeSession]);
 
+    const isCoveredByRoom = Boolean(activeSession);
     useEffect(() => {
+        if (isCoveredByRoom) return;
         const refreshSessions = () => setSessions([...loadChatSessions()]);
         window.addEventListener("weixin-messages-updated", refreshSessions);
         window.addEventListener("chat-messages-updated", refreshSessions);
@@ -159,7 +161,7 @@ export function ChatMessageList({ onCloseApp, onOpenHistorySearch, activeSession
             window.removeEventListener(CHAT_MESSAGE_PUSHED_EVENT, refreshSessions);
             window.removeEventListener("characters-updated", refreshSessions);
         };
-    }, []);
+    }, [isCoveredByRoom]);
 
     // 进列表时检测重复会话（同一角色的单聊 / 同一批成员的群聊），默认全选
     useEffect(() => {

@@ -5671,20 +5671,22 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                 onControllerChange={handleMusicOverlayControllerChange}
               />
 
-              {/* Mini chat window — persists across music pages */}
-              <MiniAppWindow
-                title="聊天"
-                visible={showMiniChat}
-                onClose={handleMiniChatClose}
-                onExpand={handleMiniChatExpand}
-              >
-                <PhoneChatApp
+              {/* Mini chat window — mounts on demand so PhoneChatApp doesn't stay resident when closed */}
+              {showMiniChat ? (
+                <MiniAppWindow
+                  title="聊天"
+                  visible={showMiniChat}
                   onClose={handleMiniChatClose}
-                  onSessionChange={handleMiniChatSessionChange}
-                  sharePayload={miniSharePayload}
-                  onShareDone={handleMiniShareDone}
-                />
-              </MiniAppWindow>
+                  onExpand={handleMiniChatExpand}
+                >
+                  <PhoneChatApp
+                    onClose={handleMiniChatClose}
+                    onSessionChange={handleMiniChatSessionChange}
+                    sharePayload={miniSharePayload}
+                    onShareDone={handleMiniShareDone}
+                  />
+                </MiniAppWindow>
+              ) : null}
 
               <div
                 ref={workspaceRef}

@@ -561,7 +561,6 @@
     0 0 18px color-mix(in srgb, var(--c-desktop-icon-bg, #c7b8ff) 8%, transparent);
   isolation: isolate;
   transform: translateZ(0);
-  will-change: transform;
 }
 
 .phone-shell[data-icon-effect="glass"] .icon-glyph-box::before {
@@ -931,7 +930,6 @@
   overflow: hidden;
   z-index: 2;
   transform: translateZ(0);
-  will-change: transform, backdrop-filter;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.2),
     0 2px 8px rgba(0, 0, 0, 0.03);
@@ -1234,7 +1232,6 @@
        点击交互期间持续移动（pointerdown→pointerup 间按钮被顶走数十像素），导致
        Chrome 判断 pointerdown 与 pointerup 命中不同元素、click 落到 app-root 而
        发送不触发。去掉过渡后抬升立即到位、按钮静止，click 命中与视觉一致。 */
-    will-change: transform;
   }
 
   .phone-shell-wrap .phone-case {
