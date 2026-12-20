@@ -548,7 +548,7 @@ export function StardwellApp({
       floorIndex: floor.floorIndex,
       role: floor.role,
       senderName: floor.senderName,
-      content: floor.content,
+      content: floor.text,
       messageCreatedAt: floor.createdAt,
     });
     setState(result.state);
