@@ -210,14 +210,200 @@
 }
 
 .sdb-item-sprite-box {
-  width: 72px;
-  height: 72px;
+  width: 76px;
+  height: 76px;
   border-radius: 12px;
-  background: radial-gradient(circle at 50% 55%, rgba(44, 56, 82, 0.92), rgba(20, 26, 38, 0.98));
+  background:
+    linear-gradient(180deg, rgba(24, 30, 46, 0.96) 0%, rgba(34, 42, 62, 0.92) 72%, rgba(82, 54, 38, 0.96) 72%, rgba(56, 36, 26, 0.98) 100%);
   display: flex;
   align-items: center;
   justify-content: center;
   border: 1px solid var(--c-card-border);
+  box-shadow: inset 0 -2px 0 rgba(214, 174, 108, 0.32);
+}
+
+/* 像素吧台场景（制作台实时预览 & 详情展示舞台） */
+.sdb-bar-scene {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--c-card-border);
+  background: linear-gradient(180deg, #171e30 0%, #242f49 52%, #2c3142 66%, #593b29 66%, #452d1f 74%, #352218 100%);
+  padding: 12px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: rgba(246, 249, 255, 0.96);
+}
+
+.sdb-bar-scene::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 66%;
+  height: 2px;
+  background: linear-gradient(90deg, rgba(216, 178, 108, 0.25), rgba(246, 214, 146, 0.85), rgba(216, 178, 108, 0.25));
+  pointer-events: none;
+}
+
+.sdb-bar-window {
+  position: absolute;
+  top: 8px;
+  left: 12px;
+  right: 12px;
+  height: 58%;
+  border-radius: 8px;
+  border: 2px solid rgba(98, 72, 52, 0.82);
+  background:
+    radial-gradient(circle at 78% 24%, rgba(248, 232, 186, 0.28) 0 12px, transparent 14px),
+    radial-gradient(circle at 18% 28%, rgba(255, 255, 255, 0.72) 0 1px, transparent 2px),
+    radial-gradient(circle at 38% 18%, rgba(255, 255, 255, 0.58) 0 1px, transparent 2px),
+    radial-gradient(circle at 62% 32%, rgba(255, 255, 255, 0.65) 0 1px, transparent 2px),
+    radial-gradient(circle at 86% 42%, rgba(255, 255, 255, 0.5) 0 1px, transparent 2px),
+    linear-gradient(180deg, rgba(16, 22, 42, 0.9) 0%, rgba(36, 48, 78, 0.78) 100%);
+  pointer-events: none;
+}
+
+.sdb-bar-window::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  background: rgba(98, 72, 52, 0.52);
+}
+
+.sdb-bar-scene.is-rain .sdb-bar-window {
+  background:
+    repeating-linear-gradient(112deg, transparent 0 11px, rgba(176, 214, 246, 0.22) 11px 12px, transparent 12px 19px),
+    linear-gradient(180deg, #162036 0%, #243650 100%);
+}
+
+.sdb-bar-scene.is-snow .sdb-bar-window {
+  background:
+    radial-gradient(circle at 22% 24%, rgba(255, 255, 255, 0.85) 0 1.4px, transparent 2.4px),
+    radial-gradient(circle at 46% 36%, rgba(255, 255, 255, 0.75) 0 1.2px, transparent 2.2px),
+    radial-gradient(circle at 72% 20%, rgba(255, 255, 255, 0.8) 0 1.5px, transparent 2.5px),
+    radial-gradient(circle at 34% 62%, rgba(255, 255, 255, 0.65) 0 1.1px, transparent 2px),
+    radial-gradient(circle at 82% 58%, rgba(255, 255, 255, 0.75) 0 1.3px, transparent 2.2px),
+    linear-gradient(180deg, #1f2b44 0%, #3d4d6d 100%);
+}
+
+.sdb-bar-scene.is-storm .sdb-bar-window {
+  background:
+    repeating-linear-gradient(115deg, transparent 0 9px, rgba(164, 206, 248, 0.28) 9px 10px, transparent 10px 16px),
+    linear-gradient(180deg, #14172a 0%, #282c48 100%);
+}
+
+.sdb-bar-scene.is-cloudy .sdb-bar-window,
+.sdb-bar-scene.is-fog .sdb-bar-window {
+  background:
+    radial-gradient(ellipse at 30% 45%, rgba(220, 228, 242, 0.26) 0 42px, transparent 58px),
+    radial-gradient(ellipse at 74% 38%, rgba(212, 222, 238, 0.22) 0 38px, transparent 54px),
+    linear-gradient(180deg, #212a3f 0%, #354058 100%);
+}
+
+.sdb-bar-lamps {
+  position: absolute;
+  top: 4px;
+  left: 16px;
+  right: 16px;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.sdb-bar-lamp {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffe8a8;
+  box-shadow: 0 0 8px 3px rgba(255, 212, 126, 0.55);
+}
+
+.sdb-bar-shelves {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  top: 52%;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+  opacity: 0.72;
+}
+
+.sdb-bar-bottle {
+  display: inline-flex;
+  gap: 3px;
+  align-items: flex-end;
+}
+
+.sdb-bar-bottle i {
+  display: block;
+  width: 5px;
+  height: 12px;
+  border-radius: 2px 2px 0 0;
+  background: rgba(154, 186, 224, 0.45);
+  border: 1px solid rgba(22, 26, 38, 0.65);
+}
+
+.sdb-bar-bottle i:nth-child(2) {
+  height: 16px;
+  background: rgba(236, 188, 134, 0.48);
+}
+
+.sdb-bar-bottle i:nth-child(3) {
+  height: 10px;
+  background: rgba(188, 152, 218, 0.46);
+}
+
+.sdb-bar-sprite-wrap {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 8px;
+}
+
+.sdb-bar-coaster {
+  width: 66px;
+  height: 8px;
+  margin-top: -10px;
+  border-radius: 50%;
+  background: rgba(28, 18, 12, 0.58);
+  border: 1px solid rgba(216, 178, 108, 0.35);
+}
+
+.sdb-bar-caption {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.sdb-bar-symbols {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.sdb-bar-sym {
+  font-size: calc(9.5px * var(--app-text-scale, 1));
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(16, 22, 36, 0.62);
+  border: 1px solid rgba(242, 212, 146, 0.36);
+  color: rgba(250, 244, 228, 0.92);
 }
 
 .sdb-item-name {

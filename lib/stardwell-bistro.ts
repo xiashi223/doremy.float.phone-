@@ -132,6 +132,12 @@ export function buildIngredientSnapshot(input: {
     hasRing: input.genome.hasRing,
     moonCount: input.genome.moonCount,
     edgeMotif: input.genome.edgeMotif,
+    hasAurora: input.genome.hasAurora,
+    hasComet: input.genome.hasComet,
+    craterCount: input.genome.craterCount,
+    bandCount: input.genome.bandCount,
+    iridescent: input.genome.iridescent,
+    moonHasRing: input.genome.moonHasRing,
   };
 }
 
@@ -140,7 +146,9 @@ function buildCreationName(mode: BistroMode, ingredients: BistroIngredientSnapsh
     ? [solarTerm, `${weatherLabel}夜`, "星环", "潮汐", "微光", "晚风"]
     : [solarTerm, "云朵", "琥珀", "星霜", "半熟", "初雪"];
   const firstBase = ingredients[0]?.baseLabel ?? (mode === "drink" ? "星露" : "云糕");
-  const suffix = ingredients.length >= 2
+  const suffix = ingredients.length >= 3
+    ? (mode === "drink" ? "三星特调" : "三星拼盘")
+    : ingredients.length === 2
     ? (mode === "drink" ? "双星特调" : "共居拼盘")
     : pick(mode === "drink" ? ["", "苏打", "特饮", "微醺"] : ["", "小点", "甜糕", "茶点"], seed);
   const pref = pick(prefixPool, seed + ingredients.length * 7);
@@ -177,38 +185,53 @@ export function craftBistroCreation(input: {
 
   const pA = primary?.paletteHexes ?? ["#2b3a54", "#5f88b8", "#a2c4df", "#f2e6d6", "#e4a88e"];
   const pB = input.ingredients[1]?.paletteHexes;
-  const palette = pB ? [pA[0], pA[1], pB[2] ?? pA[2], pA[3], pB[4] ?? pA[4]] : pA;
+  const pC = input.ingredients[2]?.paletteHexes;
+  const palette = pC
+    ? [pA[0], pB?.[1] ?? pA[1], pC[2] ?? pA[2], pA[3], pC[4] ?? pB?.[4] ?? pA[4]]
+    : pB
+    ? [pA[0], pA[1], pB[2] ?? pA[2], pA[3], pB[4] ?? pA[4]]
+    : pA;
+
+  const anyRing = input.ingredients.some(i => i.hasRing);
+  const maxMoons = Math.max(...input.ingredients.map(i => i.moonCount), 0);
+  const anyAurora = input.ingredients.some(i => i.hasAurora || i.iridescent);
+  const anyComet = input.ingredients.some(i => i.hasComet);
+  const firstMotif = input.ingredients.find(i => i.edgeMotif && i.edgeMotif !== "none")?.edgeMotif ?? primary?.edgeMotif ?? "none";
 
   const weatherGarnish = WEATHER_GARNISH_MAP[input.weatherCondition] ?? "星屑糖粉";
-  const motifGarnish = EDGE_MOTIF_GARNISH[primary?.edgeMotif ?? "none"] ?? "星屑糖粉";
-  const ringGarnish = primary?.hasRing ? (input.mode === "drink" ? "糖圈杯缘" : "焦糖环") : "";
-  const moonGarnish = (primary?.moonCount ?? 0) > 0 ? (input.mode === "drink" ? "浮珠伴星" : "迷你马卡龙") : "";
-  const garnishLabel = [weatherGarnish, ringGarnish, moonGarnish, motifGarnish].filter(Boolean).slice(0, 3).join(" + ");
+  const motifGarnish = EDGE_MOTIF_GARNISH[firstMotif] ?? "星屑糖粉";
+  const ringGarnish = anyRing ? (input.mode === "drink" ? "绕杯焦糖星环" : "立体焦糖星环") : "";
+  const moonGarnish = maxMoons > 0 ? (input.mode === "drink" ? `${maxMoons}颗浮珠卫星` : `${maxMoons}颗马卡龙卫星`) : "";
+  const auroraGarnish = anyAurora ? (input.ingredients.some(i => i.iridescent) ? "虹彩釉光" : "极光薄雾") : "";
+  const cometGarnish = anyComet ? (input.mode === "drink" ? "彗星拉糖签" : "金箔彗星尾") : "";
+  const garnishLabel = [ringGarnish, moonGarnish, cometGarnish, auroraGarnish, weatherGarnish, motifGarnish].filter(Boolean).slice(0, 4).join(" + ");
 
   const name = buildCreationName(input.mode, input.ingredients, input.weatherLabel, input.solarTerm, seed);
   const spriteDataUrl = renderBistroPixelSprite({
     mode: input.mode,
     palette,
     weather: input.weatherCondition,
-    hasRing: input.ingredients.some(i => i.hasRing),
-    moonCount: Math.max(...input.ingredients.map(i => i.moonCount), 0),
-    edgeMotif: primary?.edgeMotif,
+    hasRing: anyRing,
+    moonCount: maxMoons,
+    edgeMotif: firstMotif,
     isHiddenReaction,
     seed,
+    ingredients: input.ingredients,
   });
 
   const arch = (primary?.archetype as PlanetArchetype) || "terran";
+  const extraBases = input.ingredients.slice(1).map(i => i.baseLabel).join("与");
   const noteLabels: [string, string, string] = input.mode === "drink" ? ["前调", "中调", "尾调"] : ["口感", "甜度", "香气"];
   const noteValues: [string, string, string] = input.mode === "drink"
     ? [
-        `${DRINK_BASE_MAP[arch].top}，衬着${weatherGarnish}`,
-        `${DRINK_BASE_MAP[arch].mid}${pB ? `，揉入${input.ingredients[1].baseLabel}` : ""}`,
+        `${DRINK_BASE_MAP[arch].top}，衬着${weatherGarnish}${anyAurora ? "与极光微晕" : ""}`,
+        `${DRINK_BASE_MAP[arch].mid}${extraBases ? `，叠入${extraBases}的星球冰球` : ""}`,
         `${DRINK_BASE_MAP[arch].end}（${tech.label}收尾）`,
       ]
     : [
-        `${DESSERT_BASE_MAP[arch].texture}${isMulti ? "，拼盘层次格外丰富" : ""}`,
+        `${DESSERT_BASE_MAP[arch].texture}${extraBases ? `，佐以${extraBases}星球拼盘` : ""}`,
         `${DESSERT_BASE_MAP[arch].sweet}`,
-        `${DESSERT_BASE_MAP[arch].aroma}，点缀${weatherGarnish}`,
+        `${DESSERT_BASE_MAP[arch].aroma}，点缀${weatherGarnish}${anyComet ? "与金箔彗星尾" : ""}`,
       ];
 
   const eventPool = input.mode === "drink" ? RANDOM_EVENTS_DRINK : RANDOM_EVENTS_DESSERT;
@@ -219,9 +242,11 @@ export function craftBistroCreation(input: {
     : undefined;
 
   const charNames = input.ingredients.map(i => i.characterName).join("、");
+  const groupTag = input.groupName ? `「${input.groupName}」的` : "";
+  const planetHint = anyRing ? "转着星环" : anyComet ? "带着彗星尾" : anyAurora ? "泛着极光" : "藏着星球纹路";
   const characterReview = isMulti
-    ? `${charNames}围在桌边一人尝了一口：“${input.mode === "drink" ? "没想到混在一起这么合拍，杯底那点尾调越喝越温柔。" : "这一盘刚好够我们边聊边分着吃，甜度也刚刚好。"}”`
-    : `${primary?.characterName || "角色"}轻轻端详了一会儿：“${input.mode === "drink" ? "第一口带着今天天气的味道，很适合慢慢喝完。" : "摆盘比想象里还细致，舍不得一下子吃完呢。"}”`;
+    ? `${charNames}围在${groupTag}吧台边一人尝了一口：“${input.mode === "drink" ? `杯里居然悬浮着${input.ingredients.length}颗${planetHint}的小冰球，混在一起越喝越温柔。` : `这一盘${planetHint}的星球拼盘刚好够我们边聊边分着吃，甜度也刚刚好。`}”`
+    : `${primary?.characterName || "角色"}轻轻端详着眼前这颗${planetHint}的小星球：“${input.mode === "drink" ? "第一口带着今天天气和星光的味道，很适合慢慢喝完。" : "摆盘细腻得像把一整颗迷你星球搬上了瓷碟，舍不得一下子切开呢。"}”`;
 
   return {
     id: makeId(input.mode === "drink" ? "drk" : "dst"),
