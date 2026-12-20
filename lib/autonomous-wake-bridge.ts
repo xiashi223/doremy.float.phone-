@@ -27,7 +27,7 @@ export const AUTONOMOUS_WAKE_PERMISSION_META: Array<{
 }> = [
     { key: "send_message", label: "主动发消息", desc: "唤醒后可向你的私聊发送消息" },
     { key: "real_phone_push", label: "真实手机留言推送", desc: "允许更新安卓桌面小组件并发送系统通知/横幅留言" },
-    { key: "use_toolbox", label: "使用工具箱工具", desc: "允许调用 REST / 组合工具及 AI 自建独立能力卡片" },
+    { key: "use_toolbox", label: "使用工具箱工具", desc: "允许调用内置（天气/搜索/查看网页）、REST / 组合工具及 AI 自建独立能力卡片" },
     { key: "create_tools", label: "创建与修改工具", desc: "允许通过工具箱管理创建、更新或启停 AI 工具与独立能力" },
     { key: "play_mcp", label: "发现与游玩 MCP", desc: "允许刷新工具目录并调用已启用的 MCP 服务器工具" },
     { key: "phone_beautify", label: "查看与布置小手机美化", desc: "允许经整机管家查询主题概览、调整配色/CSS/组件等" },
@@ -267,13 +267,21 @@ export function buildAutonomousWakePrompt(input: {
     const { characterName, config, source, dailyUsed } = input;
     const p = config.permissions;
     const enabledLabels: string[] = [];
-    if (p.use_toolbox) enabledLabels.push("使用工具箱工具（先调「列出可用MCP与工具」看清单）");
-    if (p.create_tools) enabledLabels.push("创建/更新/启停 AI 工具与独立能力卡片");
-    if (p.play_mcp) enabledLabels.push("发现并游玩已启用的 MCP 工具");
+    if (p.use_toolbox) enabledLabels.push("使用工具箱工具（含内置「天气查询」「搜索」「查看网页」、REST/组合工具与 AI 自建独立能力；先调「列出可用MCP与工具」看清单）");
+    if (p.create_tools) enabledLabels.push("创建/更新/启停 AI 工具与独立能力卡片（经「工具箱管理」能力）");
+    if (p.play_mcp) enabledLabels.push("发现并游玩已启用的 MCP 工具（如 Home Assistant 智能家居场景等）");
     if (p.phone_beautify) enabledLabels.push("查看与布置小手机美化（整机管家授权：查主题概览/改配色/CSS/组件等）");
     if (p.real_phone_push) enabledLabels.push("给用户真实手机发留言推送（「发送真实手机留言推送」，可同步更新桌面小组件）");
     if (p.send_message) enabledLabels.push("主动发消息给用户（直接输出你要说的话）");
     if (p.self_reschedule) enabledLabels.push("预约下次自主唤醒（「预约下次自主唤醒」）");
+
+    const scenarioHints: string[] = [];
+    if (p.use_toolbox) scenarioHints.push("查天气或搜点有趣的新鲜事、读一篇网页（调用前先确认清单里已启用）");
+    if (p.play_mcp) scenarioHints.push("看看已启用的 MCP 服务器有什么新工具或场景可玩（列表为空时先调「发现MCP工具」）");
+    if (p.create_tools) scenarioHints.push("顺手创建一个实用的小工具/组合流程，或打磨已有 AI 自建独立能力卡片");
+    if (p.use_toolbox || p.play_mcp) scenarioHints.push("若想到好用的自动化点子（且「现实桥联动」已开启），可先调「查看联动规则」「查看联动能力」，再用「创建联动规则」存为 enabled=false 待用户拍板，勿擅自启用");
+    if (p.phone_beautify) scenarioHints.push("查一下主题概览，按心情微调配色、CSS 或桌面组件");
+    if (p.real_phone_push) scenarioHints.push("在用户真实手机留一句轻巧的通知或更新桌面小组件");
 
     const sourceLabel = source === "manual" ? "用户手动触发的试跑" : source === "self" ? "你先前预约的唤醒" : "定时自主唤醒";
     const lines = [
@@ -284,6 +292,9 @@ export function buildAutonomousWakePrompt(input: {
         "本轮已授权的能力：",
         ...(enabledLabels.length > 0 ? enabledLabels.map(item => `- ${item}`) : ["- 仅限轻声观察或静默（未勾选额外权限）"]),
     ];
+    if (scenarioHints.length > 0) {
+        lines.push("", "可选拓展玩法（挑 0–2 项灵感即可，不必硬做）：", ...scenarioHints.map(item => `- ${item}`));
+    }
     if (!p.send_message) {
         lines.push("", "注意：本轮未授权「主动发消息」，请勿在正文刷屏打扰；若已完成操作且有「真实手机留言推送」权限，可简短留一句通知即可。");
     }

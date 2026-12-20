@@ -2129,6 +2129,13 @@ const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
         id: AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID,
         name: "自主唤醒桥",
         description: "让角色在自主唤醒时间窗里统筹可用能力：查看自身状态、列出与发现 MCP/工具箱工具、向真实手机发送留言推送（同步桌面小组件与系统通知）以及预约下次自主唤醒。可在「设置 → 自主唤醒桥」精细控制分项权限与间隔。",
+        enabled: false,
+        mode: "auto",
+        createdBy: "builtin",
+        createdAt: 0,
+        updatedAt: 0,
+    },
+    {
         id: AWAY_ASSISTANT_CAPABILITY_ID,
         name: "离线小助手",
         description: "让角色在睡觉、忙碌或临时勿扰时拥有专属离线小助手：默认先按概率触发 0-token 静态自动回复，持续发消息时由小助手接管代收留言；角色可随时自定义隐藏设定档案（常规界面不可查看），并决定切回亲自回复或继续由小助手沟通。",
@@ -2361,10 +2368,11 @@ const AUTONOMOUS_WAKE_BRIDGE_SUBTOOLS: InternalToolDefinition[] = [
 ];
 
 const AUTONOMOUS_WAKE_BRIDGE_USAGE_GUIDE = [
-    "以下是「自主唤醒桥」服务，用于在自主活动时间里统筹 MCP/工具箱/真实手机留言与续约唤醒。",
+    "以下是「自主唤醒桥」服务，用于在自主活动时间里统筹 MCP/工具箱/美化/现实桥规则草稿/真实手机留言与续约唤醒。",
     "- 查看自主唤醒状态：了解本轮额度、已授权权限和历史记录。",
-    "- 列出可用MCP与工具：先盘点可用的 MCP、REST、组合工具和独立能力。",
-    "- 发现MCP工具：MCP 服务器工具列表为空或过期时刷新。",
+    "- 列出可用MCP与工具：先盘点已启用的 MCP 服务器、内置/REST 工具（如天气查询、搜索、查看网页）、组合工具和 AI 自建独立能力。",
+    "- 发现MCP工具：MCP 服务器工具列表为空或过期时刷新目录（例如 Home Assistant 等智能家居 MCP）。",
+    "- 联动规则草稿（配合「现实桥联动」能力）：想搭自动化场景时，先调「查看联动规则」「查看联动能力」确认真实信号/工具名，再用「创建联动规则」存为待拍板草稿（enabled=false），勿擅自启用。",
     "- 发送真实手机留言推送：把你想留给用户的话推到通知栏/横幅，可选同步更新桌面小组件。",
     "- 预约下次自主唤醒：执行完一件事后可以给自己约下一次醒来的时间。",
 ].join("\n");
@@ -2508,12 +2516,18 @@ export function getInternalCapabilityToolDefinition(capability: InternalCapabili
         };
     }
     if (capability.id === AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID) {
-    if (capability.id === AWAY_ASSISTANT_CAPABILITY_ID) {
         return {
             name: capability.name,
             description: capability.description,
             parameterSchema: "{}",
             usageGuide: AUTONOMOUS_WAKE_BRIDGE_USAGE_GUIDE,
+        };
+    }
+    if (capability.id === AWAY_ASSISTANT_CAPABILITY_ID) {
+        return {
+            name: capability.name,
+            description: capability.description,
+            parameterSchema: "{}",
             usageGuide: AWAY_ASSISTANT_USAGE_GUIDE,
         };
     }
@@ -3326,6 +3340,7 @@ export function getInternalCapabilitySubToolDefinition(
     }
     if (capability.id === AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID) {
         return AUTONOMOUS_WAKE_BRIDGE_SUBTOOLS.find(tool => tool.name === name) ?? null;
+    }
     if (capability.id === AWAY_ASSISTANT_CAPABILITY_ID) {
         return AWAY_ASSISTANT_SUBTOOLS.find(tool => tool.name === name) ?? null;
     }
@@ -3391,6 +3406,7 @@ export function getInternalCapabilitySubToolDefinitions(
     }
     if (capability.id === AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID) {
         return AUTONOMOUS_WAKE_BRIDGE_SUBTOOLS;
+    }
     if (capability.id === AWAY_ASSISTANT_CAPABILITY_ID) {
         return AWAY_ASSISTANT_SUBTOOLS;
     }
