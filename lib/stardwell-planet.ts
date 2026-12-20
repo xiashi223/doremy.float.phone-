@@ -5,7 +5,14 @@ export type PlanetArchetype =
   | "ice"
   | "volcanic"
   | "desert"
-  | "moss";
+  | "moss"
+  | "sakura"
+  | "core";
+
+export type PlanetRenderOptions = {
+  weather?: "clear" | "cloudy" | "fog" | "rain" | "snow" | "storm";
+  festivalTint?: [number, number, number] | null;
+};
 
 export type PlanetPalette = {
   deep: [number, number, number];
@@ -44,13 +51,44 @@ export type PlanetGenome = {
 };
 
 const ARCHETYPE_LIST: readonly { id: PlanetArchetype; label: string }[] = [
-  { id: "terran", label: "岩屿星" },
-  { id: "ocean", label: "潮汐星" },
-  { id: "gas", label: "气带星" },
+  { id: "terran", label: "苍屿星" },
+  { id: "ocean", label: "曜海星" },
+  { id: "gas", label: "彩带巨星" },
   { id: "ice", label: "霜晶星" },
-  { id: "volcanic", label: "余烬星" },
-  { id: "desert", label: "沙丘星" },
-  { id: "moss", label: "苔原星" },
+  { id: "volcanic", label: "炽烬星" },
+  { id: "desert", label: "金砂星" },
+  { id: "moss", label: "翠苔星" },
+  { id: "sakura", label: "绯樱星" },
+  { id: "core", label: "曦核星" },
+];
+
+type CuratedPalette = {
+  deep: [number, number, number];
+  base: [number, number, number];
+  mid: [number, number, number];
+  high: [number, number, number];
+  accent: [number, number, number];
+  rim: [number, number, number];
+  ring: [number, number, number];
+};
+
+const CURATED_PALETTES: ReadonlyArray<CuratedPalette> = [
+  // 蔚蓝海洋 + 暖橙大陆
+  { deep: [24, 42, 92], base: [44, 108, 212], mid: [82, 168, 248], high: [255, 224, 178], accent: [246, 128, 56], rim: [130, 212, 255], ring: [252, 202, 146] },
+  // 薄荷翠绿 + 荧光亮青
+  { deep: [26, 62, 52], base: [46, 132, 96], mid: [122, 218, 124], high: [232, 252, 218], accent: [176, 255, 168], rim: [164, 248, 210], ring: [204, 242, 210] },
+  // 樱粉 + 明黄双色陆地
+  { deep: [88, 34, 72], base: [198, 76, 138], mid: [244, 146, 186], high: [255, 232, 148], accent: [255, 214, 92], rim: [255, 188, 218], ring: [255, 222, 184] },
+  // 气态巨星 · 蓝粉条纹
+  { deep: [38, 44, 88], base: [76, 118, 188], mid: [136, 198, 238], high: [238, 244, 252], accent: [238, 128, 182], rim: [162, 218, 255], ring: [224, 164, 208] },
+  // 霜蓝冰晶 · 史诗深邃
+  { deep: [28, 36, 68], base: [62, 82, 136], mid: [126, 166, 214], high: [228, 240, 252], accent: [112, 232, 248], rim: [182, 238, 255], ring: [166, 210, 242] },
+  // 鎏金曦核 · 暖褐倒影
+  { deep: [54, 38, 28], base: [122, 86, 56], mid: [188, 142, 92], high: [252, 228, 182], accent: [255, 214, 108], rim: [255, 202, 122], ring: [246, 208, 142] },
+  // 绯红火山 / 节日珊瑚
+  { deep: [46, 26, 32], base: [148, 52, 52], mid: [224, 106, 86], high: [255, 218, 196], accent: [255, 162, 62], rim: [255, 178, 146], ring: [250, 188, 166] },
+  // 极光靛紫 + 薄荷青
+  { deep: [36, 28, 72], base: [86, 68, 158], mid: [146, 122, 218], high: [226, 218, 252], accent: [108, 240, 208], rim: [168, 228, 255], ring: [188, 168, 240] },
 ];
 
 const BAYER4 = [
@@ -140,26 +178,49 @@ export function describePlanetGenome(seed: number): PlanetGenome {
   const rand = mulberry32(seed);
   const arch = ARCHETYPE_LIST[Math.floor(rand() * ARCHETYPE_LIST.length)] ?? ARCHETYPE_LIST[0];
 
-  const baseHue = rand() * 360;
-  const accentShift = (rand() > 0.5 ? 1 : -1) * (35 + rand() * 110);
-  const ringShift = (rand() > 0.5 ? 1 : -1) * (15 + rand() * 45);
-  const sat = arch.id === "ice" ? 0.24 + rand() * 0.22
-    : arch.id === "desert" ? 0.28 + rand() * 0.28
-    : 0.34 + rand() * 0.34;
-  const baseLight = arch.id === "volcanic" ? 0.34 + rand() * 0.1
-    : arch.id === "ice" ? 0.66 + rand() * 0.14
-    : 0.44 + rand() * 0.16;
+  const useCurated = rand() < 0.72;
+  let deep: [number, number, number];
+  let base: [number, number, number];
+  let mid: [number, number, number];
+  let high: [number, number, number];
+  let accent: [number, number, number];
+  let rim: [number, number, number];
+  let ring: [number, number, number];
 
-  const deep = hslToRgb(baseHue - 12, Math.min(0.8, sat + 0.08), Math.max(0.14, baseLight - 0.26));
-  const base = hslToRgb(baseHue, sat, baseLight - 0.06);
-  const mid = hslToRgb(baseHue + 10, Math.min(0.82, sat + 0.05), Math.min(0.8, baseLight + 0.08));
-  const high = hslToRgb(baseHue + 22, Math.max(0.16, sat - 0.06), Math.min(0.9, baseLight + 0.22));
-  const accent = hslToRgb(baseHue + accentShift, Math.min(0.85, 0.42 + rand() * 0.32), arch.id === "volcanic" ? 0.64 : 0.68);
-  const rim = hslToRgb(baseHue + 16, Math.min(0.8, sat + 0.1), Math.min(0.92, baseLight + 0.28));
-  const ring = hslToRgb(baseHue + ringShift, Math.max(0.14, sat - 0.08), Math.min(0.85, 0.66 + rand() * 0.16));
+  if (useCurated) {
+    const picked = CURATED_PALETTES[Math.floor(rand() * CURATED_PALETTES.length)] ?? CURATED_PALETTES[0];
+    const tintJit = () => Math.round((rand() - 0.5) * 26);
+    const j = (rgb: [number, number, number]): [number, number, number] => [
+      Math.max(0, Math.min(255, rgb[0] + tintJit())),
+      Math.max(0, Math.min(255, rgb[1] + tintJit())),
+      Math.max(0, Math.min(255, rgb[2] + tintJit())),
+    ];
+    deep = j(picked.deep);
+    base = j(picked.base);
+    mid = j(picked.mid);
+    high = j(picked.high);
+    accent = j(picked.accent);
+    rim = j(picked.rim);
+    ring = j(picked.ring);
+  } else {
+    const baseHue = rand() * 360;
+    const accentShift = (rand() > 0.5 ? 1 : -1) * (105 + rand() * 75);
+    const ringShift = (rand() > 0.5 ? 1 : -1) * (35 + rand() * 55);
+    const sat = arch.id === "ice" ? 0.36 + rand() * 0.28 : 0.58 + rand() * 0.32;
+    const baseLight = arch.id === "volcanic" ? 0.32 + rand() * 0.1
+      : arch.id === "ice" ? 0.62 + rand() * 0.16
+      : 0.44 + rand() * 0.14;
+    deep = hslToRgb(baseHue - 18, Math.min(0.88, sat + 0.1), Math.max(0.12, baseLight - 0.28));
+    base = hslToRgb(baseHue, sat, baseLight - 0.06);
+    mid = hslToRgb(baseHue + 16, Math.min(0.92, sat + 0.08), Math.min(0.78, baseLight + 0.1));
+    high = hslToRgb(baseHue + 34, Math.min(0.8, Math.max(0.28, sat - 0.1)), Math.min(0.92, baseLight + 0.28));
+    accent = hslToRgb(baseHue + accentShift, 0.86, 0.64);
+    rim = hslToRgb(baseHue + 22, 0.82, 0.8);
+    ring = hslToRgb(baseHue + ringShift, 0.64, 0.74);
+  }
 
   const lightAngle = -0.85 + (rand() - 0.5) * 0.9;
-  const hasRing = rand() < 0.46;
+  const hasRing = arch.id === "gas" ? rand() < 0.78 : rand() < 0.52;
 
   return {
     seed,
@@ -237,13 +298,20 @@ function setPixel(
 }
 
 const PLANET_CACHE = new Map<string, string>();
-const MAX_CACHE_ENTRIES = 120;
+const MAX_CACHE_ENTRIES = 160;
 
-export function renderPixelPlanetDataUrl(seed: number, stage: number, size = 64): string {
+export function renderPixelPlanetDataUrl(
+  seed: number,
+  stage: number,
+  size = 64,
+  options?: PlanetRenderOptions,
+): string {
   if (typeof document === "undefined") return "";
   const safeStage = Math.max(0, Math.min(5, Math.floor(stage)));
-  const safeSize = Math.max(16, Math.min(96, Math.floor(size)));
-  const key = `${seed >>> 0}|${safeStage}|${safeSize}`;
+  const safeSize = Math.max(16, Math.min(128, Math.floor(size)));
+  const weatherKey = options?.weather ?? "clear";
+  const festKey = options?.festivalTint ? options.festivalTint.join(",") : "";
+  const key = `${seed >>> 0}|${safeStage}|${safeSize}|${weatherKey}|${festKey}`;
   const cached = PLANET_CACHE.get(key);
   if (cached) return cached;
 
@@ -260,8 +328,8 @@ export function renderPixelPlanetDataUrl(seed: number, stage: number, size = 64)
   const cx = safeSize / 2 - 0.5;
   const cy = safeSize / 2 - 0.5;
 
-  const radiusScale = [0.16, 0.23, 0.29, 0.32, 0.34, 0.34][safeStage] ?? 0.32;
-  const radius = Math.max(3.5, safeSize * radiusScale);
+  const radiusScale = [0.21, 0.28, 0.31, 0.33, 0.34, 0.33][safeStage] ?? 0.32;
+  const radius = Math.max(4, safeSize * radiusScale);
 
   const cosTilt = Math.cos(genome.axialTilt);
   const sinTilt = Math.sin(genome.axialTilt);
@@ -283,7 +351,7 @@ export function renderPixelPlanetDataUrl(seed: number, stage: number, size = 64)
     }
   }
 
-  const showRing = (genome.hasRing && safeStage >= 2) || (safeStage === 5 && genome.moonCount === 0);
+  const showRing = (genome.hasRing && safeStage >= 4) || (safeStage === 5);
   const ringInner = radius * 1.24;
   const ringOuter = radius * (1.24 + genome.ringWidth + (safeStage === 5 ? 0.14 : 0.04));
 
@@ -318,18 +386,42 @@ export function renderPixelPlanetDataUrl(seed: number, stage: number, size = 64)
     }
   };
 
-  const dustCount = safeStage === 0 ? Math.max(16, Math.floor(safeSize * 0.65))
-    : safeStage === 1 ? Math.max(10, Math.floor(safeSize * 0.35))
-    : Math.max(6, Math.floor(safeSize * 0.22));
+  const festTint = options?.festivalTint ?? null;
+  const dustCount = safeStage === 0 ? Math.max(22, Math.floor(safeSize * 0.7))
+    : safeStage === 1 ? Math.max(14, Math.floor(safeSize * 0.38))
+    : safeStage >= 4 ? Math.max(18, Math.floor(safeSize * 0.48))
+    : Math.max(8, Math.floor(safeSize * 0.24));
   for (let i = 0; i < dustCount; i += 1) {
     const a = rand() * Math.PI * 2;
-    const minD = safeStage === 0 ? radius * 0.75 : radius * 1.38;
-    const maxD = safeSize * 0.48;
+    const minD = safeStage === 0 ? radius * 0.8 : radius * 1.18;
+    const maxD = safeSize * 0.485;
     const dist = minD + rand() * Math.max(1, maxD - minD);
     const sx = Math.round(cx + Math.cos(a) * dist);
     const sy = Math.round(cy + Math.sin(a) * dist);
-    const col = i % 3 === 0 ? genome.palette.accent : genome.palette.high;
-    setPixel(data, safeSize, sx, sy, col, safeStage === 0 ? 225 : 145);
+    const col = festTint && i % 2 === 0
+      ? festTint
+      : i % 3 === 0
+      ? genome.palette.accent
+      : i % 5 === 0
+      ? genome.palette.rim
+      : genome.palette.high;
+    const alpha = safeStage === 0 ? 225 : festTint ? 235 : (safeStage >= 4 ? 190 : 145);
+    setPixel(data, safeSize, sx, sy, col, alpha);
+    if (safeSize >= 72 && rand() > 0.74) {
+      setPixel(data, safeSize, sx + 1, sy, col, Math.round(alpha * 0.7));
+    }
+  }
+  if (safeStage >= 4 && safeSize >= 64) {
+    for (let i = 0; i < 20; i += 1) {
+      const side = i % 2 === 0 ? 1 : -1;
+      const rx = side * (radius * (0.95 + rand() * 0.48));
+      const ry = (rand() - 0.5) * radius * 0.88;
+      const px = Math.round(cx + rx * cosTilt - ry * sinTilt);
+      const py = Math.round(cy + rx * sinTilt + ry * cosTilt);
+      const pCol = festTint && i % 3 === 0 ? festTint : (i % 2 === 0 ? genome.palette.accent : genome.palette.high);
+      setPixel(data, safeSize, px, py, pCol, 210);
+      if (rand() > 0.5) setPixel(data, safeSize, px, py + 1, pCol, 180);
+    }
   }
 
   drawRingHalf(false);
@@ -375,29 +467,68 @@ export function renderPixelPlanetDataUrl(seed: number, stage: number, size = 64)
       }
 
       let col: [number, number, number];
+      let emissive = false;
       if (safeStage === 0) {
-        col = elevation > 0.56 ? genome.palette.high : genome.palette.mid;
+        col = elevation > 0.62 ? [178, 168, 158] : elevation > 0.42 ? [126, 118, 112] : [76, 72, 70];
       } else if (safeStage === 1) {
-        col = elevation > 0.6 ? genome.palette.mid : elevation > 0.4 ? genome.palette.base : genome.palette.deep;
-      } else if (genome.archetype === "ocean") {
-        col = elevation > 0.68 ? genome.palette.high
+        const vein = Math.abs(fbm(tx * 3.8 + 1.3, ty * 3.8 - 0.7, seed + 409, 2) - 0.5);
+        const pool = fbm(tx * 2.5 - 0.4, ty * 2.5 + 1.1, seed + 613, 2);
+        if (vein < 0.042 || pool > 0.76) {
+          col = pool > 0.8 ? [255, 198, 76] : [248, 92, 42];
+          emissive = true;
+        } else if (vein < 0.078 || pool > 0.71) {
+          col = [186, 48, 38];
+          emissive = true;
+        } else {
+          col = elevation > 0.58 ? [86, 90, 82] : [52, 56, 52];
+        }
+      } else if (safeStage === 2) {
+        const crack = Math.abs(fbm(tx * 4.0 + 0.8, ty * 4.0, seed + 511, 2) - 0.5);
+        const frostBase = blendRgb(genome.palette.high, [218, 246, 238], 0.55);
+        const frostMid = blendRgb(genome.palette.mid, [138, 184, 178], 0.48);
+        const frostDeep = blendRgb(genome.palette.deep, [78, 92, 98], 0.45);
+        col = crack < 0.045 ? [246, 252, 255] : elevation > 0.56 ? frostBase : elevation > 0.36 ? frostMid : frostDeep;
+      } else if (genome.archetype === "core") {
+        const coreD = Math.hypot(nx * 0.92, ny * 0.92);
+        if (coreD < 0.28) {
+          col = [255, 236, 148];
+          emissive = true;
+        } else if (coreD < 0.44) {
+          col = blendRgb(genome.palette.mid, [255, 192, 96], 0.55);
+          emissive = true;
+        } else {
+          col = elevation > 0.62 ? genome.palette.high : elevation > 0.42 ? genome.palette.mid : genome.palette.base;
+        }
+      } else if (genome.archetype === "sakura") {
+        col = elevation > 0.72 ? genome.palette.high
           : elevation > 0.58 ? genome.palette.accent
           : elevation > 0.42 ? genome.palette.mid
           : genome.palette.base;
+      } else if (genome.archetype === "ocean") {
+        col = elevation > 0.68 ? genome.palette.high
+          : elevation > 0.56 ? genome.palette.accent
+          : elevation > 0.4 ? genome.palette.mid
+          : genome.palette.base;
       } else if (genome.archetype === "volcanic") {
-        col = elevation > 0.9 ? genome.palette.accent
+        col = elevation > 0.88 ? genome.palette.accent
           : elevation > 0.6 ? genome.palette.mid
           : genome.palette.base;
+        if (elevation > 0.9) emissive = true;
       } else if (genome.archetype === "ice") {
-        col = elevation > 0.88 ? genome.palette.high
-          : elevation > 0.62 ? genome.palette.accent
-          : elevation > 0.42 ? genome.palette.mid
+        col = elevation > 0.86 ? [242, 250, 255]
+          : elevation > 0.6 ? genome.palette.accent
+          : elevation > 0.4 ? genome.palette.mid
+          : genome.palette.base;
+      } else if (genome.archetype === "gas") {
+        col = elevation > 0.76 ? genome.palette.high
+          : elevation > 0.58 ? genome.palette.accent
+          : elevation > 0.36 ? genome.palette.mid
           : genome.palette.base;
       } else {
-        col = elevation > 0.7 ? genome.palette.high
-          : elevation > 0.52 ? genome.palette.mid
-          : elevation > 0.36 ? genome.palette.base
-          : genome.palette.deep;
+        col = elevation > 0.68 ? genome.palette.high
+          : elevation > 0.54 ? genome.palette.accent
+          : elevation > 0.38 ? genome.palette.mid
+          : genome.palette.base;
       }
 
       if (safeStage >= 2 && craters.length > 0) {
@@ -427,21 +558,25 @@ export function renderPixelPlanetDataUrl(seed: number, stage: number, size = 64)
       }
 
       const ndotl = nx * lx + ny * ly + nz * lz;
-      const bayer = (BAYER4[(y & 3) * 4 + (x & 3)] / 16 - 0.5) * 0.16;
+      const bayer = (BAYER4[(y & 3) * 4 + (x & 3)] / 16 - 0.5) * 0.24;
       const lit = ndotl + bayer;
 
-      if (lit < 0.14) {
-        col = blendRgb(col, genome.palette.deep, 0.76);
-      } else if (lit < 0.36) {
-        col = blendRgb(col, genome.palette.deep, 0.38);
-      } else if (lit > 0.78) {
-        col = blendRgb(col, [255, 255, 255], 0.24);
+      if (!emissive) {
+        if (lit < 0.08) {
+          col = blendRgb(col, genome.palette.deep, 0.84);
+        } else if (lit < 0.28) {
+          col = blendRgb(col, genome.palette.deep, 0.5);
+        } else if (lit < 0.44) {
+          col = blendRgb(col, genome.palette.deep, 0.22);
+        } else if (lit > 0.8) {
+          col = blendRgb(col, [255, 255, 255], 0.28);
+        }
       }
 
-      if (safeStage >= 4 && ndotl < 0.22 && nz > 0.25) {
+      if (safeStage >= 4 && ndotl < 0.2 && nz > 0.22) {
         const city = hash2D(x + (seed % 13), y + (seed % 17), seed + 303);
-        if (city > 0.962) {
-          col = genome.palette.accent;
+        if (city > 0.955) {
+          col = [255, 224, 136];
         }
       }
 
@@ -449,23 +584,62 @@ export function renderPixelPlanetDataUrl(seed: number, stage: number, size = 64)
     }
   }
 
+  // 溢出球体轮廓的蓬松像素云团（阶段 4+）
+  if (safeStage >= 4 && safeSize >= 48) {
+    const cloudCount = safeStage === 5 ? 8 : 6;
+    const cloudColor: [number, number, number] = options?.weather === "storm" || options?.weather === "rain"
+      ? [206, 218, 232]
+      : options?.weather === "fog"
+      ? [226, 232, 238]
+      : [246, 248, 242];
+    const cloudShadow = blendRgb(cloudColor, genome.palette.deep, 0.22);
+    for (let ci = 0; ci < cloudCount; ci += 1) {
+      const ca = (ci / cloudCount) * Math.PI * 2 + (genome.phaseOffset % 3);
+      const distC = radius * (0.78 + rand() * 0.26);
+      const ccx = cx + Math.cos(ca) * distC;
+      const ccy = cy + Math.sin(ca) * distC * 0.88;
+      const blobs = 2 + (ci % 2);
+      for (let bi = 0; bi < blobs; bi += 1) {
+        const bx = ccx + (bi - 0.5) * radius * 0.2;
+        const by = ccy + (rand() - 0.5) * radius * 0.14;
+        const br = Math.max(1.8, radius * (0.14 + rand() * 0.08));
+        for (let dy = -Math.ceil(br); dy <= Math.ceil(br); dy += 1) {
+          for (let dx = -Math.ceil(br); dx <= Math.ceil(br); dx += 1) {
+            if (dx * dx + dy * dy <= br * br) {
+              const isShade = dy > br * 0.22 || dx * lx + dy * ly < -br * 0.2;
+              setPixel(data, safeSize, Math.round(bx + dx), Math.round(by + dy), isShade ? cloudShadow : cloudColor, 242);
+            }
+          }
+        }
+      }
+    }
+  }
+
   drawRingHalf(true);
 
+  // 伴星（阶段 3+ 明显可见并带明暗交界）
   const visibleMoons = safeStage >= 5 ? Math.max(1, genome.moonCount)
-    : safeStage >= 3 ? genome.moonCount
-    : safeStage >= 2 ? Math.min(1, genome.moonCount)
+    : safeStage >= 3 ? Math.max(1, genome.moonCount)
     : 0;
   for (let m = 0; m < visibleMoons; m += 1) {
-    const angle = (m === 0 ? -0.45 : 2.35) + genome.axialTilt;
-    const orbit = radius * (m === 0 ? 1.56 : 1.48);
+    const angle = (m === 0 ? 2.48 : -0.52) + genome.axialTilt;
+    const orbit = radius * (m === 0 ? 1.24 : 1.38);
     const mx = Math.round(cx + Math.cos(angle) * orbit);
     const my = Math.round(cy + Math.sin(angle) * orbit * 0.72);
-    const mr = safeSize >= 48 ? (m === 0 ? 2 : 1.5) : 1;
+    const mr = safeSize >= 80 ? (m === 0 ? 7 : 3.5) : safeSize >= 48 ? (m === 0 ? 4 : 2) : 1.4;
     for (let dy = -Math.ceil(mr); dy <= Math.ceil(mr); dy += 1) {
       for (let dx = -Math.ceil(mr); dx <= Math.ceil(mr); dx += 1) {
-        if (dx * dx + dy * dy <= mr * mr + 0.25) {
-          const lit = dx * lx + dy * ly > 0;
-          setPixel(data, safeSize, mx + dx, my + dy, lit ? genome.palette.high : genome.palette.deep, 255);
+        const d2 = dx * dx + dy * dy;
+        if (d2 <= mr * mr + 0.35) {
+          const mnx = dx / Math.max(1, mr);
+          const mny = dy / Math.max(1, mr);
+          const mDot = mnx * lx + mny * ly;
+          const craterN = valueNoise2D((dx + mx) * 0.55, (dy + my) * 0.55, seed + m * 97);
+          let mc = mDot > 0.15
+            ? blendRgb(genome.palette.mid, genome.palette.high, 0.35)
+            : blendRgb(genome.palette.deep, genome.palette.base, 0.32);
+          if (craterN > 0.72) mc = blendRgb(mc, genome.palette.deep, 0.32);
+          setPixel(data, safeSize, mx + dx, my + dy, mc, 255);
         }
       }
     }
@@ -479,4 +653,37 @@ export function renderPixelPlanetDataUrl(seed: number, stage: number, size = 64)
   }
   PLANET_CACHE.set(key, url);
   return url;
+}
+
+export type PlanetCodexMeta = {
+  rarity: "common" | "rare" | "epic";
+  rarityLabel: string;
+  tags: string[];
+  blurb: string;
+};
+
+export function getPlanetCodexMeta(genome: PlanetGenome): PlanetCodexMeta {
+  const score =
+    (genome.archetype === "core" || genome.archetype === "sakura" ? 2 : 0)
+    + (genome.hasRing ? 1 : 0)
+    + (genome.moonCount >= 2 ? 1 : 0)
+    + (genome.hasAurora ? 1 : 0);
+  const rarity = score >= 4 ? "epic" : score >= 2 ? "rare" : "common";
+  const rarityLabel = rarity === "epic" ? "史诗" : rarity === "rare" ? "稀有" : "常见";
+  const tags = [genome.archetypeLabel];
+  if (genome.hasRing) tags.push("行星环");
+  if (genome.moonCount > 0) tags.push(genome.moonCount >= 2 ? `伴星 ${genome.moonCount}` : "卫星");
+  if (genome.hasAurora) tags.push("极光");
+  const blurbMap: Record<PlanetArchetype, string> = {
+    terran: "蔚蓝潮海与暖色陆块并存，云团常常越过昼夜线。",
+    ocean: "深海之下藏着回响，每次对话都会推起一层新潮汐。",
+    gas: "流光条纹包裹气态大气层，碎屑沿斜向星环缓慢旋转。",
+    ice: "晶澈冰原折射星辉，极夜里浮现淡青极光。",
+    volcanic: "暗玄武岩裂开赤红脉络，热流在夜晚亮成星图。",
+    desert: "暖金沙海记录风向，日落时地平线泛出温柔琥珀光。",
+    moss: "高饱和苔原铺满大陆，像一颗漂浮在宇宙里的翡翠种子。",
+    sakura: "绯粉与明黄交错的奇异陆地，飘着细碎微光花屑。",
+    core: "柔和的内核光芒穿透夜色，像宇宙中一盏安静的灯。",
+  };
+  return { rarity, rarityLabel, tags, blurb: blurbMap[genome.archetype] };
 }

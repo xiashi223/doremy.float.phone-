@@ -32,6 +32,22 @@ export type StardwellFavorite = {
   savedAt: string;
 };
 
+export type StardwellWeatherPrefs = {
+  enabled: boolean;
+  cityName?: string;
+  lat?: number;
+  lon?: number;
+};
+
+export type StardwellWeatherCache = {
+  condition: "clear" | "cloudy" | "fog" | "rain" | "snow" | "storm";
+  label: string;
+  tempC?: number;
+  fetchedAt: number;
+  cityName?: string;
+  source: "live" | "seasonal";
+};
+
 export type StardwellState = {
   version: 1;
   planets: Record<string, StardwellPlanetProfile>;
@@ -39,6 +55,9 @@ export type StardwellState = {
   focusActiveMinutes: number;
   focusTodayDate: string;
   focusTodayMinutes: number;
+  lastOpenedAt?: string;
+  weatherPrefs?: StardwellWeatherPrefs;
+  weatherCache?: StardwellWeatherCache;
 };
 
 export type StardwellStageInfo = {
@@ -66,12 +85,12 @@ export type StardwellGrowthBreakdown = {
 };
 
 export const STARDWELL_STAGES: readonly StardwellStageInfo[] = [
-  { stage: 0, label: "星尘", description: "微光初聚，尚未凝成星核", minPoints: 0, nextPoints: 20 },
-  { stage: 1, label: "微核", description: "核心成形，偶有碎屑环绕", minPoints: 20, nextPoints: 80 },
-  { stage: 2, label: "岩壳", description: "表面沉降出最初的纹理", minPoints: 80, nextPoints: 200 },
-  { stage: 3, label: "潮汐", description: "大气层与云带开始流动", minPoints: 200, nextPoints: 450 },
-  { stage: 4, label: "栖光", description: "极光与微光点缀昼夜边界", minPoints: 450, nextPoints: 1000 },
-  { stage: 5, label: "星环", description: "轨道稳固，星环与伴星长驻", minPoints: 1000, nextPoints: null },
+  { stage: 0, label: "星尘", description: "碎岩与微光初聚，尚未凝成星核", minPoints: 0, nextPoints: 20 },
+  { stage: 1, label: "熔脉", description: "地壳裂开灼热脉络，核心正在苏醒", minPoints: 20, nextPoints: 80 },
+  { stage: 2, label: "晶壳", description: "高温渐退，表面凝成冷冽晶壳纹理", minPoints: 80, nextPoints: 200 },
+  { stage: 3, label: "伴星", description: "流浪卫星入轨，浅海与大陆展开", minPoints: 200, nextPoints: 450 },
+  { stage: 4, label: "云海", description: "云团溢出轮廓，夜侧亮起极光与灯火", minPoints: 450, nextPoints: 1000 },
+  { stage: 5, label: "星环", description: "宽幅星环稳固，生态与城邦长驻", minPoints: 1000, nextPoints: null },
 ];
 
 export const FAVORITE_GROWTH_WEIGHT = 8;
@@ -182,6 +201,39 @@ export function loadStardwellState(): StardwellState {
       ? Math.max(0, Math.floor(parsed.focusTodayMinutes))
       : 0;
 
+    const weatherPrefs = parsed.weatherPrefs && typeof parsed.weatherPrefs === "object"
+      ? {
+          enabled: parsed.weatherPrefs.enabled === true,
+          ...(typeof parsed.weatherPrefs.cityName === "string" && parsed.weatherPrefs.cityName.trim()
+            ? { cityName: parsed.weatherPrefs.cityName.trim().slice(0, 32) }
+            : {}),
+          ...(typeof parsed.weatherPrefs.lat === "number" && Number.isFinite(parsed.weatherPrefs.lat)
+            ? { lat: parsed.weatherPrefs.lat }
+            : {}),
+          ...(typeof parsed.weatherPrefs.lon === "number" && Number.isFinite(parsed.weatherPrefs.lon)
+            ? { lon: parsed.weatherPrefs.lon }
+            : {}),
+        }
+      : undefined;
+    const weatherCache = parsed.weatherCache && typeof parsed.weatherCache === "object" && typeof parsed.weatherCache.condition === "string"
+      ? {
+          condition: (["clear", "cloudy", "fog", "rain", "snow", "storm"].includes(parsed.weatherCache.condition)
+            ? parsed.weatherCache.condition
+            : "clear") as StardwellWeatherCache["condition"],
+          label: typeof parsed.weatherCache.label === "string" ? parsed.weatherCache.label.slice(0, 16) : "晴",
+          ...(typeof parsed.weatherCache.tempC === "number" && Number.isFinite(parsed.weatherCache.tempC)
+            ? { tempC: Math.round(parsed.weatherCache.tempC) }
+            : {}),
+          fetchedAt: typeof parsed.weatherCache.fetchedAt === "number" && Number.isFinite(parsed.weatherCache.fetchedAt)
+            ? parsed.weatherCache.fetchedAt
+            : 0,
+          ...(typeof parsed.weatherCache.cityName === "string" && parsed.weatherCache.cityName.trim()
+            ? { cityName: parsed.weatherCache.cityName.trim().slice(0, 32) }
+            : {}),
+          source: (parsed.weatherCache.source === "live" ? "live" : "seasonal") as "live" | "seasonal",
+        }
+      : undefined;
+
     return {
       version: 1,
       planets,
@@ -189,6 +241,9 @@ export function loadStardwellState(): StardwellState {
       focusActiveMinutes,
       focusTodayDate: today,
       focusTodayMinutes: savedDate === today ? rawToday : 0,
+      ...(typeof parsed.lastOpenedAt === "string" ? { lastOpenedAt: parsed.lastOpenedAt } : {}),
+      ...(weatherPrefs ? { weatherPrefs } : {}),
+      ...(weatherCache ? { weatherCache } : {}),
     };
   } catch {
     return createDefaultStardwellState();
@@ -420,6 +475,29 @@ export function exportFavoritesAsMarkdown(items: StardwellFavorite[], label: str
     lines.push("");
   }
   triggerDownload(`栖星收藏_${safeName}_${getTodayKey()}.md`, lines.join("\n"), "text/markdown;charset=utf-8");
+}
+
+export function updateWeatherPrefs(prefs: StardwellWeatherPrefs): StardwellState {
+  const state = loadStardwellState();
+  const nextState: StardwellState = { ...state, weatherPrefs: prefs };
+  saveStardwellState(nextState);
+  return nextState;
+}
+
+export function updateWeatherCache(cache: StardwellWeatherCache): StardwellState {
+  const state = loadStardwellState();
+  const nextState: StardwellState = { ...state, weatherCache: cache };
+  saveStardwellState(nextState);
+  return nextState;
+}
+
+export function touchStardwellOpenedAt(): number {
+  const state = loadStardwellState();
+  const nowMs = Date.now();
+  const prevMs = state.lastOpenedAt ? new Date(state.lastOpenedAt).getTime() : NaN;
+  const offlineHours = Number.isNaN(prevMs) ? 0 : Math.max(0, (nowMs - prevMs) / 3_600_000);
+  saveStardwellState({ ...state, lastOpenedAt: new Date(nowMs).toISOString() });
+  return offlineHours;
 }
 
 export function startStardwellActivityTracker(): () => void {
