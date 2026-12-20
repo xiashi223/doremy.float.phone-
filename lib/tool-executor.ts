@@ -28,6 +28,7 @@ import {
 import { buildSearchRequest, formatSearchResults, normalizeSearchProvider, parseSearchResponse, searchProviderMeta, type SearchProviderId } from "./search-providers";
 import { executeCustomAppToolCall } from "./custom-app-tool-runtime";
 import { executeCharacterMusicTool, isCharacterMusicToolName } from "./character-music-tools";
+import { executeStardwellShapingTool, isStardwellShapingToolName } from "./stardwell-planet-tools";
 import { executeLifeToolCall, isLifeToolName } from "./life/life-tools";
 import { appendLifeTimelineEntry, loadVirtualLifeState, saveVirtualLifeState } from "./life/life-storage";
 import { characterWorkspace, agentComputerRequest, isAgentComputerConfigured } from "./agent-computer";
@@ -1015,6 +1016,7 @@ async function executeInternalTool(call: ToolCall, context?: ToolExecutionContex
     if (isAnonymousQaToolName(call.name)) return executeAnonymousQaTool(call, context);
     if (isAppLockToolName(call.name)) return executeAppLockTool(call, context);
     if (isCharacterMusicToolName(call.name)) return executeCharacterMusicTool(call, context);
+    if (isStardwellShapingToolName(call.name)) return executeStardwellShapingTool(call, context);
     if (isDualPetToolName(call.name)) return executeDualPetTool(call, context);
     if (isNoteWallToolName(call.name)) return executeNoteWallTool(call, context);
     if (isPhotoWallToolName(call.name)) return executePhotoWallTool(call, context);
