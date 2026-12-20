@@ -1,5 +1,6 @@
 import { loadCharacters } from "./character-storage";
 import type { Character } from "./character-types";
+import { estimateTokens } from "./token-counter";
 import {
   getChatMessagePreview,
   isSystemInstructionMessage,
@@ -23,6 +24,7 @@ export type StardwellFloorItem = {
   mediaType: string;
   createdAt: string;
   charCount: number;
+  tokenCount: number;
 };
 
 export type StardwellChatSummary = {
@@ -35,6 +37,7 @@ export type StardwellChatSummary = {
   assistantMessageCount: number;
   userMessageCount: number;
   totalCharCount: number;
+  totalTokenCount: number;
   activeDays: number;
   firstMessageAt: string | null;
   lastMessageAt: string | null;
@@ -165,6 +168,7 @@ export function buildCharacterChatIndex(character: Character): {
   let assistantMessageCount = 0;
   let userMessageCount = 0;
   let totalCharCount = 0;
+  let totalTokenCount = 0;
   let firstMs = Number.POSITIVE_INFINITY;
   let lastMs = 0;
   let firstMessageAt: string | null = null;
@@ -175,6 +179,7 @@ export function buildCharacterChatIndex(character: Character): {
       if (msg.role === "assistant") assistantMessageCount += 1;
       else if (msg.role === "user") userMessageCount += 1;
       totalCharCount += text.length;
+      totalTokenCount += estimateTokens(text);
       const day = formatDateKey(msg.createdAt);
       if (day) {
         activeDaySet.add(day);
@@ -222,6 +227,7 @@ export function buildCharacterChatIndex(character: Character): {
         mediaType: msg.mediaType || "text",
         createdAt: msg.createdAt,
         charCount: text.length,
+        tokenCount: estimateTokens(text),
       });
     }
   }
@@ -251,6 +257,7 @@ export function buildCharacterChatIndex(character: Character): {
         mediaType: msg.mediaType || "text",
         createdAt: msg.createdAt,
         charCount: text.length,
+        tokenCount: estimateTokens(text),
       });
     }
   }
@@ -270,6 +277,7 @@ export function buildCharacterChatIndex(character: Character): {
       assistantMessageCount,
       userMessageCount,
       totalCharCount,
+      totalTokenCount,
       activeDays: activeDaySet.size,
       firstMessageAt,
       lastMessageAt,

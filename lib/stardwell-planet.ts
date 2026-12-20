@@ -48,6 +48,10 @@ export type PlanetGenome = {
   lightY: number;
   cloudDensity: number;
   phaseOffset: number;
+  iridescent: boolean;
+  edgeMotif: "none" | "sprout" | "crystal" | "spire" | "ears" | "bloom";
+  moonHasRing: boolean;
+  hasComet: boolean;
 };
 
 const ARCHETYPE_LIST: readonly { id: PlanetArchetype; label: string }[] = [
@@ -221,6 +225,11 @@ export function describePlanetGenome(seed: number): PlanetGenome {
 
   const lightAngle = -0.85 + (rand() - 0.5) * 0.9;
   const hasRing = arch.id === "gas" ? rand() < 0.78 : rand() < 0.52;
+  const iridescent = arch.id === "sakura" ? rand() < 0.68 : rand() < 0.28;
+  const motifPool: PlanetGenome["edgeMotif"][] = ["none", "none", "sprout", "crystal", "spire", "ears", "bloom"];
+  const edgeMotif = arch.id === "gas" ? "none" : (motifPool[Math.floor(rand() * motifPool.length)] ?? "none");
+  const moonHasRing = rand() < 0.36;
+  const hasComet = rand() < 0.34;
 
   return {
     seed,
@@ -254,6 +263,10 @@ export function describePlanetGenome(seed: number): PlanetGenome {
     lightY: Math.sin(lightAngle),
     cloudDensity: 0.2 + rand() * 0.55,
     phaseOffset: rand() * 100,
+    iridescent,
+    edgeMotif,
+    moonHasRing,
+    hasComet,
   };
 }
 
@@ -499,6 +512,20 @@ export function renderPixelPlanetDataUrl(
         } else {
           col = elevation > 0.62 ? genome.palette.high : elevation > 0.42 ? genome.palette.mid : genome.palette.base;
         }
+      } else if (genome.iridescent && safeStage >= 3) {
+        // 多色暮光虹彩带：天青 → 紫粉 → 奶黄 → 薄荷绿（粗 Bayer 抖动过渡）
+        const swirlI = fbm(tx * 2.1 + genome.phaseOffset * 0.4, ty * 2.3, seed + 223, 2) * 0.26;
+        const bandDither = (BAYER4[(y & 3) * 4 + (x & 3)] / 16 - 0.5) * 0.09;
+        const t = Math.max(0, Math.min(1, (ty + 1) * 0.5 + swirlI - 0.13 + bandDither));
+        const stopA: [number, number, number] = [146, 212, 248];
+        const stopB: [number, number, number] = [242, 168, 224];
+        const stopC: [number, number, number] = [254, 238, 164];
+        const stopD: [number, number, number] = [146, 226, 174];
+        if (t < 0.34) col = blendRgb(stopA, stopB, t / 0.34);
+        else if (t < 0.68) col = blendRgb(stopB, stopC, (t - 0.34) / 0.34);
+        else col = blendRgb(stopC, stopD, (t - 0.68) / 0.32);
+        if (elevation > 0.66) col = blendRgb(col, [252, 248, 255], 0.42);
+        else if (elevation < 0.34) col = blendRgb(col, genome.palette.base, 0.28);
       } else if (genome.archetype === "sakura") {
         col = elevation > 0.72 ? genome.palette.high
           : elevation > 0.58 ? genome.palette.accent
@@ -617,7 +644,81 @@ export function renderPixelPlanetDataUrl(
 
   drawRingHalf(true);
 
-  // 伴星（阶段 3+ 明显可见并带明暗交界）
+  // 轮廓边缘微型像素意象（阶段 3+ 显现，纯程序像素剪影）
+  if (safeStage >= 3 && safeSize >= 48 && genome.edgeMotif !== "none") {
+    const motifCount = safeStage >= 4 ? 3 : 2;
+    const scale = safeSize >= 80 ? 1 : 0;
+    const stemCol = blendRgb(genome.palette.mid, genome.palette.high, 0.42);
+    const tipCol = festTint ?? blendRgb(genome.palette.accent, [255, 244, 214], 0.35);
+    for (let mi = 0; mi < motifCount; mi += 1) {
+      const angle = -1.95 + mi * 0.46 + (genome.axialTilt * 0.6);
+      const ox = Math.cos(angle);
+      const oy = Math.sin(angle);
+      const txN = -oy;
+      const tyN = ox;
+      const bx = cx + ox * (radius - 0.5);
+      const by = cy + oy * (radius - 0.5);
+      const putLocal = (u: number, v: number, c: [number, number, number], a = 245) => {
+        const px = Math.round(bx + txN * u + ox * v);
+        const py = Math.round(by + tyN * u + oy * v);
+        setPixel(data, safeSize, px, py, c, a);
+      };
+      const h = scale ? 5 : 3;
+      if (genome.edgeMotif === "sprout") {
+        for (let v = 0; v <= h - 1; v += 1) putLocal(0, v, stemCol);
+        putLocal(-1, h, tipCol);
+        putLocal(1, h, tipCol);
+        if (scale) { putLocal(-2, h - 1, stemCol); putLocal(2, h - 1, stemCol); }
+      } else if (genome.edgeMotif === "ears") {
+        for (let v = 0; v <= h; v += 1) {
+          putLocal(-1, v, v >= h - 1 ? tipCol : stemCol);
+          putLocal(1, v, v >= h - 1 ? tipCol : stemCol);
+        }
+        if (scale) { putLocal(0, 0, stemCol); putLocal(-2, 0, stemCol); putLocal(2, 0, stemCol); }
+      } else if (genome.edgeMotif === "crystal") {
+        for (let v = 0; v <= h; v += 1) putLocal(0, v, v >= h - 1 ? [240, 250, 255] : tipCol);
+        if (scale) {
+          for (let v = 0; v <= 3; v += 1) putLocal(-2, v, stemCol);
+          for (let v = 0; v <= 2; v += 1) putLocal(2, v, tipCol);
+        }
+      } else if (genome.edgeMotif === "spire") {
+        for (let v = 0; v <= h + (scale ? 1 : 0); v += 1) putLocal(0, v, v === h + (scale ? 1 : 0) ? [255, 240, 172] : stemCol);
+        putLocal(-1, 1, stemCol);
+        putLocal(1, 1, stemCol);
+      } else if (genome.edgeMotif === "bloom") {
+        for (let v = 0; v <= h - 1; v += 1) putLocal(0, v, stemCol);
+        putLocal(0, h, [255, 244, 210]);
+        putLocal(-1, h, tipCol);
+        putLocal(1, h, tipCol);
+        putLocal(0, h + 1, tipCol);
+      }
+    }
+  }
+
+  // 弧形拖尾光带与彗星（阶段 4+ 或节日/节气当天随机触发）
+  if (safeSize >= 48 && (festTint || (genome.hasComet && safeStage >= 4))) {
+    const trailSteps = safeSize >= 80 ? 28 : 18;
+    const trailCol = festTint ?? blendRgb(genome.palette.accent, [255, 224, 244], 0.45);
+    const startAng = 2.65 + genome.axialTilt * 0.5;
+    for (let s = 0; s < trailSteps; s += 1) {
+      const frac = s / Math.max(1, trailSteps - 1);
+      const ang = startAng - frac * 1.45;
+      const rx = Math.cos(ang) * (radius * 1.38);
+      const ry = Math.sin(ang) * (radius * 0.78);
+      const px = Math.round(cx + rx * cosTilt - ry * sinTilt);
+      const py = Math.round(cy + rx * sinTilt + ry * cosTilt);
+      const alpha = Math.round(18 + frac * 170);
+      setPixel(data, safeSize, px, py, blendRgb(trailCol, [255, 255, 255], frac * 0.4), alpha);
+      if (s === trailSteps - 1) {
+        setPixel(data, safeSize, px + 1, py, [255, 250, 255], 240);
+        setPixel(data, safeSize, px - 1, py, [255, 250, 255], 220);
+        setPixel(data, safeSize, px, py + 1, trailCol, 220);
+        setPixel(data, safeSize, px, py - 1, trailCol, 220);
+      }
+    }
+  }
+
+  // 伴星（阶段 3+ 明显可见并带明暗交界，概率自带细环）
   const visibleMoons = safeStage >= 5 ? Math.max(1, genome.moonCount)
     : safeStage >= 3 ? Math.max(1, genome.moonCount)
     : 0;
@@ -643,6 +744,20 @@ export function renderPixelPlanetDataUrl(
         }
       }
     }
+    if (m === 0 && genome.moonHasRing && safeSize >= 48) {
+      const rIn = mr + 1.4;
+      const rOut = mr + (safeSize >= 80 ? 3.8 : 2.5);
+      for (let dy = -Math.ceil(rOut); dy <= Math.ceil(rOut); dy += 1) {
+        for (let dx = -Math.ceil(rOut); dx <= Math.ceil(rOut); dx += 1) {
+          const rx = dx * cosTilt + dy * sinTilt;
+          const ry = (-dx * sinTilt + dy * cosTilt) / 0.36;
+          const rd = Math.hypot(rx, ry);
+          if (rd >= rIn && rd <= rOut && (ry >= 0 || Math.hypot(dx, dy) > mr + 0.2)) {
+            setPixel(data, safeSize, mx + dx, my + dy, blendRgb(genome.palette.accent, genome.palette.high, 0.3), ry >= 0 ? 225 : 155);
+          }
+        }
+      }
+    }
   }
 
   ctx.putImageData(img, 0, 0);
@@ -663,17 +778,32 @@ export type PlanetCodexMeta = {
 };
 
 export function getPlanetCodexMeta(genome: PlanetGenome): PlanetCodexMeta {
+  const motifLabels: Record<PlanetGenome["edgeMotif"], string> = {
+    none: "",
+    sprout: "萌芽",
+    crystal: "晶簇",
+    spire: "尖塔",
+    ears: "耳影",
+    bloom: "花苞",
+  };
   const score =
     (genome.archetype === "core" || genome.archetype === "sakura" ? 2 : 0)
+    + (genome.iridescent ? 1 : 0)
     + (genome.hasRing ? 1 : 0)
+    + (genome.moonHasRing ? 1 : 0)
+    + (genome.hasComet ? 1 : 0)
     + (genome.moonCount >= 2 ? 1 : 0)
     + (genome.hasAurora ? 1 : 0);
   const rarity = score >= 4 ? "epic" : score >= 2 ? "rare" : "common";
   const rarityLabel = rarity === "epic" ? "史诗" : rarity === "rare" ? "稀有" : "常见";
   const tags = [genome.archetypeLabel];
+  if (genome.iridescent) tags.push("虹彩");
   if (genome.hasRing) tags.push("行星环");
-  if (genome.moonCount > 0) tags.push(genome.moonCount >= 2 ? `伴星 ${genome.moonCount}` : "卫星");
+  if (genome.moonCount > 0) tags.push(genome.moonHasRing ? "环月" : genome.moonCount >= 2 ? `伴星 ${genome.moonCount}` : "卫星");
+  if (genome.hasComet) tags.push("彗尾");
   if (genome.hasAurora) tags.push("极光");
+  const mLabel = motifLabels[genome.edgeMotif];
+  if (mLabel) tags.push(mLabel);
   const blurbMap: Record<PlanetArchetype, string> = {
     terran: "蔚蓝潮海与暖色陆块并存，云团常常越过昼夜线。",
     ocean: "深海之下藏着回响，每次对话都会推起一层新潮汐。",
