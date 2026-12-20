@@ -17,24 +17,21 @@
   box-sizing: border-box;
 }
 
-.sd button,
-.sd input,
-.sd textarea,
-.sd select {
+:where(.sd button, .sd input, .sd textarea, .sd select) {
   font-family: inherit;
   font-size: inherit;
   color: inherit;
   -webkit-tap-highlight-color: transparent;
 }
 
-.sd button {
+:where(.sd button) {
   border: 0;
   background: none;
   cursor: pointer;
   touch-action: manipulation;
 }
 
-.sd button:disabled {
+:where(.sd button:disabled) {
   opacity: 0.4;
   cursor: default;
 }
@@ -1083,7 +1080,7 @@
 
 /* 弹窗内大事件记时间线 */
 .sd-modal-tall {
-  max-height: 78%;
+  max-height: 84%;
   display: flex;
   flex-direction: column;
 }
@@ -1091,6 +1088,10 @@
   overflow-y: auto;
   min-height: 0;
   flex: 1;
+  padding-bottom: 18px;
+}
+.sd-modal-scroll > * {
+  flex-shrink: 0;
 }
 .sd-chronicle-item {
   padding: 9px 10px;

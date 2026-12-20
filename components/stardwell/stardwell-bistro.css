@@ -48,9 +48,9 @@
 }
 
 .sdb-mode-btn.active {
-  background: var(--c-input);
+  background: var(--c-text-title);
   border-color: var(--c-text-title);
-  color: var(--c-text-title);
+  color: var(--c-panel);
   font-weight: 600;
 }
 
@@ -83,13 +83,14 @@
 
 .sdb-select {
   width: 100%;
-  height: 32px;
-  border-radius: 8px;
+  min-height: 40px;
+  border-radius: 10px;
   border: 1px solid var(--c-card-border);
   background: var(--c-panel);
   color: var(--c-text-title);
-  padding: 0 8px;
+  padding: 7px 10px;
   font-size: calc(12px * var(--app-text-scale, 1));
+  line-height: 1.4;
   outline: none;
 }
 

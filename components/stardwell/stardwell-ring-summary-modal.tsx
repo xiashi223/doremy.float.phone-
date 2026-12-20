@@ -61,11 +61,6 @@ export function StardwellRingSummaryModal({
     [bistroState.summaries, character.id],
   );
 
-  const charBistroCount = useMemo(
-    () => bistroState.items.filter(i => i.ingredients.some(ing => ing.characterId === character.id)).length,
-    [bistroState.items, character.id],
-  );
-
   const recentQuotes = useMemo(() => {
     return [...floors]
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
@@ -80,8 +75,8 @@ export function StardwellRingSummaryModal({
 
   const statsText = useMemo(() => {
     const topMedia = summary.mediaCounts.slice(0, 3).map(m => `${m.label} ${m.count}`).join("、") || "文字为主";
-    return `总楼层 ${summary.growthMessageCount}，活跃天数 ${summary.activeDays}，私聊 ${summary.directSessionCount} / 群聊 ${summary.groupSessionCount}，主要类型：${topMedia}，茶歇藏品 ${charBistroCount} 件`;
-  }, [summary, charBistroCount]);
+    return `总楼层 ${summary.growthMessageCount}，活跃天数 ${summary.activeDays}，私聊 ${summary.directSessionCount} / 群聊 ${summary.groupSessionCount}，主要类型：${topMedia}`;
+  }, [summary]);
 
   const estTokens = useMemo(() => {
     return estimateRingSummaryTokens({
@@ -106,7 +101,7 @@ export function StardwellRingSummaryModal({
       planetName,
       summary,
       recentFavoriteContents: recentFavs,
-      bistroCount: charBistroCount,
+      bistroCount: 0,
     });
     setBistroState(addRingSummaryRecord(rec));
     onNotice("已生成 0 Token 速览纪要");
