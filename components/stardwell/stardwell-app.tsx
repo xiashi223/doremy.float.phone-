@@ -23,6 +23,7 @@ import {
 import { loadCharacters, CHARACTERS_UPDATED_EVENT } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
 import { hydrateChatStorage, isChatStorageHydrated } from "@/lib/chat-storage";
+import { estimateTokens } from "@/lib/token-counter";
 import {
   PRESET_CITIES,
   STAGE_EVOLUTION_STORIES,
@@ -1016,7 +1017,7 @@ export function StardwellApp({
                         </div>
                       )}
                       <div className="sd-item-foot">
-                        <span>{formatDateTime(fav.messageCreatedAt)}</span>
+                        <span>{formatDateTime(fav.messageCreatedAt)} · ≈{estimateTokens(fav.content)} tok</span>
                         <div className="sd-item-actions">
                           <button
                             type="button"
@@ -1186,7 +1187,7 @@ export function StardwellApp({
                           <div className="sd-item-body">{floor.text}</div>
                           <div className="sd-item-foot">
                             <span>{formatDateTime(floor.createdAt)}</span>
-                            <span>{floor.charCount} 字</span>
+                            <span>{floor.charCount} 字 · ≈{floor.tokenCount} tok</span>
                           </div>
                         </article>
                       );
@@ -1291,18 +1292,24 @@ export function StardwellApp({
                       <div className="sd-stat-label">收藏数</div>
                     </div>
                   </div>
-                  <div className="sd-grid-2" style={{ marginTop: 8 }}>
+                  <div className="sd-grid-3" style={{ marginTop: 8 }}>
                     <div className="sd-stat-tile">
-                      <div className="sd-stat-value" style={{ fontSize: "calc(14px * var(--app-text-scale, 1))" }}>
+                      <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>
                         {formatShortDate(selectedSummary.firstMessageAt)}
                       </div>
                       <div className="sd-stat-label">首次对话</div>
                     </div>
                     <div className="sd-stat-tile">
-                      <div className="sd-stat-value" style={{ fontSize: "calc(14px * var(--app-text-scale, 1))" }}>
+                      <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>
                         {formatShortDate(selectedSummary.lastMessageAt)}
                       </div>
                       <div className="sd-stat-label">最近对话</div>
+                    </div>
+                    <div className="sd-stat-tile">
+                      <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>
+                        ≈{selectedSummary.totalTokenCount.toLocaleString("zh-CN")}
+                      </div>
+                      <div className="sd-stat-label">估算 Token</div>
                     </div>
                   </div>
                 </section>
