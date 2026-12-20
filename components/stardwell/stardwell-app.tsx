@@ -18,7 +18,9 @@ import {
   RefreshCw,
   Search,
   Shuffle,
+  Sparkles,
   Trash2,
+  Wine,
   X,
 } from "lucide-react";
 import { loadCharacters, CHARACTERS_UPDATED_EVENT } from "@/lib/character-storage";
@@ -94,6 +96,18 @@ import {
   type StardwellFavorite,
   type StardwellState,
 } from "@/lib/stardwell-storage";
+import {
+  estimateWorldEventTokens,
+  generateWorldEventAi,
+} from "@/lib/stardwell-ai";
+import {
+  STARDWELL_BISTRO_UPDATED_EVENT,
+  loadBistroState,
+  setBistroPrefs,
+  type StardwellBistroState,
+} from "@/lib/stardwell-bistro-storage";
+import { StardwellBistroModal } from "./stardwell-bistro-modal";
+import { StardwellRingSummaryModal } from "./stardwell-ring-summary-modal";
 import "./stardwell.css";
 
 type TabId = "planet" | "favorites" | "floors" | "stats";
@@ -278,6 +292,10 @@ export function StardwellApp({
   const [expandedChronicleId, setExpandedChronicleId] = useState<string | null>(null);
   const [storyExpanded, setStoryExpanded] = useState(false);
   const [spriteInfoOpen, setSpriteInfoOpen] = useState(false);
+  const [bistroOpen, setBistroOpen] = useState(false);
+  const [ringSummaryOpen, setRingSummaryOpen] = useState(false);
+  const [bistroState, setBistroState] = useState<StardwellBistroState>(() => loadBistroState());
+  const [worldEventAiLoading, setWorldEventAiLoading] = useState(false);
   const [briefedInSession, setBriefedInSession] = useState(false);
   const [offlineHours, setOfflineHours] = useState(0);
   const [cityInput, setCityInput] = useState("");
@@ -313,12 +331,16 @@ export function StardwellApp({
       setHydrating(false);
     }
 
+    const syncBistro = () => setBistroState(loadBistroState());
+    syncBistro();
     window.addEventListener(STARDWELL_UPDATED_EVENT, syncAll);
     window.addEventListener(CHARACTERS_UPDATED_EVENT, syncAll);
+    window.addEventListener(STARDWELL_BISTRO_UPDATED_EVENT, syncBistro);
     return () => {
       cancelled = true;
       window.removeEventListener(STARDWELL_UPDATED_EVENT, syncAll);
       window.removeEventListener(CHARACTERS_UPDATED_EVENT, syncAll);
+      window.removeEventListener(STARDWELL_BISTRO_UPDATED_EVENT, syncBistro);
     };
   }, []);
 
@@ -700,18 +722,79 @@ export function StardwellApp({
     setState(loadStardwellState());
   };
 
-  const handleObserveDistrict = (districtId: CityDistrictId) => {
-    if (!selectedChar || !selectedPlanet || !narrativeCtx) return;
-    const result = generateDistrictObservation(narrativeCtx, districtId, selectedPlanet.storyProgress ?? {});
-    appendChronicleLog(result.record);
-    if (result.chainAdvanced) {
-      advanceStoryChainProgress(selectedChar.id, result.chainAdvanced.chainId);
+  const worldEventEstTokens = useMemo(() => {
+    if (!selectedChar || !selectedPlanet || !cityMetrics) return 0;
+    const pickedWb = pickFlavorItems(activeWorldBookFlavor, selectedPlanet.seed);
+    return estimateWorldEventTokens({
+      planetName: selectedPlanet.alias || `${selectedChar.name} · 星`,
+      districtName: CITY_DISTRICTS[0]?.name ?? "城区",
+      weatherText: `${effectiveWeather.label}${effectiveWeather.tempC !== undefined ? ` ${effectiveWeather.tempC}°C` : ""}`,
+      solarTermText: almanac.solarTerm.name,
+      metricsText: `人口 ${cityMetrics.populationLabel}，生态 ${cityMetrics.ecology}%，能源 ${cityMetrics.energy}%，幸福 ${cityMetrics.happiness}%`,
+      customSpriteLabel: selectedPlanet.customSprite?.label,
+      worldBookLabel: pickedWb.bookLabel || undefined,
+      worldBookSnippet: pickedWb.snippet || undefined,
+      worldBookTerms: activeWorldBookFlavor.terms,
+      previousTitles: savedChroniclesForChar.slice(0, 8).map(c => c.title),
+    });
+  }, [selectedChar, selectedPlanet, cityMetrics, effectiveWeather, almanac.solarTerm.name, activeWorldBookFlavor, savedChroniclesForChar]);
+
+  const handleObserveDistrict = async (districtId: CityDistrictId) => {
+    if (!selectedChar || !selectedPlanet || !narrativeCtx || !cityMetrics || worldEventAiLoading) return;
+    const districtName = CITY_DISTRICTS.find(d => d.id === districtId)?.name ?? "城区";
+    const localResult = generateDistrictObservation(narrativeCtx, districtId, selectedPlanet.storyProgress ?? {});
+
+    if (bistroState.worldEventUseAi) {
+      setWorldEventAiLoading(true);
+      try {
+        const pickedWb = pickFlavorItems(activeWorldBookFlavor, selectedPlanet.seed + Date.now());
+        const aiRes = await generateWorldEventAi({
+          characterId: selectedChar.id,
+          apiConfigId: bistroState.preferredAiConfigId,
+          planetName: selectedPlanet.alias || `${selectedChar.name} · 星`,
+          districtName,
+          weatherText: `${effectiveWeather.label}${effectiveWeather.tempC !== undefined ? ` ${effectiveWeather.tempC}°C` : ""}`,
+          solarTermText: almanac.solarTerm.name,
+          metricsText: `人口 ${cityMetrics.populationLabel}，生态 ${cityMetrics.ecology}%，能源 ${cityMetrics.energy}%，幸福 ${cityMetrics.happiness}%`,
+          customSpriteLabel: selectedPlanet.customSprite?.label,
+          worldBookLabel: pickedWb.bookLabel || undefined,
+          worldBookSnippet: pickedWb.snippet || undefined,
+          worldBookTerms: activeWorldBookFlavor.terms,
+          previousTitles: savedChroniclesForChar.slice(0, 8).map(c => c.title),
+        });
+        if (!aiRes.error && aiRes.expandedDetail) {
+          const aiRecord = {
+            ...localResult.record,
+            id: `ai_city_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+            badge: `${districtName} · AI`,
+            title: aiRes.title,
+            summary: aiRes.summary,
+            expandedDetail: aiRes.expandedDetail,
+            kind: "city" as const,
+          };
+          appendChronicleLog(aiRecord);
+          if (localResult.maybeChoice) upsertPendingChoice(localResult.maybeChoice);
+          if (localResult.maybeRequest) upsertResidentRequest(localResult.maybeRequest);
+          setState(loadStardwellState());
+          setExpandedChronicleId(aiRecord.id);
+          notify(`AI 已观测「${districtName}」（${aiRes.model || "默认模型"}）`);
+          return;
+        }
+        notify(aiRes.error ? `AI 推演未成功（${aiRes.error}），已切换本地观测` : "AI 返回为空，已切换本地观测");
+      } finally {
+        setWorldEventAiLoading(false);
+      }
     }
-    if (result.maybeChoice) upsertPendingChoice(result.maybeChoice);
-    if (result.maybeRequest) upsertResidentRequest(result.maybeRequest);
+
+    appendChronicleLog(localResult.record);
+    if (localResult.chainAdvanced) {
+      advanceStoryChainProgress(selectedChar.id, localResult.chainAdvanced.chainId);
+    }
+    if (localResult.maybeChoice) upsertPendingChoice(localResult.maybeChoice);
+    if (localResult.maybeRequest) upsertResidentRequest(localResult.maybeRequest);
     setState(loadStardwellState());
-    setExpandedChronicleId(result.record.id);
-    notify(`已观测「${CITY_DISTRICTS.find(d => d.id === districtId)?.name ?? "城区"}」`);
+    setExpandedChronicleId(localResult.record.id);
+    notify(`已观测「${districtName}」`);
   };
 
   const handleResolveChoice = (choiceId: string, pickOption: "a" | "b") => {
@@ -1056,6 +1139,23 @@ export function StardwellApp({
                           <div className="sd-stat-label">陪伴时长</div>
                           <div className="sd-stat-sub">{formatMinutes(selectedGrowth.focusMinutes)}</div>
                         </div>
+                      </div>
+                    </section>
+
+                    <section className="sd-card">
+                      <div className="sd-section-head">
+                        <span className="sd-section-title">茶歇与星环</span>
+                        <span className="sd-section-note">添头小玩法 · 默认 0 Token</span>
+                      </div>
+                      <div className="sd-grid-2">
+                        <button type="button" className="sd-btn" onClick={() => setBistroOpen(true)}>
+                          <Wine size={14} />
+                          <span>栖星茶歇{bistroState.items.length > 0 ? ` (${bistroState.items.length})` : ""}</span>
+                        </button>
+                        <button type="button" className="sd-btn" onClick={() => setRingSummaryOpen(true)}>
+                          <Sparkles size={14} />
+                          <span>星环总结</span>
+                        </button>
                       </div>
                     </section>
                   </>
@@ -1945,15 +2045,25 @@ export function StardwellApp({
                     城邦小互动只是添头：居民需求消耗的是独立「闲置余料」（当前 {surplusNourishment}），绝不扣减真实聊天数、收藏数或成长阶段。
                   </div>
 
+                  <label className="sdb-check-row" style={{ padding: "6px 9px", borderRadius: 9, border: "1px solid var(--c-card-border)", background: "var(--c-card)" }}>
+                    <input
+                      type="checkbox"
+                      checked={bistroState.worldEventUseAi === true}
+                      onChange={e => setBistroState(setBistroPrefs({ worldEventUseAi: e.target.checked }))}
+                    />
+                    <span>推演时调取 API（不重样，约 ≈{worldEventEstTokens} tok/次）</span>
+                  </label>
+
                   <div className="sd-district-grid">
                     {CITY_DISTRICTS.map(dist => (
                       <button
                         key={dist.id}
                         type="button"
                         className="sd-district-btn"
-                        onClick={() => handleObserveDistrict(dist.id)}
+                        disabled={worldEventAiLoading}
+                        onClick={() => void handleObserveDistrict(dist.id)}
                       >
-                        {dist.name}
+                        {worldEventAiLoading ? "观测中…" : dist.name}
                       </button>
                     ))}
                   </div>
@@ -2115,6 +2225,34 @@ export function StardwellApp({
             </div>
           </div>
         </div>
+      )}
+
+      {selectedChar && (
+        <StardwellBistroModal
+          open={bistroOpen}
+          onClose={() => setBistroOpen(false)}
+          onNotice={notify}
+          characters={characters}
+          selectedChar={selectedChar}
+          stardwellState={state}
+          almanac={almanac}
+          weather={effectiveWeather}
+          favorites={state.favorites}
+        />
+      )}
+
+      {selectedChar && selectedPlanet && selectedSummary && (
+        <StardwellRingSummaryModal
+          open={ringSummaryOpen}
+          onClose={() => setRingSummaryOpen(false)}
+          onNotice={notify}
+          character={selectedChar}
+          planetName={selectedPlanet.alias || `${selectedChar.name} · 星`}
+          summary={selectedSummary}
+          floors={selectedFloors}
+          favorites={state.favorites}
+          worldBookHint={activeWorldBookFlavor.bookNames.join("、") || undefined}
+        />
       )}
 
       {editingFav && (
