@@ -35,6 +35,7 @@ import { ChatPluginSlot } from "@/components/chat/chat-plugin-slot";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { ListeningInviteCard } from "@/components/chat/listening-invite-card";
 import { LyricShareCard } from "@/components/chat/lyric-share-card";
+import { GroupChainBubble, GroupPollBubble } from "@/components/chat/group-activity-cards";
 import { ThoughtBubbleIcon } from "@/components/chat/thought-bubble-icon";
 import { isUserThoughtSecret } from "@/lib/user-thought";
 import { CHAT_PLUGIN_SLOTS_CHANGED_EVENT, getChatPluginRuntime } from "@/lib/chat-plugin-runtime";
@@ -61,6 +62,13 @@ interface MessageBubbleProps {
     voiceResynthNonce?: number;
     /** 语音条开始/停止播放时通知外面，长按菜单好显示「播放」还是「停止播放」 */
     onVoicePlayingChange?: (playing: boolean) => void;
+    groupSelfKey?: string;
+    canManageGroupActivity?: (msg: ChatMessage) => boolean;
+    resolveGroupMemberName?: (key: string) => string;
+    onGroupPollVote?: (msg: ChatMessage, optionId: string) => void;
+    onGroupPollClose?: (msg: ChatMessage) => void;
+    onGroupChainJoin?: (msg: ChatMessage, text: string) => void;
+    onGroupChainClose?: (msg: ChatMessage) => void;
 }
 
 /** 聊天插件自定义消息气泡：把裸 DOM 容器交给注册了该 kind 的插件渲染 */
@@ -104,7 +112,7 @@ function PluginKindBubble({ msg, kind }: { msg: ChatMessage; kind: string }) {
  * Renders a message bubble based on its mediaType.
  * Falls back to ReactMarkdown for plain text messages.
  */
-export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charName, userName, onSystemMessage, groupSize, onShowDetail, characterId, onMusicPlay, onActionSelect, onMeetingInviteAction, displayContent, defaultTranslationExpanded = false, onVoiceTap, voicePlayNonce, voiceResynthNonce, onVoicePlayingChange }: MessageBubbleProps) {
+export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charName, userName, onSystemMessage, groupSize, onShowDetail, characterId, onMusicPlay, onActionSelect, onMeetingInviteAction, displayContent, defaultTranslationExpanded = false, onVoiceTap, voicePlayNonce, voiceResynthNonce, onVoicePlayingChange, groupSelfKey, canManageGroupActivity, resolveGroupMemberName, onGroupPollVote, onGroupPollClose, onGroupChainJoin, onGroupChainClose }: MessageBubbleProps) {
     switch (msg.mediaType) {
         case "red_packet":
             return <RedPacketBubble msg={msg} charName={charName} userName={userName} groupSize={groupSize} onShowDetail={onShowDetail} />;
@@ -148,6 +156,27 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
             return <VoiceMessageBubble msg={msg} characterId={characterId} onUpdate={onUpdate} defaultTranslationExpanded={defaultTranslationExpanded} onTap={onVoiceTap} playNonce={voicePlayNonce} resynthNonce={voiceResynthNonce} onPlayingChange={onVoicePlayingChange} />;
         case "meeting_invite":
             return <MeetingInviteBubble msg={msg} charName={charName} onAction={onMeetingInviteAction} />;
+        case "group_poll":
+            return (
+                <GroupPollBubble
+                    msg={msg}
+                    selfKey={groupSelfKey}
+                    canManage={canManageGroupActivity ? canManageGroupActivity(msg) : false}
+                    resolveMemberName={resolveGroupMemberName}
+                    onVote={onGroupPollVote}
+                    onClosePoll={onGroupPollClose}
+                />
+            );
+        case "group_chain":
+            return (
+                <GroupChainBubble
+                    msg={msg}
+                    selfKey={groupSelfKey}
+                    canManage={canManageGroupActivity ? canManageGroupActivity(msg) : false}
+                    onJoinChain={onGroupChainJoin}
+                    onCloseChain={onGroupChainClose}
+                />
+            );
         case "user_thought":
             return <UserThoughtBubble msg={msg} displayContent={displayContent} defaultTranslationExpanded={defaultTranslationExpanded} />;
         default: {
@@ -200,6 +229,8 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
         if (prev.msg.mediaData?.lyricShare?.text !== next.msg.mediaData?.lyricShare?.text) return false;
         if (prev.msg.mediaData?.momentShare?.body !== next.msg.mediaData?.momentShare?.body) return false;
         if (prev.msg.mediaData?.thoughtSecret !== next.msg.mediaData?.thoughtSecret) return false;
+        if (prev.msg.mediaData?.groupPoll !== next.msg.mediaData?.groupPoll) return false;
+        if (prev.msg.mediaData?.groupChain !== next.msg.mediaData?.groupChain) return false;
         if (prev.msg.mediaData?.awayReplyKind !== next.msg.mediaData?.awayReplyKind) return false;
         if (prev.msg.mediaData?.awayAssistantName !== next.msg.mediaData?.awayAssistantName) return false;
         if (prev.msg.mediaUrl !== next.msg.mediaUrl) return false;

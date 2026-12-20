@@ -27,6 +27,8 @@ import {
     applyGroupAdminAction,
     buildGroupAdminNoticeText,
     canGroupAdminAct,
+    canEditGroupMemberNickname,
+    canEditGroupMemberTitle,
     formatMuteDurationLabel,
     formatMuteRemainingLabel,
     getGroupMemberDisplayName,
@@ -1971,17 +1973,33 @@ export function ChatSettingsPanel({
                             {roleLabel(memberActionKey) ? `（${roleLabel(memberActionKey)}）` : ""}
                         </span>
                         <div className="flex flex-col gap-2 w-full">
-                            <button
-                                className="ui-btn ui-btn-ghost flex-1"
-                                onClick={() => {
-                                    setProfileNickDraft(getGroupNickname(session, memberActionKey));
-                                    setProfileTitleDraft(getGroupTitle(session, memberActionKey));
-                                    setEditingProfileKey(memberActionKey);
-                                    setMemberActionKey(null);
-                                }}
-                            >
-                                设置群昵称 / 头衔
-                            </button>
+                            {(() => {
+                                const canNick = canEditGroupMemberNickname(session, GROUP_SELF_KEY, memberActionKey);
+                                const canTitle = canEditGroupMemberTitle(session, GROUP_SELF_KEY, memberActionKey);
+                                if (!canNick && !canTitle) {
+                                    return (
+                                        <div className="menu-desc text-center py-1">
+                                            仅群主 / 管理员可修改他人群昵称与头衔
+                                        </div>
+                                    );
+                                }
+                                const btnLabel = canNick && canTitle
+                                    ? "设置群昵称 / 头衔"
+                                    : canNick ? "修改群昵称" : "设置群头衔";
+                                return (
+                                    <button
+                                        className="ui-btn ui-btn-ghost flex-1"
+                                        onClick={() => {
+                                            setProfileNickDraft(getGroupNickname(session, memberActionKey));
+                                            setProfileTitleDraft(getGroupTitle(session, memberActionKey));
+                                            setEditingProfileKey(memberActionKey);
+                                            setMemberActionKey(null);
+                                        }}
+                                    >
+                                        {btnLabel}
+                                    </button>
+                                );
+                            })()}
                             {canChallengeForCoup(memberActionKey) && (
                                 <button
                                     className="ui-btn ui-btn-danger flex-1"
@@ -2022,36 +2040,56 @@ export function ChatSettingsPanel({
                         <span className="modal-header-title">
                             设置群昵称 / 头衔（{getGroupMemberDisplayName(editingProfileKey, userName)}）
                         </span>
-                        <div className="flex flex-col gap-2 w-full">
-                            <label className="menu-desc ml-1">群昵称（留空恢复原名）</label>
-                            <Input
-                                value={profileNickDraft}
-                                placeholder={getGroupMemberDisplayName(editingProfileKey, userName)}
-                                onChange={e => setProfileNickDraft(e.target.value)}
-                            />
-                            <label className="menu-desc ml-1">群头衔（如「锦鲤」「摸鱼大王」，留空清除）</label>
-                            <Input
-                                value={profileTitleDraft}
-                                placeholder="输入自定义头衔"
-                                onChange={e => setProfileTitleDraft(e.target.value)}
-                            />
-                        </div>
-                        <div className="flex gap-2 w-full">
-                            <button className="ui-btn ui-btn-ghost flex-1" onClick={() => setEditingProfileKey(null)}>取消</button>
-                            <button
-                                className="ui-btn ui-btn-success flex-1"
-                                onClick={() => {
-                                    setGroupMemberProfile(session, editingProfileKey, {
-                                        nickname: profileNickDraft,
-                                        title: profileTitleDraft,
-                                    });
-                                    setEditingProfileKey(null);
-                                    setRosterVersion(v => v + 1);
-                                }}
-                            >
-                                保存
-                            </button>
-                        </div>
+                        {(() => {
+                            const canNick = canEditGroupMemberNickname(session, GROUP_SELF_KEY, editingProfileKey);
+                            const canTitle = canEditGroupMemberTitle(session, GROUP_SELF_KEY, editingProfileKey);
+                            return (
+                                <>
+                                    <div className="flex flex-col gap-2 w-full">
+                                        {canNick && (
+                                            <>
+                                                <label className="menu-desc ml-1">群昵称（留空恢复原名）</label>
+                                                <Input
+                                                    value={profileNickDraft}
+                                                    placeholder={getGroupMemberDisplayName(editingProfileKey, userName)}
+                                                    onChange={e => setProfileNickDraft(e.target.value)}
+                                                />
+                                            </>
+                                        )}
+                                        {canTitle ? (
+                                            <>
+                                                <label className="menu-desc ml-1">群头衔（如「锦鲤」「摸鱼大王」，留空清除）</label>
+                                                <Input
+                                                    value={profileTitleDraft}
+                                                    placeholder="输入自定义头衔"
+                                                    onChange={e => setProfileTitleDraft(e.target.value)}
+                                                />
+                                            </>
+                                        ) : (
+                                            <span className="menu-desc ml-1">群头衔仅群主 / 管理员可修改</span>
+                                        )}
+                                    </div>
+                                    <div className="flex gap-2 w-full">
+                                        <button className="ui-btn ui-btn-ghost flex-1" onClick={() => setEditingProfileKey(null)}>取消</button>
+                                        <button
+                                            className="ui-btn ui-btn-success flex-1"
+                                            onClick={() => {
+                                                const patch: { nickname?: string; title?: string } = {};
+                                                if (canNick) patch.nickname = profileNickDraft;
+                                                if (canTitle) patch.title = profileTitleDraft;
+                                                if (patch.nickname !== undefined || patch.title !== undefined) {
+                                                    setGroupMemberProfile(session, editingProfileKey, patch);
+                                                }
+                                                setEditingProfileKey(null);
+                                                setRosterVersion(v => v + 1);
+                                            }}
+                                        >
+                                            保存
+                                        </button>
+                                    </div>
+                                </>
+                            );
+                        })()}
                     </div>
                 </div>
             )}

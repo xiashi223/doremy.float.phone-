@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { loadCharacters, CHARACTERS_UPDATED_EVENT } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
-import { hydrateChatStorage, isChatStorageHydrated } from "@/lib/chat-storage";
+import { deleteChatMessage, hydrateChatStorage, isChatStorageHydrated } from "@/lib/chat-storage";
 import { estimateTokens } from "@/lib/token-counter";
 import {
   CITY_DISTRICTS,
@@ -301,6 +301,7 @@ export function StardwellApp({
   const [cityInput, setCityInput] = useState("");
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [selectedHmDay, setSelectedHmDay] = useState<string | null>(null);
+  const [tokenDistOpen, setTokenDistOpen] = useState(false);
 
   const notify = useCallback((msg: string) => {
     onNotice?.(msg);
@@ -1486,9 +1487,9 @@ export function StardwellApp({
                     <button
                       type="button"
                       className="sd-pill"
-                      onClick={() => setFloorSort(s => (s === "desc" ? "asc" : "desc"))}
+                      onClick={() => setFloorSort(s => (s === "desc" ? "asc" : s === "asc" ? "tokens" : "desc"))}
                     >
-                      {floorSort === "desc" ? "最新优先" : "最早优先"}
+                      {floorSort === "desc" ? "最新优先" : floorSort === "asc" ? "最早优先" : "Token 最多"}
                     </button>
                   </div>
 
@@ -1534,14 +1535,30 @@ export function StardwellApp({
                               <span>{floor.sessionLabel}</span>
                               {floor.isGroup && <span>群聊</span>}
                             </div>
-                            <button
-                              type="button"
-                              className={`sd-mini-btn${saved ? " active" : ""}`}
-                              onClick={() => handleToggleFloorFavorite(floor)}
-                            >
-                              <Bookmark size={11} />
-                              <span>{saved ? "已藏" : "收藏"}</span>
-                            </button>
+                            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                              <button
+                                type="button"
+                                className={`sd-mini-btn${saved ? " active" : ""}`}
+                                onClick={() => handleToggleFloorFavorite(floor)}
+                              >
+                                <Bookmark size={11} />
+                                <span>{saved ? "已藏" : "收藏"}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="sd-mini-btn"
+                                style={{ color: "var(--c-danger, #dc2626)" }}
+                                onClick={() => {
+                                  if (!window.confirm(`确定删除 #${floor.floorIndex} 这条聊天记录？删除后不可恢复，星球成长值会同步重算。`)) return;
+                                  deleteChatMessage(floor.messageId);
+                                  setRefreshTick(t => t + 1);
+                                  notify(`已删除 #${floor.floorIndex}（约 ${floor.tokenCount} tok）`);
+                                }}
+                              >
+                                <Trash2 size={11} />
+                                <span>删</span>
+                              </button>
+                            </div>
                           </div>
                           <div className="sd-item-body">{floor.text}</div>
                           <div className="sd-item-foot">
@@ -1664,12 +1681,17 @@ export function StardwellApp({
                       </div>
                       <div className="sd-stat-label">最近对话</div>
                     </div>
-                    <div className="sd-stat-tile">
+                    <button
+                      type="button"
+                      className="sd-stat-tile"
+                      style={{ textAlign: "left", cursor: "pointer", borderColor: "var(--c-text-title)" }}
+                      onClick={() => setTokenDistOpen(true)}
+                    >
                       <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>
                         ≈{selectedSummary.totalTokenCount.toLocaleString("zh-CN")}
                       </div>
-                      <div className="sd-stat-label">估算 Token</div>
-                    </div>
+                      <div className="sd-stat-label">估算 Token · 点看分布</div>
+                    </button>
                   </div>
                 </section>
 
@@ -2253,6 +2275,336 @@ export function StardwellApp({
           favorites={state.favorites}
           worldBookHint={activeWorldBookFlavor.bookNames.join("、") || undefined}
         />
+      )}
+
+      {tokenDistOpen && selectedChar && selectedSummary && (
+        <div className="sd-overlay" onClick={() => setTokenDistOpen(false)}>
+          <div className="sd-modal sd-modal-tall" onClick={e => e.stopPropagation()}>
+            <div className="sd-modal-head">
+              <h3>{selectedChar.name} · Token 分布</h3>
+              <button type="button" className="sd-icon-btn" onClick={() => setTokenDistOpen(false)} aria-label="关闭">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="sd-modal-body sd-modal-scroll">
+              {(() => {
+                const totalTok = Math.max(0, selectedSummary.totalTokenCount);
+                let assistantTok = 0;
+                let userTok = 0;
+                let directTok = 0;
+                let groupTok = 0;
+                const mediaTokMap = new Map<string, { label: string; tokens: number; count: number }>();
+                const sessionTokMap = new Map<string, { label: string; isGroup: boolean; tokens: number; count: number }>();
+                for (const floor of selectedFloors) {
+                  if (floor.role === "assistant") assistantTok += floor.tokenCount;
+                  else if (floor.role === "user") userTok += floor.tokenCount;
+                  if (floor.isGroup) groupTok += floor.tokenCount;
+                  else directTok += floor.tokenCount;
+                  const prevMedia = mediaTokMap.get(floor.mediaType) ?? { label: floor.mediaType, tokens: 0, count: 0 };
+                  mediaTokMap.set(floor.mediaType, { label: prevMedia.label, tokens: prevMedia.tokens + floor.tokenCount, count: prevMedia.count + 1 });
+                  const prevSess = sessionTokMap.get(floor.sessionId) ?? { label: floor.sessionLabel, isGroup: floor.isGroup, tokens: 0, count: 0 };
+                  sessionTokMap.set(floor.sessionId, { label: prevSess.label, isGroup: prevSess.isGroup, tokens: prevSess.tokens + floor.tokenCount, count: prevSess.count + 1 });
+                }
+                const mediaRows = Array.from(mediaTokMap.entries())
+                  .map(([type, info]) => {
+                    const matched = selectedSummary.mediaCounts.find(m => m.type === type);
+                    return { type, label: matched?.label || info.label || "文字", tokens: info.tokens, count: info.count };
+                  })
+                  .sort((a, b) => b.tokens - a.tokens);
+                const maxMediaTok = Math.max(1, mediaRows[0]?.tokens ?? 1);
+                const sessionRows = Array.from(sessionTokMap.entries())
+                  .map(([id, info]) => ({ id, ...info }))
+                  .sort((a, b) => b.tokens - a.tokens);
+                const maxSessionTok = Math.max(1, sessionRows[0]?.tokens ?? 1);
+                const topFloors = [...selectedFloors].sort((a, b) => b.tokenCount - a.tokenCount).slice(0, 5);
+                const pct = (val: number) => (totalTok > 0 ? Math.round((val / totalTok) * 100) : 0);
+
+                return (
+                  <>
+                    <div className="sd-grid-2">
+                      <div className="sd-stat-tile">
+                        <div className="sd-stat-value">≈{totalTok.toLocaleString("zh-CN")}</div>
+                        <div className="sd-stat-label">总估算 Token</div>
+                      </div>
+                      <div className="sd-stat-tile">
+                        <div className="sd-stat-value">{selectedFloors.length > 0 ? Math.round(totalTok / selectedFloors.length) : 0}</div>
+                        <div className="sd-stat-label">单楼层均值</div>
+                      </div>
+                    </div>
+
+                    <div className="sd-grid-2">
+                      <div className="sd-stat-tile">
+                        <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>≈{assistantTok.toLocaleString("zh-CN")}</div>
+                        <div className="sd-stat-label">角色发言 · {pct(assistantTok)}%</div>
+                      </div>
+                      <div className="sd-stat-tile">
+                        <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>≈{userTok.toLocaleString("zh-CN")}</div>
+                        <div className="sd-stat-label">我的发言 · {pct(userTok)}%</div>
+                      </div>
+                      <div className="sd-stat-tile">
+                        <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>≈{directTok.toLocaleString("zh-CN")}</div>
+                        <div className="sd-stat-label">私聊 · {pct(directTok)}%</div>
+                      </div>
+                      <div className="sd-stat-tile">
+                        <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>≈{groupTok.toLocaleString("zh-CN")}</div>
+                        <div className="sd-stat-label">群聊 · {pct(groupTok)}%</div>
+                      </div>
+                    </div>
+
+                    {mediaRows.length > 0 && (
+                      <div className="sd-chronicle-item">
+                        <div className="sd-section-head">
+                          <span className="sd-section-title">按消息类型</span>
+                          <span className="sd-section-note">{mediaRows.length} 类</span>
+                        </div>
+                        {mediaRows.map(item => (
+                          <div key={item.type} className="sd-media-row">
+                            <span className="sd-media-label">{item.label}</span>
+                            <div className="sd-media-track">
+                              <div
+                                className="sd-media-fill"
+                                style={{ width: `${Math.max(3, Math.round((item.tokens / maxMediaTok) * 100))}%` }}
+                              />
+                            </div>
+                            <span className="sd-media-count" style={{ width: "auto", minWidth: 52, textAlign: "right" }}>≈{item.tokens.toLocaleString("zh-CN")}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {sessionRows.length > 0 && (
+                      <div className="sd-chronicle-item">
+                        <div className="sd-section-head">
+                          <span className="sd-section-title">按会话占比</span>
+                          <span className="sd-section-note">{sessionRows.length} 个会话</span>
+                        </div>
+                        {sessionRows.map(item => (
+                          <div key={item.id} className="sd-media-row">
+                            <span className="sd-media-label" title={item.label}>{item.label}{item.isGroup ? "（群）" : ""}</span>
+                            <div className="sd-media-track">
+                              <div
+                                className="sd-media-fill"
+                                style={{ width: `${Math.max(3, Math.round((item.tokens / maxSessionTok) * 100))}%` }}
+                              />
+                            </div>
+                            <span className="sd-media-count" style={{ width: "auto", minWidth: 52, textAlign: "right" }}>≈{item.tokens.toLocaleString("zh-CN")}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {topFloors.length > 0 && (
+                      <div className="sd-chronicle-item">
+                        <div className="sd-section-head">
+                          <span className="sd-section-title">单条占用 Top 5</span>
+                          <span className="sd-section-note">按估算 Token 降序</span>
+                        </div>
+                        {topFloors.map(floor => (
+                          <div key={floor.key} className="sd-item-card">
+                            <div className="sd-item-head">
+                              <div className="sd-item-meta">
+                                <span className="sd-item-floor">#{floor.floorIndex}</span>
+                                <span className="sd-item-sender">{floor.senderName}</span>
+                                <span>{floor.sessionLabel}</span>
+                              </div>
+                              <span className="sd-badge">≈{floor.tokenCount} tok</span>
+                            </div>
+                            <div className="sd-item-body">
+                              {floor.text.length > 72 ? `${floor.text.slice(0, 72)}…` : floor.text}
+                            </div>
+                            <div className="sd-item-foot">
+                              <span>{floor.charCount} 字 · {formatDateTime(floor.createdAt)}</span>
+                              <button
+                                type="button"
+                                className="sd-mini-btn"
+                                onClick={() => {
+                                  setTokenDistOpen(false);
+                                  setTab("floors");
+                                  setFloorSort("tokens");
+                                  setFloorLimit(FLOOR_PAGE_SIZE);
+                                }}
+                              >
+                                去楼层排序
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+            <div className="sd-modal-foot">
+              <button type="button" className="sd-btn sd-btn-compact" onClick={() => setTokenDistOpen(false)}>关闭</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tokenDistOpen && selectedChar && selectedSummary && (
+        <div className="sd-overlay" onClick={() => setTokenDistOpen(false)}>
+          <div className="sd-modal sd-modal-tall" onClick={e => e.stopPropagation()}>
+            <div className="sd-modal-head">
+              <h3>{selectedChar.name} · Token 分布</h3>
+              <button type="button" className="sd-icon-btn" onClick={() => setTokenDistOpen(false)} aria-label="关闭">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="sd-modal-body sd-modal-scroll">
+              {(() => {
+                const totalTok = Math.max(0, selectedSummary.totalTokenCount);
+                let assistantTok = 0;
+                let userTok = 0;
+                let directTok = 0;
+                let groupTok = 0;
+                const mediaTokMap = new Map<string, { label: string; tokens: number; count: number }>();
+                const sessionTokMap = new Map<string, { label: string; isGroup: boolean; tokens: number; count: number }>();
+                for (const floor of selectedFloors) {
+                  if (floor.role === "assistant") assistantTok += floor.tokenCount;
+                  else if (floor.role === "user") userTok += floor.tokenCount;
+                  if (floor.isGroup) groupTok += floor.tokenCount;
+                  else directTok += floor.tokenCount;
+                  const prevMedia = mediaTokMap.get(floor.mediaType) ?? { label: floor.mediaType, tokens: 0, count: 0 };
+                  mediaTokMap.set(floor.mediaType, { label: prevMedia.label, tokens: prevMedia.tokens + floor.tokenCount, count: prevMedia.count + 1 });
+                  const prevSess = sessionTokMap.get(floor.sessionId) ?? { label: floor.sessionLabel, isGroup: floor.isGroup, tokens: 0, count: 0 };
+                  sessionTokMap.set(floor.sessionId, { label: prevSess.label, isGroup: prevSess.isGroup, tokens: prevSess.tokens + floor.tokenCount, count: prevSess.count + 1 });
+                }
+                const mediaRows = Array.from(mediaTokMap.entries())
+                  .map(([type, info]) => {
+                    const matched = selectedSummary.mediaCounts.find(m => m.type === type);
+                    return { type, label: matched?.label || info.label || "文字", tokens: info.tokens, count: info.count };
+                  })
+                  .sort((a, b) => b.tokens - a.tokens);
+                const maxMediaTok = Math.max(1, mediaRows[0]?.tokens ?? 1);
+                const sessionRows = Array.from(sessionTokMap.entries())
+                  .map(([id, info]) => ({ id, ...info }))
+                  .sort((a, b) => b.tokens - a.tokens);
+                const maxSessionTok = Math.max(1, sessionRows[0]?.tokens ?? 1);
+                const topFloors = [...selectedFloors].sort((a, b) => b.tokenCount - a.tokenCount).slice(0, 5);
+                const pct = (val: number) => (totalTok > 0 ? Math.round((val / totalTok) * 100) : 0);
+
+                return (
+                  <>
+                    <div className="sd-grid-2">
+                      <div className="sd-stat-tile">
+                        <div className="sd-stat-value">≈{totalTok.toLocaleString("zh-CN")}</div>
+                        <div className="sd-stat-label">总估算 Token</div>
+                      </div>
+                      <div className="sd-stat-tile">
+                        <div className="sd-stat-value">{selectedFloors.length > 0 ? Math.round(totalTok / selectedFloors.length) : 0}</div>
+                        <div className="sd-stat-label">单楼层均值</div>
+                      </div>
+                    </div>
+
+                    <div className="sd-grid-2">
+                      <div className="sd-stat-tile">
+                        <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>≈{assistantTok.toLocaleString("zh-CN")}</div>
+                        <div className="sd-stat-label">角色发言 · {pct(assistantTok)}%</div>
+                      </div>
+                      <div className="sd-stat-tile">
+                        <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>≈{userTok.toLocaleString("zh-CN")}</div>
+                        <div className="sd-stat-label">我的发言 · {pct(userTok)}%</div>
+                      </div>
+                      <div className="sd-stat-tile">
+                        <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>≈{directTok.toLocaleString("zh-CN")}</div>
+                        <div className="sd-stat-label">私聊 · {pct(directTok)}%</div>
+                      </div>
+                      <div className="sd-stat-tile">
+                        <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>≈{groupTok.toLocaleString("zh-CN")}</div>
+                        <div className="sd-stat-label">群聊 · {pct(groupTok)}%</div>
+                      </div>
+                    </div>
+
+                    {mediaRows.length > 0 && (
+                      <div className="sd-chronicle-item">
+                        <div className="sd-section-head">
+                          <span className="sd-section-title">按消息类型</span>
+                          <span className="sd-section-note">{mediaRows.length} 类</span>
+                        </div>
+                        {mediaRows.map(item => (
+                          <div key={item.type} className="sd-media-row">
+                            <span className="sd-media-label">{item.label}</span>
+                            <div className="sd-media-track">
+                              <div
+                                className="sd-media-fill"
+                                style={{ width: `${Math.max(3, Math.round((item.tokens / maxMediaTok) * 100))}%` }}
+                              />
+                            </div>
+                            <span className="sd-media-count" style={{ width: "auto", minWidth: 52, textAlign: "right" }}>≈{item.tokens.toLocaleString("zh-CN")}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {sessionRows.length > 0 && (
+                      <div className="sd-chronicle-item">
+                        <div className="sd-section-head">
+                          <span className="sd-section-title">按会话占比</span>
+                          <span className="sd-section-note">{sessionRows.length} 个会话</span>
+                        </div>
+                        {sessionRows.map(item => (
+                          <div key={item.id} className="sd-media-row">
+                            <span className="sd-media-label" title={item.label}>{item.label}{item.isGroup ? "（群）" : ""}</span>
+                            <div className="sd-media-track">
+                              <div
+                                className="sd-media-fill"
+                                style={{ width: `${Math.max(3, Math.round((item.tokens / maxSessionTok) * 100))}%` }}
+                              />
+                            </div>
+                            <span className="sd-media-count" style={{ width: "auto", minWidth: 52, textAlign: "right" }}>≈{item.tokens.toLocaleString("zh-CN")}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {topFloors.length > 0 && (
+                      <div className="sd-chronicle-item">
+                        <div className="sd-section-head">
+                          <span className="sd-section-title">单条占用 Top 5</span>
+                          <span className="sd-section-note">按估算 Token 降序</span>
+                        </div>
+                        {topFloors.map(floor => (
+                          <div key={floor.key} className="sd-item-card">
+                            <div className="sd-item-head">
+                              <div className="sd-item-meta">
+                                <span className="sd-item-floor">#{floor.floorIndex}</span>
+                                <span className="sd-item-sender">{floor.senderName}</span>
+                                <span>{floor.sessionLabel}</span>
+                              </div>
+                              <span className="sd-badge">≈{floor.tokenCount} tok</span>
+                            </div>
+                            <div className="sd-item-body">
+                              {floor.text.length > 72 ? `${floor.text.slice(0, 72)}…` : floor.text}
+                            </div>
+                            <div className="sd-item-foot">
+                              <span>{floor.charCount} 字 · {formatDateTime(floor.createdAt)}</span>
+                              <button
+                                type="button"
+                                className="sd-mini-btn"
+                                onClick={() => {
+                                  setTokenDistOpen(false);
+                                  setTab("floors");
+                                  setFloorSort("tokens");
+                                  setFloorLimit(FLOOR_PAGE_SIZE);
+                                }}
+                              >
+                                去楼层排序
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+            <div className="sd-modal-foot">
+              <button type="button" className="sd-btn sd-btn-compact" onClick={() => setTokenDistOpen(false)}>关闭</button>
+            </div>
+          </div>
+        </div>
       )}
 
       {editingFav && (

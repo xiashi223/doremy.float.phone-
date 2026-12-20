@@ -76,7 +76,7 @@ import { useKeyboardDismissAutoSend } from "@/components/chat/use-keyboard-dismi
 import { cancelBailoutKey } from "@/lib/push-bailout-client";
 import { PENDING_REPLY_PREFIX } from "@/lib/friend-request-engine";
 import type { UserIdentity } from "@/components/settings/user-identity";
-import { AlertCircle, Blocks, Check, Trash2, User, ChevronLeft, ChevronRight, Clapperboard, Clock, Gift, Headphones, Languages, Loader2, MoreHorizontal, X } from "lucide-react";
+import { AlertCircle, BarChart2, Blocks, Check, Trash2, User, ChevronLeft, ChevronRight, Clapperboard, Clock, Gift, Headphones, Languages, ListOrdered, Loader2, MoreHorizontal, X } from "lucide-react";
 import { ChatListeningBar } from "./chat-listening-bar";
 import ChatMusicPanel, { ListeningStatus } from "@/components/music/chat-music-panel";
 import { ContactProfilePage } from "./contact-profile-page";
@@ -116,6 +116,8 @@ import {
 import { abortableDelay, throwIfAborted } from "@/lib/abort-utils";
 import { GROUP_SELF_KEY, canGroupAdminAct, applyGroupAdminAction, buildGroupAdminNoticeText, getGroupMemberDisplayName, getGroupMemberPreferredName, getGroupMuteRemainingMs, getGroupRole, getGroupTitle, isGroupMuted, formatMuteRemainingLabel, resolveGroupMemberKeyByName, resolveGroupCoupDuel, type GroupAdminAction, type GroupCoupGame, type GroupCoupRpsChoice } from "@/lib/group-admin";
 import { GroupUsurpModal } from "./group-usurp-modal";
+import { GroupChainCreateModal, GroupPollCreateModal } from "./group-activity-cards";
+import { closeGroupChainData, closeGroupPollData, createGroupChainData, createGroupPollData, extractGroupActivityDirectives, setGroupPollVoteByAi, toggleGroupPollVote, upsertGroupChainEntry } from "@/lib/group-activities";
 import { extractTextToolDirectiveText } from "@/lib/text-tool-protocol";
 import { emitChatPluginEvent, getChatPluginHookBus, runChatPluginTransform } from "@/lib/chat-plugin-hooks";
 import { CHAT_PLUGIN_TOAST_EVENT, getChatPluginRuntime } from "@/lib/chat-plugin-runtime";
@@ -244,6 +246,8 @@ const CHAT_VISUAL_MEDIA_TYPES = new Set([
     "video",
     "quote",
     "media_file",
+    "group_poll",
+    "group_chain",
     "user_thought",
 ]);
 
@@ -294,6 +298,8 @@ const CHAT_MEDIA_BUBBLE_TYPES = new Set([
     "moment_share",
     "app_card",
     "media_file",
+    "group_poll",
+    "group_chain",
     "user_thought",
 ]);
 
@@ -601,7 +607,7 @@ type PendingMessageJump = {
 };
 
 const TRANSIENT_MESSAGE_PREFIX = "ui-transient-";
-type RichModalKind = "photo" | "text_photo" | "red_packet" | "transfer" | "location" | "transfer_target" | "voice_msg" | "gift" | "system_instruction" | "file";
+type RichModalKind = "photo" | "text_photo" | "red_packet" | "transfer" | "location" | "transfer_target" | "voice_msg" | "gift" | "system_instruction" | "file" | "group_poll" | "group_chain";
 type ChatTextInputHandle = {
     appendText: (text: string, options?: { focus?: boolean }) => void;
     clear: () => void;
@@ -883,6 +889,10 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><text x="12" y="16" textAnchor="middle" fontSize="12" fill="var(--c-text)" stroke="none">¥</text></svg>, label: "转账", onClick: () => onOpenRichModal(isGroup ? "transfer_target" : "transfer") },
         { icon: <Gift size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "礼物", onClick: () => onOpenRichModal("gift") },
         { icon: <Headphones size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "一起听", onClick: onInviteListenTogether },
+        ...(isGroup ? [
+            { icon: <BarChart2 size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "群投票", onClick: () => onOpenRichModal("group_poll") },
+            { icon: <ListOrdered size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "群接龙", onClick: () => onOpenRichModal("group_chain") },
+        ] : []),
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>, label: "位置", onClick: () => onOpenRichModal("location") },
         { icon: <MoreHorizontal size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "管理工具栏", onClick: () => { onTogglePlusMenu(); setShowToolbarSettings(true); } },
         ...customPlusActions.map(action => ({
@@ -2849,6 +2859,108 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
         setMessages(prev => [...prev, sysMsg]);
     };
 
+    const resolveGroupMemberName = (key: string): string => {
+        const userN = userIdentity?.name || "我";
+        return getGroupMemberPreferredName(session, key, userN);
+    };
+
+    const canManageGroupActivity = (msg: ChatMessage): boolean => {
+        if (!session.isGroup || session.isSpectator) return false;
+        const myRole = getGroupRole(session, GROUP_SELF_KEY);
+        if (myRole === "owner" || myRole === "admin") return true;
+        const creatorKey = msg.mediaData?.groupPoll?.creatorKey || msg.mediaData?.groupChain?.creatorKey;
+        return creatorKey === GROUP_SELF_KEY;
+    };
+
+    const updateStoredGroupActivity = (msgId: string, updater: (msg: ChatMessage) => ChatMessage["mediaData"] | null) => {
+        const latest = loadChatMessages(session.id).find(m => m.id === msgId);
+        if (!latest) return;
+        const nextData = updater(latest);
+        if (!nextData) return;
+        updateMessageMediaData(msgId, nextData);
+        setMessages(prev => prev.map(m => (m.id === msgId ? { ...m, mediaData: nextData } : m)));
+    };
+
+    const handleGroupPollVote = (msg: ChatMessage, optionId: string) => {
+        if (!session.isGroup || session.isSpectator) return;
+        updateStoredGroupActivity(msg.id, latest => {
+            if (!latest.mediaData?.groupPoll) return null;
+            const nextPoll = toggleGroupPollVote(latest.mediaData.groupPoll, GROUP_SELF_KEY, optionId);
+            if (nextPoll === latest.mediaData.groupPoll) return null;
+            return { ...latest.mediaData, groupPoll: nextPoll };
+        });
+    };
+
+    const handleGroupPollClose = (msg: ChatMessage) => {
+        if (!canManageGroupActivity(msg)) return;
+        updateStoredGroupActivity(msg.id, latest => {
+            if (!latest.mediaData?.groupPoll) return null;
+            const nextPoll = closeGroupPollData(latest.mediaData.groupPoll);
+            if (nextPoll === latest.mediaData.groupPoll) return null;
+            return { ...latest.mediaData, groupPoll: nextPoll };
+        });
+    };
+
+    const handleGroupChainJoin = (msg: ChatMessage, text: string) => {
+        if (!session.isGroup || session.isSpectator) return;
+        const myName = resolveGroupMemberName(GROUP_SELF_KEY);
+        updateStoredGroupActivity(msg.id, latest => {
+            if (!latest.mediaData?.groupChain) return null;
+            const nextChain = upsertGroupChainEntry(latest.mediaData.groupChain, GROUP_SELF_KEY, myName, text);
+            if (nextChain === latest.mediaData.groupChain) return null;
+            return { ...latest.mediaData, groupChain: nextChain };
+        });
+    };
+
+    const handleGroupChainClose = (msg: ChatMessage) => {
+        if (!canManageGroupActivity(msg)) return;
+        updateStoredGroupActivity(msg.id, latest => {
+            if (!latest.mediaData?.groupChain) return null;
+            const nextChain = closeGroupChainData(latest.mediaData.groupChain);
+            if (nextChain === latest.mediaData.groupChain) return null;
+            return { ...latest.mediaData, groupChain: nextChain };
+        });
+    };
+
+    const applyAIGroupActivityDirectives = (
+        characterId: string,
+        characterName: string,
+        directives: ReturnType<typeof extractGroupActivityDirectives>,
+    ) => {
+        if (!session.isGroup) return;
+        if (directives.votes.length === 0 && directives.chains.length === 0) return;
+        const freshMessages = loadChatMessages(session.id);
+        const openPolls = freshMessages.filter(m => !m.isRetracted && m.mediaType === "group_poll" && m.mediaData?.groupPoll?.status === "open");
+        const openChains = freshMessages.filter(m => !m.isRetracted && m.mediaType === "group_chain" && m.mediaData?.groupChain?.status === "open");
+
+        for (const v of directives.votes) {
+            const target = v.title
+                ? [...openPolls].reverse().find(m => m.mediaData?.groupPoll?.title.includes(v.title!))
+                : openPolls[openPolls.length - 1];
+            if (!target?.mediaData?.groupPoll) continue;
+            const nextPoll = setGroupPollVoteByAi(target.mediaData.groupPoll, characterId, v.option);
+            if (!nextPoll) continue;
+            const nextData = { ...target.mediaData, groupPoll: nextPoll };
+            target.mediaData = nextData;
+            updateMessageMediaData(target.id, nextData);
+            setMessages(prev => prev.map(m => (m.id === target.id ? { ...m, mediaData: nextData } : m)));
+        }
+
+        const memberDisplay = getGroupMemberPreferredName(session, characterId, userIdentity?.name || "用户") || characterName;
+        for (const c of directives.chains) {
+            const target = c.title
+                ? [...openChains].reverse().find(m => m.mediaData?.groupChain?.title.includes(c.title!))
+                : openChains[openChains.length - 1];
+            if (!target?.mediaData?.groupChain) continue;
+            const nextChain = upsertGroupChainEntry(target.mediaData.groupChain, characterId, memberDisplay, c.text);
+            if (nextChain === target.mediaData.groupChain) continue;
+            const nextData = { ...target.mediaData, groupChain: nextChain };
+            target.mediaData = nextData;
+            updateMessageMediaData(target.id, nextData);
+            setMessages(prev => prev.map(m => (m.id === target.id ? { ...m, mediaData: nextData } : m)));
+        }
+    };
+
     // Group admin action from AI output: validate permission + apply.
     // Returns display fields, or null when the tag must be silently dropped.
     const applyAIGroupAdminAction = (actorCharacterId: string, data: ChatMessage["mediaData"]) => {
@@ -2920,6 +3032,11 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                 if ((myRole === "owner" && chalRole !== "owner") || (myRole === "admin" && chalRole === "member")) {
                     setCoupChallengeActorId(r.characterId);
                 }
+            }
+            const actDirs = extractGroupActivityDirectives(groupSegText);
+            if (actDirs.votes.length > 0 || actDirs.chains.length > 0) {
+                applyAIGroupActivityDirectives(r.characterId, r.characterName, actDirs);
+                groupSegText = actDirs.cleanText;
             }
             const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(groupSegText, getCurrentStateForCharacter(r.characterId));
             const parts = filterDuplicateFocusDirectiveParts(session.id, stripInvalidStickerParts(rawParts, r.characterId));
@@ -7468,6 +7585,13 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                                                 onActionSelect={(text) => chatTextInputRef.current?.appendText(text)}
                                                 onMeetingInviteAction={handleMeetingInviteAction}
                                                 defaultTranslationExpanded={session.collapseBilingualTranslation !== false ? false : true}
+                                                groupSelfKey={GROUP_SELF_KEY}
+                                                canManageGroupActivity={session.isGroup ? canManageGroupActivity : undefined}
+                                                resolveGroupMemberName={session.isGroup ? resolveGroupMemberName : undefined}
+                                                onGroupPollVote={session.isGroup ? handleGroupPollVote : undefined}
+                                                onGroupPollClose={session.isGroup ? handleGroupPollClose : undefined}
+                                                onGroupChainJoin={session.isGroup ? handleGroupChainJoin : undefined}
+                                                onGroupChainClose={session.isGroup ? handleGroupChainClose : undefined}
                                                 onVoiceTap={voiceTapToText && renderMsg.mediaType === "audio" && renderMsg.mediaData?.label ? () => toggleVoiceText(msg.id) : undefined}
                                                 voicePlayNonce={renderMsg.mediaType === "audio" ? voicePlayNonces[msg.id] : undefined}
                                                 voiceResynthNonce={renderMsg.mediaType === "audio" ? voiceResynthNonces[msg.id] : undefined}
@@ -7563,20 +7687,20 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                             )}
                             {/* Inner monologue card (sticky note / journal style) */}
                             {hasFoldedPanel && expandedMonologueId === msg.id && renderMsg.innerMonologue && (
-                                <div className={`chat-thought-card${msg.role === "user" ? " is-user-thought" : ""}`}>
+                                <div className={`chat-thought-card${msg.role === "user" ? ` is-user-thought${msg.mediaData?.thoughtSecret ? " is-secret" : ""}` : ""}`}>
                                     {/* Decorative washi tape */}
                                     <div className="chat-thought-tape-left" />
                                     <div className="chat-thought-tape-right" />
                                     {/* Title */}
                                     <div className="chat-thought-title" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                                        <span>💭 {msg.role === "user" ? "我的潜台词" : "内心独白"}</span>
+                                        <span>{msg.role === "user" ? "我的潜台词" : "💭 内心独白"}</span>
                                         {msg.role === "user" && (
                                             <button
                                                 type="button"
+                                                className={`chat-thought-subtext-btn${msg.mediaData?.thoughtSecret ? " is-secret" : ""}`}
                                                 onClick={(e) => { e.stopPropagation(); handleOpenUserSubtextModal(msg); }}
-                                                style={{ border: "none", background: "rgba(201,169,110,0.16)", color: "#8b6d3b", borderRadius: 999, padding: "1px 8px", fontSize: 10, cursor: "pointer" }}
                                             >
-                                                {msg.mediaData?.thoughtSecret ? "🔒 仅自己可见 · 编辑" : "💞 TA可感知 · 编辑"}
+                                                {msg.mediaData?.thoughtSecret ? "仅自己可见 · 编辑" : "TA可感知 · 编辑"}
                                             </button>
                                         )}
                                     </div>
@@ -8075,6 +8199,40 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                     onClose={() => setRichModal(null)}
                 />
             )}
+            {richModal === "group_poll" && session.isGroup && (
+                <GroupPollCreateModal
+                    onCreate={({ title, options, multiple }) => {
+                        const creatorName = resolveGroupMemberName(GROUP_SELF_KEY);
+                        const poll = createGroupPollData({
+                            title,
+                            options,
+                            multiple,
+                            creatorKey: GROUP_SELF_KEY,
+                            creatorName,
+                        });
+                        const sent = sendRichMessage("group_poll", { groupPoll: poll, label: poll.title }, poll.title);
+                        if (sent) setRichModal(null);
+                    }}
+                    onClose={() => setRichModal(null)}
+                />
+            )}
+            {richModal === "group_chain" && session.isGroup && (
+                <GroupChainCreateModal
+                    onCreate={({ title, example, initialText }) => {
+                        const creatorName = resolveGroupMemberName(GROUP_SELF_KEY);
+                        const chain = createGroupChainData({
+                            title,
+                            example,
+                            creatorKey: GROUP_SELF_KEY,
+                            creatorName,
+                            initialText,
+                        });
+                        const sent = sendRichMessage("group_chain", { groupChain: chain, label: chain.title }, chain.title);
+                        if (sent) setRichModal(null);
+                    }}
+                    onClose={() => setRichModal(null)}
+                />
+            )}
             {richModal === "system_instruction" && (
                 <SystemInstructionModal
                     onSend={(text) => {
@@ -8228,7 +8386,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                     >
                         <div className="flex items-center justify-between gap-3">
                             <div className="flex flex-col gap-0.5">
-                                <span className="menu-label">💭 这句话的潜台词（心声）</span>
+                                <span className="menu-label">这句话的潜台词（心声）</span>
                                 <span className="menu-desc !mt-0">保存后在消息气泡旁显示小爱心，点击即可展开心声便利贴</span>
                             </div>
                             <button
@@ -8246,7 +8404,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                             className="w-full min-h-[110px] max-h-[40vh] resize-none rounded-2xl border border-[var(--c-border)] bg-[var(--c-input)] px-3.5 py-2.5 ts-14 text-[var(--c-text)] outline-none"
                         />
                         <label className="flex items-center justify-between text-[12.5px] text-[var(--c-text)] px-1 cursor-pointer select-none">
-                            <span>{editingSubtextSecret ? "🔒 仅自己可见（不写入角色上下文）" : "💞 允许角色感知这条潜台词"}</span>
+                            <span>{editingSubtextSecret ? "仅自己可见（不写入角色上下文）" : "允许角色感知这条潜台词"}</span>
                             <input
                                 type="checkbox"
                                 checked={!editingSubtextSecret}

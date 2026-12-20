@@ -77,6 +77,7 @@ import { formatToolsForPrompt, formatGroupToolsForPrompt, formatToolSchema } fro
 import { parseToolCalls, parseToolFetches, executeToolCalls, formatToolResults, resolveToolCallDisplayName, type ToolCall } from "./tool-executor";
 import { stripStateAndInnerForPrompt } from "./prompt-sanitizer";
 import { buildGroupRosterMacro } from "./group-admin";
+import { buildGroupActivitiesPrompt } from "./group-activities";
 import { parseOfflineResponse, extractThinkingTag, type ParsedOfflineResponse } from "./chat-offline-storage";
 import { buildProviderRequest, nativeToolProtocolForConfig, toLlmRequestMessages, type LlmRequestMessage, type LlmToolCall } from "./llm-provider-adapter";
 import type { DebugPromptSnapshot } from "./debug-store";
@@ -520,9 +521,10 @@ async function buildGroupChatPromptMessages(
     }
     if (!isOfflineMode && !session.isSpectator && activeAppTags.includes("group_chat")) {
         const groupListenPrompt = groupListeningRoomPrompt(session.id, participantIds);
+        const activitiesPrompt = buildGroupActivitiesPrompt(history);
         llmMessages.push({
             role: "system",
-            content: [MUSIC_LISTENING_INSTRUCTION, CHARACTER_LISTENING_INVITE_PROTOCOL, groupListenPrompt].filter(Boolean).join("\n"),
+            content: [MUSIC_LISTENING_INSTRUCTION, CHARACTER_LISTENING_INVITE_PROTOCOL, groupListenPrompt, activitiesPrompt].filter(Boolean).join("\n"),
         });
     }
     if (chineseThinking.enabled) {
