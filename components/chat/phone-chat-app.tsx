@@ -22,6 +22,8 @@ import { getMascotSettingsSnapshot } from "@/lib/mascot-settings";
 
 type TabKey = "messages" | "contacts" | "feeds" | "me";
 
+const MAX_VISITED_CHAT_ROOMS = 4;
+
 export type PhoneChatAppProps = {
     onClose: () => void;
     initialSessionId?: string | null;
@@ -39,8 +41,10 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
     const [chatAppCSS, setChatAppCSS] = useState(() =>
         typeof window !== "undefined" ? kvGet("chat-app-custom-css") || "" : ""
     );
-    // Cache all visited sessions so their ChatRoom stays mounted (hidden)
+    // LRU cache of visited sessions so recent ChatRooms stay mounted (hidden) without unbounded growth
     const [visitedSessions, setVisitedSessions] = useState<Map<string, ChatSession>>(new Map());
+    // Track recency separately so Map order (and ChatRoom DOM order / scrollTop) stays stable
+    const visitedOrderRef = useRef<string[]>([]);
     const [dbReady, setDbReady] = useState(false);
     const [hideTabBar, setHideTabBar] = useState(false);
 
@@ -100,6 +104,7 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
             const removed = (e as CustomEvent<ChatSessionsMergedDetail>).detail?.removedSessionIds;
             if (!removed?.length) return;
             const removedSet = new Set(removed);
+            visitedOrderRef.current = visitedOrderRef.current.filter(id => !removedSet.has(id));
             setVisitedSessions(prev => {
                 if (![...prev.keys()].some(id => removedSet.has(id))) return prev;
                 const next = new Map(prev);
@@ -137,10 +142,26 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
         onSessionChange?.(activeSession);
         if (activeSession) {
             setActiveMascot(false);
+            const activeId = activeSession.id;
+            visitedOrderRef.current = [
+                ...visitedOrderRef.current.filter(id => id !== activeId),
+                activeId,
+            ];
             setVisitedSessions(prev => {
-                if (prev.has(activeSession.id)) return prev;
+                const alreadyCached = prev.has(activeId);
+                if (alreadyCached && prev.size <= MAX_VISITED_CHAT_ROOMS) return prev;
                 const next = new Map(prev);
-                next.set(activeSession.id, activeSession);
+                if (!alreadyCached) next.set(activeId, activeSession);
+                if (next.size > MAX_VISITED_CHAT_ROOMS) {
+                    const ordered = visitedOrderRef.current.filter(id => next.has(id));
+                    for (const id of ordered) {
+                        if (next.size <= MAX_VISITED_CHAT_ROOMS) break;
+                        if (id === activeId) continue;
+                        if (kvGet("chat-generating:" + id)) continue;
+                        next.delete(id);
+                    }
+                    visitedOrderRef.current = visitedOrderRef.current.filter(id => next.has(id));
+                }
                 return next;
             });
             // Push session info to mascot context so 小卷 can access sessionId
@@ -363,7 +384,7 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
                 </button>
             </nav>
 
-            {/* Chat Rooms — all visited sessions stay mounted, only active one is visible */}
+            {/* Chat Rooms — LRU cache of recent visited sessions stays mounted, only active one is visible */}
             {[...visitedSessions.values()].map(sess => (
                 <div key={sess.id} style={{ display: activeSession?.id === sess.id ? undefined : 'none' }} className="chat-room-layer absolute inset-0">
                     <ChatRoom
@@ -372,6 +393,7 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
                         onBack={() => setActiveSession(null)}
                         onDeleted={() => {
                             // 会话已删除：把缓存的聊天室一并卸载，避免僵尸挂载
+                            visitedOrderRef.current = visitedOrderRef.current.filter(id => id !== sess.id);
                             setVisitedSessions(prev => {
                                 const next = new Map(prev);
                                 next.delete(sess.id);

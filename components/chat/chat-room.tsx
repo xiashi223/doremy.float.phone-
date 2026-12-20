@@ -6554,7 +6554,14 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
             memberIndices: number[];
         };
         const groups: CallGroup[] = [];
+        const startIdxToGroup = new Map<number, CallGroup>();
         const memberSet = new Set<number>();
+        const firstIndexByRealId = new Map<string, number>();
+        for (let k = 0; k < windowRealIds.length; k += 1) {
+            if (!firstIndexByRealId.has(windowRealIds[k])) {
+                firstIndexByRealId.set(windowRealIds[k], k);
+            }
+        }
 
         for (const range of ranges) {
             const indicesInWindow: number[] = [];
@@ -6570,10 +6577,10 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                 if (last && k === last[last.length - 1] + 1) last.push(k);
                 else segments.push([k]);
             }
-            const exactStart = windowRealIds.indexOf(range.startMsgId);
+            const exactStart = firstIndexByRealId.get(range.startMsgId) ?? -1;
             segments.forEach((seg, segIdx) => {
                 for (const k of seg) memberSet.add(k);
-                groups.push({
+                const group: CallGroup = {
                     startId: segIdx === 0 ? range.startMsgId : `seg-${range.startMsgId}-${segIdx}`,
                     startIdx: seg.includes(exactStart) ? exactStart : seg[0],
                     endIdx: seg[seg.length - 1],
@@ -6585,11 +6592,15 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                     segmentIndex: segIdx + 1,
                     segmentCount: segments.length,
                     memberIndices: seg,
-                });
+                };
+                groups.push(group);
+                if (!startIdxToGroup.has(group.startIdx)) {
+                    startIdxToGroup.set(group.startIdx, group);
+                }
             });
         }
 
-        return { groups, memberSet };
+        return { groups, startIdxToGroup, memberSet };
     }, [projectedMessages, session.id]);
 
     const getSelectableStoredMessageId = useCallback((msg: RenderChatMessage): string | null => {
@@ -7078,7 +7089,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                 )}
                 {!offlineMode && projectedMessages.map((msg, idx) => {
                     // ── Voice call group: collapsed widget ──
-                    const vcGroup = voiceCallGroups.groups.find(g => g.startIdx === idx);
+                    const vcGroup = voiceCallGroups.startIdxToGroup.get(idx);
                     if (vcGroup) {
                         const isExpanded = expandedVoiceCallIds.has(vcGroup.startId);
                         // 展开只渲染这条通话自己的消息（memberIndices）。
