@@ -652,16 +652,17 @@ const BUILTIN_WEB_READER: RestToolConfig = {
 const BUILTIN_WEATHER: RestToolConfig = {
     id: "builtin_weather",
     name: "天气查询",
-    description: "查询指定城市的实时天气信息",
-    endpoint: "https://api.weatherapi.com/v1/current.json",
+    description: "查询指定城市的实时天气信息（默认 Open-Meteo 免 Key，也可切 WeatherAPI）",
+    endpoint: "https://api.open-meteo.com/v1/forecast",
     method: "GET",
     parameterSchema: JSON.stringify({
         type: "object",
         properties: {
             q: { type: "string", description: "城市名，如「上海」「Beijing」" },
         },
+        required: ["q"],
     }),
-    fixedParams: { key: "" },  // 用户需在设置中填入 WeatherAPI Key
+    fixedParams: { provider: "open_meteo", key: "" },
     directFetch: true,
     enabled: false,
     builtIn: true,
@@ -707,6 +708,22 @@ function mergeBuiltinRestTool(existing: RestToolConfig | undefined, builtin: Res
         createdAt: existing.createdAt ?? builtin.createdAt,
         updatedAt: existing.updatedAt ?? builtin.updatedAt,
     };
+    if (builtin.id === "builtin_weather") {
+        const fixedParams = { ...(builtin.fixedParams || {}), ...(existing.fixedParams || {}) };
+        const storedProvider = existing.fixedParams?.provider;
+        const provider = storedProvider === "weatherapi" || storedProvider === "open_meteo"
+            ? storedProvider
+            : (String(existing.fixedParams?.key || "").trim() ? "weatherapi" : "open_meteo");
+        return {
+            ...merged,
+            description: builtin.description,
+            endpoint: provider === "weatherapi"
+                ? "https://api.weatherapi.com/v1/current.json"
+                : "https://api.open-meteo.com/v1/forecast",
+            method: "GET",
+            fixedParams: { ...fixedParams, provider },
+        };
+    }
     if (builtin.id !== "builtin_search") return merged;
 
     const fixedParams = { ...(builtin.fixedParams || {}), ...(existing.fixedParams || {}) };

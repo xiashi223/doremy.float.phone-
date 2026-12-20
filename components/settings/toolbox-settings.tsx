@@ -1318,6 +1318,10 @@ export function ToolboxSettings() {
                 const title = editRest.builtIn ? editRest.name : (isNewRest ? "添加工具" : "编辑工具");
                 if (editRest.builtIn) {
                     const isSearchTool = editRest.id === "builtin_search";
+                    const isWeatherTool = editRest.id === "builtin_weather";
+                    const weatherProvider = editRest.fixedParams?.provider === "weatherapi" || (editRest.fixedParams?.provider !== "open_meteo" && String(editRest.fixedParams?.key || "").trim())
+                        ? "weatherapi"
+                        : "open_meteo";
                     const searchProvider = normalizeSearchProvider(editRest.fixedParams?.provider);
                     const searchMeta = searchProviderMeta(searchProvider);
                     const searchBaseUrl = String(editRest.fixedParams?.base_url || "");
@@ -1332,11 +1336,38 @@ export function ToolboxSettings() {
                             setSearchTestState({ loading: false, error: true, message: error instanceof Error ? error.message : String(error) });
                         }
                     };
-                    const apiKeyField = isSearchTool ? "api_key" : Object.keys(editRest.fixedParams || {})[0];
+                    const apiKeyField = isSearchTool
+                        ? "api_key"
+                        : isWeatherTool
+                            ? (weatherProvider === "weatherapi" ? "key" : undefined)
+                            : Object.keys(editRest.fixedParams || {})[0];
                     return (
                         <ContentDialog title={title} confirmLabel="完成" onConfirm={onConfirm} onCancel={onCancel}>
                             <div className="flex flex-col gap-3">
                                 <span className="menu-desc">{editRest.description}</span>
+                                {isWeatherTool && (
+                                    <div className="flex flex-col gap-1">
+                                        <label className="menu-desc ml-1">天气数据源</label>
+                                        <Select value={weatherProvider} onChange={e => {
+                                            const provider = e.target.value === "weatherapi" ? "weatherapi" : "open_meteo";
+                                            setR({
+                                                endpoint: provider === "weatherapi"
+                                                    ? "https://api.weatherapi.com/v1/current.json"
+                                                    : "https://api.open-meteo.com/v1/forecast",
+                                                method: "GET",
+                                                fixedParams: { ...editRest.fixedParams, provider },
+                                            });
+                                        }}>
+                                            <option value="open_meteo">Open-Meteo（免 Key · 开箱即用）</option>
+                                            <option value="weatherapi">WeatherAPI（需 API Key）</option>
+                                        </Select>
+                                        <span className="menu-desc ml-1">
+                                            {weatherProvider === "open_meteo"
+                                                ? "无需注册 Key，按城市名自动解析经纬度并查询实时天气；国内访问波动时可关闭下方直连模式走站点代理。"
+                                                : "使用 WeatherAPI.com 的 Key；可随时切回 Open-Meteo。"}
+                                        </span>
+                                    </div>
+                                )}
                                 {isSearchTool && (
                                     <div className="flex flex-col gap-1">
                                         <label className="menu-desc ml-1">搜索服务</label>

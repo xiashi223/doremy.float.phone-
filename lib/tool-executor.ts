@@ -5621,6 +5621,105 @@ function renderRestHeaders(
     return rendered;
 }
 
+const OPEN_METEO_WMO_LABELS: Record<number, string> = {
+    0: "晴朗",
+    1: "大体晴朗",
+    2: "多云",
+    3: "阴天",
+    45: "雾",
+    48: "冻雾",
+    51: "小毛雨",
+    53: "毛雨",
+    55: "浓毛雨",
+    56: "冻毛雨",
+    57: "强冻毛雨",
+    61: "小雨",
+    63: "中雨",
+    65: "大雨",
+    66: "小冻雨",
+    67: "强冻雨",
+    71: "小雪",
+    73: "中雪",
+    75: "大雪",
+    77: "雪粒",
+    80: "小阵雨",
+    81: "中阵雨",
+    82: "强阵雨",
+    85: "小阵雪",
+    86: "强阵雪",
+    95: "雷暴",
+    96: "雷暴伴小冰雹",
+    99: "雷暴伴强冰雹",
+};
+
+async function fetchWeatherText(url: string, directFetch: boolean, signal?: AbortSignal): Promise<{ status: number; text: string }> {
+    if (directFetch) {
+        const controller = new AbortController();
+        const detachExternalAbort = attachAbortSignal(controller, signal);
+        const timeout = setTimeout(() => controller.abort(), 30_000);
+        try {
+            const res = await fetch(url, { method: "GET", signal: controller.signal });
+            throwIfAborted(signal);
+            return { status: res.status, text: await res.text() };
+        } finally {
+            clearTimeout(timeout);
+            detachExternalAbort();
+        }
+    }
+    const res = await proxyFetch(url, { method: "GET", signal });
+    return { status: res.status, text: res.text };
+}
+
+async function executeOpenMeteoWeather(tool: RestToolConfig, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
+    const query = String(args.q ?? args.city ?? args.location ?? "").trim();
+    if (!query) {
+        return { name: tool.name, success: false, error: "请提供城市名（参数 q），如「上海」。" };
+    }
+    const direct = tool.directFetch ?? true;
+    const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=1&language=zh&format=json`;
+    const geoRes = await fetchWeatherText(geoUrl, direct, signal);
+    if (geoRes.status < 200 || geoRes.status >= 300) {
+        return { name: tool.name, success: false, error: formatHttpToolError(geoRes.status, geoRes.text) };
+    }
+    let geoJson: { results?: Array<{ name?: string; admin1?: string; country?: string; latitude?: number; longitude?: number }> };
+    try {
+        geoJson = JSON.parse(geoRes.text);
+    } catch {
+        return { name: tool.name, success: false, error: "Open-Meteo 城市解析返回了无法识别的数据。" };
+    }
+    const place = geoJson.results?.[0];
+    if (!place || typeof place.latitude !== "number" || typeof place.longitude !== "number") {
+        return { name: tool.name, success: false, error: `未找到城市「${query}」，请换个常见名称或英文名重试。` };
+    }
+    const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude.toFixed(4)}&longitude=${place.longitude.toFixed(4)}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&timezone=auto`;
+    const wxRes = await fetchWeatherText(forecastUrl, direct, signal);
+    if (wxRes.status < 200 || wxRes.status >= 300) {
+        return { name: tool.name, success: false, error: formatHttpToolError(wxRes.status, wxRes.text) };
+    }
+    let wxJson: { current?: { temperature_2m?: number; apparent_temperature?: number; relative_humidity_2m?: number; weather_code?: number; wind_speed_10m?: number; time?: string } };
+    try {
+        wxJson = JSON.parse(wxRes.text);
+    } catch {
+        return { name: tool.name, success: false, error: "Open-Meteo 天气接口返回了无法识别的数据。" };
+    }
+    const cur = wxJson.current;
+    if (!cur) {
+        return { name: tool.name, success: false, error: "Open-Meteo 未返回当前天气数据。" };
+    }
+    const placeLabel = [place.name || query, place.admin1 && place.admin1 !== place.name ? place.admin1 : "", place.country || ""].filter(Boolean).join(" · ");
+    const weatherLabel = typeof cur.weather_code === "number" ? (OPEN_METEO_WMO_LABELS[cur.weather_code] || `代码 ${cur.weather_code}`) : "未知";
+    const lines = [
+        `地点：${placeLabel}`,
+        `天气：${weatherLabel}`,
+        typeof cur.temperature_2m === "number" ? `气温：${cur.temperature_2m}°C${typeof cur.apparent_temperature === "number" ? `（体感 ${cur.apparent_temperature}°C）` : ""}` : "",
+        typeof cur.relative_humidity_2m === "number" ? `湿度：${cur.relative_humidity_2m}%` : "",
+        typeof cur.wind_speed_10m === "number" ? `风速：${cur.wind_speed_10m} km/h` : "",
+        cur.time ? `观测时间：${cur.time}` : "",
+        "数据源：Open-Meteo（免 Key）",
+    ].filter(Boolean);
+    return { name: tool.name, success: true, data: lines.join("\n") };
+}
+
 async function executeRestTool(tool: RestToolConfig, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     try {
         throwIfAborted(signal);
@@ -5630,6 +5729,18 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
             else if (v === "false") { typedFixed[k] = false; }
             else if (v !== "" && !isNaN(Number(v))) { typedFixed[k] = Number(v); }
             else { typedFixed[k] = v; }
+        }
+        if (tool.id === "builtin_weather") {
+            const weatherProvider = tool.fixedParams?.provider === "weatherapi" || (tool.fixedParams?.provider !== "open_meteo" && String(tool.fixedParams?.key || "").trim())
+                ? "weatherapi"
+                : "open_meteo";
+            if (weatherProvider === "open_meteo") {
+                return await executeOpenMeteoWeather(tool, args, signal);
+            }
+            if (!String(tool.fixedParams?.key || "").trim()) {
+                return { name: tool.name, success: false, error: "请先在工具箱 → 天气查询中填写 WeatherAPI Key，或切换为 Open-Meteo（免 Key）。" };
+            }
+            delete typedFixed.provider;
         }
         const isBuiltinSearch = tool.id === "builtin_search";
         const searchProvider: SearchProviderId = isBuiltinSearch
