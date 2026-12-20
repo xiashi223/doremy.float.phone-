@@ -1,0 +1,363 @@
+/* 栖星第二期 · 栖星茶歇（特饮/甜点 + 群聊共居）与星环总结样式 */
+
+.sdb-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--c-input);
+  border: 1px solid var(--c-card-border);
+}
+
+.sdb-tab {
+  height: 30px;
+  border-radius: 7px;
+  font-size: calc(12px * var(--app-text-scale, 1));
+  color: var(--c-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.sdb-tab.active {
+  background: var(--c-panel);
+  color: var(--c-text-title);
+  font-weight: 600;
+  border: 1px solid var(--c-card-border);
+}
+
+.sdb-mode-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sdb-mode-btn {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--c-card-border);
+  background: var(--c-card);
+  color: var(--c-text);
+  font-size: calc(12px * var(--app-text-scale, 1));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.sdb-mode-btn.active {
+  background: var(--c-input);
+  border-color: var(--c-text-title);
+  color: var(--c-text-title);
+  font-weight: 600;
+}
+
+.sdb-block {
+  padding: 10px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--c-card-border);
+  background: var(--c-card);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sdb-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: calc(12px * var(--app-text-scale, 1));
+  font-weight: 600;
+  color: var(--c-text-title);
+}
+
+.sdb-block-note {
+  font-size: calc(10.5px * var(--app-text-scale, 1));
+  color: var(--c-text);
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.sdb-select {
+  width: 100%;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--c-card-border);
+  background: var(--c-panel);
+  color: var(--c-text-title);
+  padding: 0 8px;
+  font-size: calc(12px * var(--app-text-scale, 1));
+  outline: none;
+}
+
+.sdb-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sdb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--c-card-border);
+  background: var(--c-input);
+  color: var(--c-text);
+  font-size: calc(11px * var(--app-text-scale, 1));
+}
+
+.sdb-chip.active {
+  background: var(--c-panel);
+  border-color: var(--c-text-title);
+  color: var(--c-text-title);
+  font-weight: 600;
+}
+
+.sdb-tech-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sdb-tech-btn {
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--c-card-border);
+  background: var(--c-input);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sdb-tech-btn strong {
+  font-size: calc(11.5px * var(--app-text-scale, 1));
+  color: var(--c-text-title);
+}
+
+.sdb-tech-btn span {
+  font-size: calc(9.5px * var(--app-text-scale, 1));
+  color: var(--c-text);
+}
+
+.sdb-tech-btn.active {
+  background: var(--c-panel);
+  border-color: var(--c-text-title);
+}
+
+.sdb-quote-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 132px;
+  overflow-y: auto;
+}
+
+.sdb-quote-opt {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--c-card-border);
+  background: var(--c-input);
+  color: var(--c-text);
+  font-size: calc(11px * var(--app-text-scale, 1));
+  text-align: left;
+  line-height: 1.45;
+}
+
+.sdb-quote-opt.active {
+  border-color: var(--c-text-title);
+  background: var(--c-panel);
+  color: var(--c-text-title);
+}
+
+.sdb-craft-btn {
+  width: 100%;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--c-text-title);
+  color: var(--c-panel);
+  font-size: calc(13px * var(--app-text-scale, 1));
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* 藏品展示卡 & 收藏柜网格 */
+.sdb-cabinet-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sdb-item-tile {
+  padding: 10px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--c-card-border);
+  background: var(--c-card);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  text-align: center;
+}
+
+.sdb-item-sprite-box {
+  width: 72px;
+  height: 72px;
+  border-radius: 12px;
+  background: radial-gradient(circle at 50% 55%, rgba(44, 56, 82, 0.92), rgba(20, 26, 38, 0.98));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--c-card-border);
+}
+
+.sdb-item-name {
+  font-size: calc(11.5px * var(--app-text-scale, 1));
+  font-weight: 600;
+  color: var(--c-text-title);
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sdb-item-meta {
+  font-size: calc(9.5px * var(--app-text-scale, 1));
+  color: var(--c-text);
+}
+
+.sdb-detail-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 10px;
+  border-radius: 12px;
+  background: radial-gradient(circle at 50% 45%, #232c40 0%, #161c2a 70%, #10141f 100%);
+  border: 1px solid var(--c-card-border);
+  color: rgba(244, 248, 255, 0.95);
+}
+
+.sdb-detail-title {
+  font-size: calc(15px * var(--app-text-scale, 1));
+  font-weight: 600;
+  color: rgba(250, 252, 255, 0.98);
+}
+
+.sdb-detail-sub {
+  font-size: calc(10.5px * var(--app-text-scale, 1));
+  color: rgba(214, 224, 242, 0.78);
+  text-align: center;
+}
+
+.sdb-notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: calc(11.5px * var(--app-text-scale, 1));
+  color: var(--c-text);
+  line-height: 1.5;
+}
+
+.sdb-notes-list strong {
+  color: var(--c-text-title);
+}
+
+.sdb-fortune {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px dashed var(--c-card-border);
+  background: var(--c-input);
+  font-size: calc(11.5px * var(--app-text-scale, 1));
+  color: var(--c-text-title);
+  line-height: 1.55;
+}
+
+.sdb-pairing {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(124, 98, 196, 0.42);
+  background: rgba(124, 98, 196, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: calc(11.5px * var(--app-text-scale, 1));
+  line-height: 1.55;
+  color: var(--c-text-title);
+}
+
+.sdb-event-banner {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(214, 152, 68, 0.45);
+  background: rgba(214, 152, 68, 0.1);
+  font-size: calc(11.5px * var(--app-text-scale, 1));
+  line-height: 1.5;
+  color: var(--c-text-title);
+}
+
+.sdb-codex-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--c-input);
+  overflow: hidden;
+  border: 1px solid var(--c-card-border);
+}
+
+.sdb-codex-fill {
+  height: 100%;
+  background: var(--c-text-title);
+}
+
+.sdb-ai-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sdb-ai-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--c-card-border);
+  background: var(--c-panel);
+  color: var(--c-text-title);
+  font-size: calc(11px * var(--app-text-scale, 1));
+  font-weight: 600;
+}
+
+.sdb-summary-body {
+  font-size: calc(12px * var(--app-text-scale, 1));
+  line-height: 1.75;
+  color: var(--c-text-title);
+  white-space: pre-line;
+  text-align: justify;
+}
+
+.sdb-check-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: calc(11.5px * var(--app-text-scale, 1));
+  color: var(--c-text-title);
+  cursor: pointer;
+}
+
+.sdb-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
