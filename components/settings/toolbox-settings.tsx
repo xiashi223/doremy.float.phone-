@@ -26,6 +26,7 @@ import { downloadFile } from "@/lib/download-utils";
 import {
     API_ACCOUNTANT_CAPABILITY_ID,
     AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID,
+    AWAY_ASSISTANT_CAPABILITY_ID,
     BUTLER_MASCOT_BRIDGE_CAPABILITY_ID,
     CALENDAR_MANAGEMENT_CAPABILITY_ID,
     AGENT_COMPUTER_CAPABILITY_ID,
@@ -39,7 +40,8 @@ import {
     TOOLBOX_MANAGEMENT_CAPABILITY_ID,
 } from "@/lib/internal-capability-storage";
 import { loadCharacters } from "@/lib/character-storage";
-import { discoverMcpTools, startMcpOAuth, testBuiltinSearchConnection } from "@/lib/tool-executor";
+import { discoverMcpTools, startMcpOAuth, testBuiltinSearchConnection, testBuiltinWeatherConnection } from "@/lib/tool-executor";
+import { WEATHER_PROVIDERS, normalizeWeatherProvider, weatherEndpoint, weatherProviderMeta } from "@/lib/tool-storage";
 import { SEARCH_PROVIDERS, normalizeSearchProvider, searchEndpoint, searchProviderMeta } from "@/lib/search-providers";
 import { getMaxToolRounds, loadChatAppSettings, saveChatAppSettings } from "@/lib/chat-storage";
 import { SettingsContext } from "@/components/phone-settings-app";
@@ -136,6 +138,7 @@ export function ToolboxSettings() {
     const [isDiscovering, setIsDiscovering] = useState(false);
     const [isAuthorizing, setIsAuthorizing] = useState(false);
     const [searchTestState, setSearchTestState] = useState<{ loading: boolean; message?: string; error?: boolean } | null>(null);
+    const [weatherTestState, setWeatherTestState] = useState<{ loading: boolean; message?: string; error?: boolean } | null>(null);
     // MCP 操作结果统一走一次性弹窗，不在编辑页里留常驻文案
     const [mcpNotice, setMcpNotice] = useState<{ title: string; message: string; error?: boolean } | null>(null);
     const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
@@ -275,6 +278,7 @@ export function ToolboxSettings() {
 
     function defaultInternalMode(id: string): InternalCapabilityConfig["mode"] {
         return id === NOTE_WALL_CAPABILITY_ID || id === MUSIC_CONTROL_CAPABILITY_ID || id === LOCAL_MUSIC_CAPABILITY_ID || id === CALENDAR_MANAGEMENT_CAPABILITY_ID || id === LOCAL_DATA_LIBRARY_CAPABILITY_ID || id === TOOLBOX_MANAGEMENT_CAPABILITY_ID || id === API_ACCOUNTANT_CAPABILITY_ID || id === AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID ? "auto" : "confirm";
+        return id === NOTE_WALL_CAPABILITY_ID || id === MUSIC_CONTROL_CAPABILITY_ID || id === LOCAL_MUSIC_CAPABILITY_ID || id === CALENDAR_MANAGEMENT_CAPABILITY_ID || id === LOCAL_DATA_LIBRARY_CAPABILITY_ID || id === TOOLBOX_MANAGEMENT_CAPABILITY_ID || id === API_ACCOUNTANT_CAPABILITY_ID || id === AWAY_ASSISTANT_CAPABILITY_ID ? "auto" : "confirm";
     }
 
     function isAutoOnlyInternalCapability(id: string): boolean {
@@ -1318,6 +1322,12 @@ export function ToolboxSettings() {
                 const title = editRest.builtIn ? editRest.name : (isNewRest ? "添加工具" : "编辑工具");
                 if (editRest.builtIn) {
                     const isSearchTool = editRest.id === "builtin_search";
+                    const isWeatherTool = editRest.id === "builtin_weather";
+                    const weatherProvider = normalizeWeatherProvider(editRest.fixedParams?.provider, String(editRest.fixedParams?.key || ""));
+                    const weatherMeta = weatherProviderMeta(weatherProvider);
+                    const weatherApiHost = String(editRest.fixedParams?.api_host || "");
+                    const weatherKey = String(editRest.fixedParams?.key || "");
+                    const canTestWeather = Boolean(weatherMeta.keyOptional || weatherKey.trim());
                     const searchProvider = normalizeSearchProvider(editRest.fixedParams?.provider);
                     const searchMeta = searchProviderMeta(searchProvider);
                     const searchBaseUrl = String(editRest.fixedParams?.base_url || "");
@@ -1332,11 +1342,72 @@ export function ToolboxSettings() {
                             setSearchTestState({ loading: false, error: true, message: error instanceof Error ? error.message : String(error) });
                         }
                     };
-                    const apiKeyField = isSearchTool ? "api_key" : Object.keys(editRest.fixedParams || {})[0];
+                    const testWeatherConnection = async () => {
+                        setWeatherTestState({ loading: true });
+                        try {
+                            const result = await testBuiltinWeatherConnection({
+                                provider: weatherProvider,
+                                apiKey: weatherKey,
+                                apiHost: weatherApiHost,
+                                directFetch: editRest.directFetch ?? true,
+                                city: "上海",
+                            });
+                            setWeatherTestState({ loading: false, message: result.message });
+                        } catch (error) {
+                            setWeatherTestState({ loading: false, error: true, message: error instanceof Error ? error.message : String(error) });
+                        }
+                    };
+                    const apiKeyField = isSearchTool ? "api_key" : (!isWeatherTool ? Object.keys(editRest.fixedParams || {})[0] : undefined);
                     return (
                         <ContentDialog title={title} confirmLabel="完成" onConfirm={onConfirm} onCancel={onCancel}>
                             <div className="flex flex-col gap-3">
                                 <span className="menu-desc">{editRest.description}</span>
+                                {isWeatherTool && (
+                                    <>
+                                        <div className="flex flex-col gap-1">
+                                            <label className="menu-desc ml-1">天气数据源</label>
+                                            <Select value={weatherProvider} onChange={e => {
+                                                const provider = normalizeWeatherProvider(e.target.value);
+                                                setWeatherTestState(null);
+                                                setR({
+                                                    endpoint: weatherEndpoint(provider, weatherApiHost),
+                                                    method: "GET",
+                                                    fixedParams: { ...editRest.fixedParams, provider },
+                                                });
+                                            }}>
+                                                {WEATHER_PROVIDERS.map(provider => <option key={provider.id} value={provider.id}>{provider.label}</option>)}
+                                            </Select>
+                                            <span className="menu-desc ml-1">{weatherMeta.hint}</span>
+                                        </div>
+                                        {weatherMeta.needsApiHost && (
+                                            <div className="flex flex-col gap-1">
+                                                <label className="menu-desc ml-1">和风 API Host（可选，新版控制台必填）</label>
+                                                <Input value={weatherApiHost} placeholder="例如 abc123.qweatherapi.com（留空默认 devapi.qweather.com）"
+                                                    onChange={e => setR({
+                                                        endpoint: weatherEndpoint("qweather", e.target.value),
+                                                        fixedParams: { ...editRest.fixedParams, provider: "qweather", api_host: e.target.value },
+                                                    })} />
+                                            </div>
+                                        )}
+                                        {!weatherMeta.keyOptional && (
+                                            <div className="flex flex-col gap-1">
+                                                <label className="menu-desc ml-1">{weatherMeta.keyLabel}</label>
+                                                <Input type="password" value={weatherKey} placeholder="填入你的 API Key（仅存本机浏览器）"
+                                                    onChange={e => setR({ fixedParams: { ...editRest.fixedParams, provider: weatherProvider, key: e.target.value } })} />
+                                            </div>
+                                        )}
+                                        <div className="flex flex-col gap-2">
+                                            <button type="button" className="ui-secondary-btn self-start" disabled={weatherTestState?.loading || !canTestWeather} onClick={testWeatherConnection}>
+                                                {weatherTestState?.loading ? "测试中…" : "测试连接（上海）"}
+                                            </button>
+                                            {weatherTestState?.message && (
+                                                <span role="status" className={weatherTestState.error ? "text-xs text-red-500" : "text-xs text-green-600"}>
+                                                    {weatherTestState.message}
+                                                </span>
+                                            )}
+                                        </div>
+                                    </>
+                                )}
                                 {isSearchTool && (
                                     <div className="flex flex-col gap-1">
                                         <label className="menu-desc ml-1">搜索服务</label>
@@ -1370,7 +1441,6 @@ export function ToolboxSettings() {
                                         <Input type="password" value={editRest.fixedParams?.[apiKeyField] ?? ""} placeholder={searchMeta.keyOptional ? "公共实例可留空" : "填入你的 API Key"}
                                             onChange={e => setR({ fixedParams: { ...editRest.fixedParams, [apiKeyField]: e.target.value } })} />
                                         <span className="menu-desc ml-1">
-                                            {editRest.id === "builtin_weather" && "去 WeatherAPI 注册获取"}
                                             {isSearchTool && searchMeta.hint}
                                         </span>
                                     </div>
@@ -1389,7 +1459,7 @@ export function ToolboxSettings() {
                                     </div>
                                 ) : (
                                     <div className="flex items-center justify-between gap-3">
-                                        <span className="menu-desc">直连模式（跳过服务端代理，无超时限制）</span>
+                                        <span className="menu-desc">直连模式（直连失败时天气会自动回退站点代理）</span>
                                         <Toggle checked={editRest.directFetch ?? true} onChange={c => setR({ directFetch: c })} />
                                     </div>
                                 )}

@@ -8,6 +8,7 @@ import { maybeBuildStatusInjection } from "./perception/describe";
 import { loadCharacters } from "./character-storage";
 import { buildCharacterEconomyContext } from "./economy/character-income";
 import { buildLifePresenceContext } from "./life/life-memory-bridge";
+import { buildAwayAssistantPromptContext } from "./character-away-assistant";
 import { buildScreenEffectPromptHint } from "./chat-screen-effects";
 import { loadDualPetSettings } from "./dual-pet-settings";
 import { emitChatPluginEvent, runChatPluginTransform } from "./chat-plugin-hooks";
@@ -2022,6 +2023,7 @@ export async function buildChatPromptMessages(
         ...(options?.isolatedPromptContext === true ? [] : [
             buildLifePresenceContext(character.id),
             buildCharacterEconomyContext(character.id),
+            ...(!session.isGroup && resolvedAppId === "chat" ? [buildAwayAssistantPromptContext(character.id, session.id)] : []),
         ]),
     ].filter(Boolean).join("\n\n");
     const coreMemories = options?.isolatedPromptContext === true ? "" : (coreResults ? formatCoreMemories(coreResults) : "");

@@ -58,9 +58,18 @@ import { getSchemes, saveScheme, deleteScheme, type CSSScheme } from "@/lib/css-
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { KeyboardAutoSendDebounceItem } from "@/components/chat/keyboard-auto-send-debounce-item";
 import { SessionChatSoundsSection } from "@/components/chat/session-chat-sounds";
+import {
+    AWAY_ASSISTANT_UPDATED_EVENT,
+    clearAwayPendingNotes,
+    getAwayAssistantPublicSummary,
+    resetAwayAssistantProfile,
+    updateAwayAssistantSettings,
+    wakeCharacterFromAway,
+    type AwayAssistantPublicSummary,
+} from "@/lib/character-away-assistant";
 import { GroupUsurpModal } from "@/components/chat/group-usurp-modal";
 import { loadVoiceTapToText, saveVoiceTapToText, VOICE_TAP_TO_TEXT_CHANGED_EVENT } from "@/lib/chat-voice-prefs";
-import { ChevronRight, Image as ImageIcon, Video, Mic, UserMinus, UserPlus, Users, Pin, Ban, MessageSquare, Search, AlertCircle, Code, Laptop, Trash2, Smile, Sparkles, X, Play, Upload, Download, Save, FolderOpen, Camera, RefreshCw, type LucideIcon } from "lucide-react";
+import { ChevronRight, Image as ImageIcon, Video, Mic, UserMinus, UserPlus, Users, Pin, Ban, MessageSquare, Search, AlertCircle, Code, Laptop, Trash2, Smile, Sparkles, X, Play, Upload, Download, Save, FolderOpen, Camera, RefreshCw, Clock, type LucideIcon } from "lucide-react";
 import { BINDING_ACCENTS, CONTENT_APP_ACCENTS } from "@/lib/ui-accent-colors";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
 import { ConfirmDialog } from "@/components/ui/modal";
@@ -492,6 +501,22 @@ export function ChatSettingsPanel({
     const [chatTransferBusy, setChatTransferBusy] = useState(false);
     const [chatTransferStatus, setChatTransferStatus] = useState<{ success: boolean; message: string } | null>(null);
     const [showAvatarDialog, setShowAvatarDialog] = useState(false);
+    const awayTargetCharId = !session.isGroup ? (session.characterId || session.contactId || "") : "";
+    const [awayAssistantSummary, setAwayAssistantSummary] = useState<AwayAssistantPublicSummary | null>(() => (
+        awayTargetCharId ? getAwayAssistantPublicSummary(awayTargetCharId) : null
+    ));
+    const [awayReasonDraft, setAwayReasonDraft] = useState("");
+    const [awayMinutesDraft, setAwayMinutesDraft] = useState(120);
+    useEffect(() => {
+        if (!awayTargetCharId) { setAwayAssistantSummary(null); return; }
+        const sync = () => {
+            const next = getAwayAssistantPublicSummary(awayTargetCharId);
+            setAwayAssistantSummary(next);
+        };
+        sync();
+        window.addEventListener(AWAY_ASSISTANT_UPDATED_EVENT, sync);
+        return () => window.removeEventListener(AWAY_ASSISTANT_UPDATED_EVENT, sync);
+    }, [awayTargetCharId]);
     const [, setAvatarRevision] = useState(0);
     const ownAvatarInputRef = useRef<HTMLInputElement | null>(null);
     const characterAvatarInputRef = useRef<HTMLInputElement | null>(null);
@@ -1643,6 +1668,154 @@ export function ChatSettingsPanel({
                     <>
                         <div className="px-4 pt-3 pb-2 ts-12 font-medium text-[var(--c-text-title)] opacity-80">角色专属提示音</div>
                         <SessionChatSoundsSection session={session} accent={BINDING_ACCENTS.voice} onUpdate={updateSession} />
+                    </>
+                )}
+
+                {/* 离线小助手：不展示角色自设的隐藏档案正文，仅提供开关、状态、临时勿扰与重置/叫醒 */}
+                {!session.isGroup && awayTargetCharId && awayAssistantSummary && (
+                    <>
+                        <div className="px-4 pt-3 pb-2 ts-12 font-medium text-[var(--c-text-title)] opacity-80">离线小助手</div>
+                        <div className="menu-group">
+                            <div className="menu-item">
+                                <ChatInfoIcon icon={Clock} color={BINDING_ACCENTS.preset} />
+                                <div className="menu-label-group">
+                                    <span className="menu-label">启用离线小助手</span>
+                                    <span className="menu-desc">当前：{awayAssistantSummary.awayStatus.label} · 代收 {awayAssistantSummary.pendingCount} 条 · 档案{awayAssistantSummary.hasCustomProfile ? "已由角色自设（隐藏）" : "默认（隐藏）"}</span>
+                                </div>
+                                <div className="menu-right">
+                                    <Toggle
+                                        checked={awayAssistantSummary.enabled}
+                                        onChange={c => {
+                                            updateAwayAssistantSettings(awayTargetCharId, { enabled: c });
+                                            setAwayAssistantSummary(getAwayAssistantPublicSummary(awayTargetCharId));
+                                        }}
+                                    />
+                                </div>
+                            </div>
+                            {awayAssistantSummary.enabled && (
+                                <>
+                                    <div className="menu-item">
+                                        <div className="menu-label-group">
+                                            <span className="menu-label">自动回复触发概率</span>
+                                            <span className="menu-desc">0-token 静态自动回复命中率（默认 70%）</span>
+                                        </div>
+                                        <div className="menu-right gap-2">
+                                            <input
+                                                type="number"
+                                                min={0}
+                                                max={100}
+                                                step={10}
+                                                value={Math.round(awayAssistantSummary.autoReplyProbability * 100)}
+                                                onChange={e => {
+                                                    const pct = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+                                                    updateAwayAssistantSettings(awayTargetCharId, { autoReplyProbability: pct / 100 });
+                                                    setAwayAssistantSummary(getAwayAssistantPublicSummary(awayTargetCharId));
+                                                }}
+                                                className="ui-input h-8 w-16 text-center"
+                                            />
+                                            <span className="ts-12 text-[var(--c-icon)]">%</span>
+                                        </div>
+                                    </div>
+                                    <div className="menu-item">
+                                        <div className="menu-label-group">
+                                            <span className="menu-label">连发升级接管条数</span>
+                                            <span className="menu-desc">持续发消息达到该条数后，由小助手接管代收</span>
+                                        </div>
+                                        <div className="menu-right gap-2">
+                                            <input
+                                                type="number"
+                                                min={1}
+                                                max={10}
+                                                value={awayAssistantSummary.escalateAfterMessages}
+                                                onChange={e => {
+                                                    const n = Math.max(1, Math.min(10, Math.round(Number(e.target.value) || 2)));
+                                                    updateAwayAssistantSettings(awayTargetCharId, { escalateAfterMessages: n });
+                                                    setAwayAssistantSummary(getAwayAssistantPublicSummary(awayTargetCharId));
+                                                }}
+                                                className="ui-input h-8 w-14 text-center"
+                                            />
+                                            <span className="ts-12 text-[var(--c-icon)]">条</span>
+                                        </div>
+                                    </div>
+                                    <div className="menu-item" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+                                        <div className="menu-label-group">
+                                            <span className="menu-label">临时勿扰覆盖（可选）</span>
+                                            <span className="menu-desc">
+                                                {awayAssistantSummary.temporaryAwayReason
+                                                    ? `生效中：${awayAssistantSummary.temporaryAwayReason}`
+                                                    : "未设置；默认按虚拟生活日程判断睡眠/忙碌"}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <input
+                                                type="text"
+                                                value={awayReasonDraft}
+                                                onChange={e => setAwayReasonDraft(e.target.value)}
+                                                placeholder="例如：开会中，18点后看手机"
+                                                className="ui-input h-8 flex-1"
+                                            />
+                                            <input
+                                                type="number"
+                                                min={5}
+                                                max={1440}
+                                                value={awayMinutesDraft}
+                                                onChange={e => setAwayMinutesDraft(Math.max(5, Math.min(1440, Number(e.target.value) || 120)))}
+                                                className="ui-input h-8 w-16 text-center"
+                                                title="持续分钟"
+                                            />
+                                            <button
+                                                type="button"
+                                                className="ui-btn ui-btn-ghost h-8 px-2"
+                                                onClick={() => {
+                                                    const r = awayReasonDraft.trim() || "暂时有事不在";
+                                                    updateAwayAssistantSettings(awayTargetCharId, { temporaryAwayReason: r, temporaryAwayMinutes: awayMinutesDraft });
+                                                    setAwayReasonDraft("");
+                                                    setAwayAssistantSummary(getAwayAssistantPublicSummary(awayTargetCharId));
+                                                }}
+                                            >设置</button>
+                                        </div>
+                                    </div>
+                                    <div className="menu-item" style={{ gap: 8, flexWrap: "wrap" }}>
+                                        <button
+                                            type="button"
+                                            className="ui-btn ui-btn-ghost h-8 px-3"
+                                            onClick={() => {
+                                                wakeCharacterFromAway(awayTargetCharId);
+                                                setAwayAssistantSummary(getAwayAssistantPublicSummary(awayTargetCharId));
+                                            }}
+                                        >切回本人回复</button>
+                                        {awayAssistantSummary.temporaryAwayReason && (
+                                            <button
+                                                type="button"
+                                                className="ui-btn ui-btn-ghost h-8 px-3"
+                                                onClick={() => {
+                                                    updateAwayAssistantSettings(awayTargetCharId, { temporaryAwayReason: null, temporaryAwayMinutes: 0 });
+                                                    setAwayAssistantSummary(getAwayAssistantPublicSummary(awayTargetCharId));
+                                                }}
+                                            >清除勿扰</button>
+                                        )}
+                                        {awayAssistantSummary.pendingCount > 0 && (
+                                            <button
+                                                type="button"
+                                                className="ui-btn ui-btn-ghost h-8 px-3"
+                                                onClick={() => {
+                                                    clearAwayPendingNotes(awayTargetCharId, session.id);
+                                                    setAwayAssistantSummary(getAwayAssistantPublicSummary(awayTargetCharId));
+                                                }}
+                                            >清空代收计数</button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            className="ui-btn ui-btn-ghost h-8 px-3 text-[var(--c-danger)]"
+                                            onClick={() => {
+                                                resetAwayAssistantProfile(awayTargetCharId);
+                                                setAwayAssistantSummary(getAwayAssistantPublicSummary(awayTargetCharId));
+                                            }}
+                                        >重置小助手设定</button>
+                                    </div>
+                                </>
+                            )}
+                        </div>
                     </>
                 )}
 

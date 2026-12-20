@@ -20,7 +20,10 @@ import {
     saveRestToolPackages,
     expandToolNameMacros,
     getEnabledTools,
+    normalizeWeatherApiHost,
+    normalizeWeatherProvider,
     toolNameMatches,
+    type WeatherProviderId,
 } from "./tool-storage";
 import { buildSearchRequest, formatSearchResults, normalizeSearchProvider, parseSearchResponse, searchProviderMeta, type SearchProviderId } from "./search-providers";
 import { executeCustomAppToolCall } from "./custom-app-tool-runtime";
@@ -29,6 +32,7 @@ import { executeLifeToolCall, isLifeToolName } from "./life/life-tools";
 import { appendLifeTimelineEntry, loadVirtualLifeState, saveVirtualLifeState } from "./life/life-storage";
 import { characterWorkspace, agentComputerRequest, isAgentComputerConfigured } from "./agent-computer";
 import { API_ACCOUNTANT_CAPABILITY_ID, AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID, BUTLER_MASCOT_BRIDGE_CAPABILITY_ID, CHARACTER_ECONOMY_CAPABILITY_ID, ANONYMOUS_QA_CAPABILITY_ID, CHARACTER_APP_LOCK_CAPABILITY_ID, DUAL_PET_CAPABILITY_ID, MEMO_CAPABILITY_ID, AGENT_COMPUTER_CAPABILITY_ID, CHECK_IN_REQUEST_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, DEVICE_ACTION_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, LOCAL_MUSIC_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PHOTO_WALL_CAPABILITY_ID, PERCEPTION_READ_CAPABILITY_ID, PHONE_WIDGET_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, REALITY_BRIDGE_RULE_CAPABILITY_ID, RESERVED_INTERNAL_TOOL_NAMES, SEND_FILE_CAPABILITY_ID, SYSTEM_CALENDAR_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability, getInternalCapabilitySubToolDefinitions, isCharacterAllowedForCapability, loadInternalCapabilities, saveInternalCapabilities } from "./internal-capability-storage";
+import { API_ACCOUNTANT_CAPABILITY_ID, AWAY_ASSISTANT_CAPABILITY_ID, BUTLER_MASCOT_BRIDGE_CAPABILITY_ID, CHARACTER_ECONOMY_CAPABILITY_ID, ANONYMOUS_QA_CAPABILITY_ID, CHARACTER_APP_LOCK_CAPABILITY_ID, DUAL_PET_CAPABILITY_ID, MEMO_CAPABILITY_ID, AGENT_COMPUTER_CAPABILITY_ID, CHECK_IN_REQUEST_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, DEVICE_ACTION_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, LOCAL_MUSIC_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PHOTO_WALL_CAPABILITY_ID, PERCEPTION_READ_CAPABILITY_ID, PHONE_WIDGET_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, REALITY_BRIDGE_RULE_CAPABILITY_ID, RESERVED_INTERNAL_TOOL_NAMES, SEND_FILE_CAPABILITY_ID, SYSTEM_CALENDAR_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability, getInternalCapabilitySubToolDefinitions, isCharacterAllowedForCapability, loadInternalCapabilities, saveInternalCapabilities } from "./internal-capability-storage";
 import { petUserName, requestPetToolAction, type PetToolAction } from "./dual-pet-chat-log";
 import { createPhotoWallId, loadPhotoWallState, savePhotoWallState, type PhotoWallDoodle, type PhotoWallCreationRecord, type PhotoWallPhoto } from "./photo-wall-storage";
 import { generateImageFromConfiguredApi } from "./image-generation-service";
@@ -41,7 +45,7 @@ import {
     loadPerceptionStatus,
     markQueryPerformed,
 } from "./perception";
-import { notifyDeviceAction, runDeviceAction, listInstalledApps, appLockStart, appLockSchedule, appLockStop, appLockTemporaryPass, appLockStatus, appLockReveal } from "./device-action";
+import { DEVICE_ACTION_LABEL, TOGGLEABLE_ACTIONS, loadDeviceActionConfig, notifyDeviceAction, runDeviceAction, listInstalledApps, appLockStart, appLockSchedule, appLockStop, appLockTemporaryPass, appLockStatus, appLockReveal } from "./device-action";
 import { renderWidgetHtml, injectWidgetCss } from "./widget/template";
 import { canGenerateAvatar, generateWidgetAvatar } from "./widget/avatar";
 import { loadWidgetConfig, saveWidgetData, loadWidgetData, loadWidgetProfiles, loadWidgetProfileData, saveWidgetProfileData } from "./widget/storage";
@@ -1026,6 +1030,7 @@ async function executeInternalTool(call: ToolCall, context?: ToolExecutionContex
     if (isButlerMascotToolName(call.name)) return executeButlerMascotTool(call, context);
     if (isApiAccountantToolName(call.name)) return executeApiAccountantTool(call, context);
     if (isAutonomousWakeToolName(call.name)) return executeAutonomousWakeTool(call, context);
+    if (isAwayAssistantToolName(call.name)) return executeAwayAssistantTool(call, context);
     const aiCapability = loadInternalCapabilities().find(item => item.createdBy === "ai" && item.name === call.name);
     if (aiCapability) return executeAiInternalCapabilityTool(aiCapability, call, context);
     if (call.name === "发送文件") return executeSendFileTool(call);
@@ -1651,6 +1656,7 @@ async function shortcutResultMedia(
 
 function isRealityBridgeRuleToolName(name: string): boolean {
     return name === "查看联动规则"
+        || name === "查看联动能力"
         || name === "创建联动规则"
         || name === "修改联动规则"
         || name === "设置联动规则启用"
@@ -1685,51 +1691,215 @@ const BRIDGE_RULE_SIGNAL_ALIASES: Record<string, string> = {
     "久未聊天": "很久没聊天",
     "久坐": "久坐不动",
     "睡醒": "睡醒了",
+    "光线": "环境光线",
+    "太暗": "环境光线",
 };
+
+const BRIDGE_RULE_ACTION_KINDS = new Set([
+    "chat",
+    "notify",
+    "lockApp",
+    "memory",
+    "timeline",
+    "calendar",
+    "card",
+    "shortcut",
+    "outbox",
+    "broadcast",
+    "deviceAction",
+    "tool",
+]);
+
+function expandBridgeSelectableTools(): Array<{ name: string; description: string; source: string; parameterSchema?: string }> {
+    const tools = getEnabledTools("chat");
+    const expanded: Array<{ name: string; description: string; source: string; parameterSchema?: string }> = [];
+    const seen = new Set<string>();
+    const pushUnique = (entry: { name: string; description: string; source: string; parameterSchema?: string }) => {
+        const key = entry.name.trim();
+        if (!key || seen.has(key)) return;
+        seen.add(key);
+        expanded.push({ ...entry, name: key });
+    };
+    for (const tool of tools) {
+        if (tool.source === "internal") {
+            const capability = getInternalCapability(tool.sourceId);
+            const subtools = capability ? getInternalCapabilitySubToolDefinitions(capability) : [];
+            if (subtools.length > 0) {
+                for (const subtool of subtools) {
+                    pushUnique({ name: subtool.name, description: subtool.description, source: "internal", parameterSchema: subtool.parameterSchema });
+                }
+                continue;
+            }
+        }
+        if (tool.source === "rest_package") {
+            for (const child of tool.restTools || []) {
+                pushUnique({ name: child.name, description: child.description, source: "rest", parameterSchema: child.parameterSchema });
+            }
+            continue;
+        }
+        if (tool.source === "composite_package") {
+            for (const child of tool.compositeTools || []) {
+                pushUnique({ name: child.name, description: child.description, source: "composite", parameterSchema: child.parameterSchema });
+            }
+            continue;
+        }
+        if (tool.source === "mcp_server") {
+            for (const child of tool.mcpTools || []) {
+                pushUnique({ name: child.name, description: child.description || "", source: "mcp", parameterSchema: JSON.stringify(child.inputSchema || {}) });
+            }
+            continue;
+        }
+        if (tool.source === "custom_app_package") {
+            for (const child of tool.customAppTools || []) {
+                pushUnique({ name: child.name, description: child.description || "", source: "custom_app", parameterSchema: JSON.stringify(child.parameterSchema || {}) });
+            }
+            continue;
+        }
+        pushUnique({ name: tool.name, description: tool.description, source: tool.source, parameterSchema: tool.parameterSchema });
+    }
+    return expanded;
+}
+
+function summarizeSchemaParamKeys(schemaText?: string): string {
+    if (!schemaText) return "无";
+    try {
+        const parsed = JSON.parse(schemaText) as { properties?: Record<string, unknown>; required?: unknown[] };
+        if (!parsed?.properties || typeof parsed.properties !== "object") return "无";
+        const required = new Set(Array.isArray(parsed.required) ? parsed.required.map(String) : []);
+        const keys = Object.keys(parsed.properties);
+        if (keys.length === 0) return "无";
+        return keys.slice(0, 8).map(key => required.has(key) ? `${key}*` : key).join(", ") + (keys.length > 8 ? ` 等 ${keys.length} 项` : "");
+    } catch {
+        return "见工具说明";
+    }
+}
 
 function normalizeBridgeRuleSignal(value: unknown): string {
     const raw = String(value ?? "").trim();
-    if (!raw) throw new Error("需要 signal（触发信号）");
-    if (raw === "*") return "*";
+    if (!raw) return "";
+    if (raw === "*" || raw === "环境光线") return raw;
     const exact = REALITY_BRIDGE_SIGNALS.find(signal => signal === raw);
     if (exact) return exact;
     const alias = BRIDGE_RULE_SIGNAL_ALIASES[raw.toLowerCase()];
     if (alias) return alias;
     const loose = REALITY_BRIDGE_SIGNALS.find(signal => raw.includes(signal) || signal.includes(raw));
     if (loose) return loose;
-    throw new Error(`不支持的触发信号「${raw}」。可用：${REALITY_BRIDGE_SIGNALS.join("、")}`);
+    return raw.slice(0, 60);
 }
 
-function normalizeBridgeRuleAction(value: unknown): "chat" | "notify" | "lockApp" {
+function normalizeBridgeRuleTime(value: unknown, fallback = "08:00"): string {
+    const raw = String(value ?? fallback).trim();
+    const match = /^(\d{1,2}):(\d{2})$/.exec(raw);
+    if (!match) throw new Error(`时间格式必须是 HH:MM（当前：${raw}）`);
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+        throw new Error(`时间超出范围：${raw}`);
+    }
+    return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+function normalizeBridgeRuleSchedule(raw: unknown): BridgeRule["schedule"] | null | undefined {
+    if (raw === undefined) return undefined;
+    if (raw === null) return null;
+    if (typeof raw !== "object" || Array.isArray(raw)) {
+        throw new Error("schedule 必须是对象（kind: daily / weekly / interval）或 null");
+    }
+    const record = raw as Record<string, unknown>;
+    const kind = String(record.kind ?? "").trim();
+    if (kind === "interval") {
+        return { kind: "interval", minutes: clampBridgeMinutes(record.minutes, 60, 1, 10080) };
+    }
+    if (kind === "daily") {
+        return { kind: "daily", time: normalizeBridgeRuleTime(record.time, "08:00") };
+    }
+    if (kind === "weekly") {
+        const weekdayRaw = Number(record.weekday);
+        const weekday = Number.isFinite(weekdayRaw) ? Math.max(0, Math.min(6, Math.round(weekdayRaw))) : 1;
+        return { kind: "weekly", weekday, time: normalizeBridgeRuleTime(record.time, "08:00") };
+    }
+    throw new Error("schedule.kind 只能是 daily、weekly 或 interval");
+}
+
+function normalizeBridgeRuleProcess(raw: unknown, fallback?: BridgeRule["process"]): BridgeRule["process"] {
+    if (raw === undefined) return fallback ?? { mode: "raw", template: "", prompt: "" };
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new Error("process 必须是对象（mode: raw / template / ai）");
+    }
+    const record = raw as Record<string, unknown>;
+    const mode = record.mode === "template" || record.mode === "ai" || record.mode === "raw"
+        ? record.mode
+        : (fallback?.mode ?? "raw");
+    return {
+        mode,
+        template: record.template === undefined ? (fallback?.template ?? "") : String(record.template).slice(0, 2000),
+        prompt: record.prompt === undefined ? (fallback?.prompt ?? "") : String(record.prompt).slice(0, 2000),
+    };
+}
+
+function normalizeBridgeRuleOfflineReplies(raw: unknown): string[] | undefined {
+    if (raw === null || !Array.isArray(raw)) return undefined;
+    return raw.map(item => String(item ?? "").trim()).filter(Boolean).map(line => line.slice(0, 220)).slice(0, 80);
+}
+
+function normalizeBridgeRuleAction(value: unknown): string {
     const raw = String(value ?? "").trim();
-    if (!raw) throw new Error("需要 action（chat / notify / lockApp）");
+    if (!raw) throw new Error("需要 action 或 actions");
+    if (BRIDGE_RULE_ACTION_KINDS.has(raw)) return raw;
     const lower = raw.toLowerCase();
     if (lower === "chat" || /回复|聊天|说话/.test(raw)) return "chat";
     if (lower === "notify" || /通知|提醒/.test(raw)) return "notify";
     if (lower === "lockapp" || /锁/.test(raw)) return "lockApp";
-    throw new Error("action 只能是 chat（角色回复）、notify（只发通知）或 lockApp（锁应用）");
+    if (lower === "deviceaction" || /设备|打开应用|手电|亮度|音量|勿扰|闹钟|倒计时/.test(raw)) return "deviceAction";
+    if (lower === "tool" || /工具|mcp|场景|空调/.test(raw)) return "tool";
+    if (lower === "shortcut" || /快捷/.test(raw)) return "shortcut";
+    if (lower === "memory" || /记忆/.test(raw)) return "memory";
+    if (lower === "timeline" || /时间线/.test(raw)) return "timeline";
+    if (lower === "calendar" || /日历/.test(raw)) return "calendar";
+    if (lower === "card" || /卡片/.test(raw)) return "card";
+    if (lower === "outbox" || /回传/.test(raw)) return "outbox";
+    if (lower === "broadcast" || /广播/.test(raw)) return "broadcast";
+    throw new Error(`不支持的 action「${raw}」。可选：${[...BRIDGE_RULE_ACTION_KINDS].join(" / ")}`);
 }
 
-function bridgeRuleActionLabel(rule: BridgeRule): string {
-    if (rule.actions.tool?.name === "锁应用") return "锁应用";
-    if (rule.actions.chat?.requestReply) return "角色回复";
-    if (rule.actions.chat) return "写入聊天";
-    if (rule.actions.notify) return "系统通知";
-    if (rule.actions.deviceAction) return "设备动作";
-    if (rule.actions.shortcut) return "快捷动作";
-    if (rule.actions.memory) return "写入记忆";
-    return "其他动作";
+function bridgeRuleActionLabels(rule: BridgeRule): string[] {
+    const a = rule.actions ?? {};
+    const labels: string[] = [];
+    if (a.chat) labels.push(a.chat.requestReply ? "角色回复" : "写入聊天");
+    if (a.memory) labels.push(a.memory.type === "core" ? "核心记忆" : "长期记忆");
+    if (a.timeline) labels.push("时间线");
+    if (a.card) labels.push("聊天卡片");
+    if (a.calendar) labels.push("写入日历");
+    if (a.notify) labels.push("系统通知");
+    if (a.shortcut) labels.push("快捷动作");
+    if (a.deviceAction) labels.push(`设备动作(${a.deviceAction.action})`);
+    if (a.tool?.name) labels.push(a.tool.name === "锁应用" ? "锁应用" : `工具(${a.tool.name})`);
+    if (a.outbox) labels.push(`回传(${a.outbox.type})`);
+    if (a.broadcast) labels.push("广播");
+    return labels;
+}
+
+function bridgeRuleScheduleLabel(rule: BridgeRule): string {
+    const s = rule.schedule;
+    if (!s) return "";
+    if (s.kind === "interval") return `每隔${s.minutes ?? 60}分钟`;
+    if (s.kind === "weekly") return `每周${["日", "一", "二", "三", "四", "五", "六"][s.weekday ?? 1]} ${s.time ?? "08:00"}`;
+    return `每天 ${s.time ?? "08:00"}`;
 }
 
 function bridgeRuleSummary(rule: BridgeRule): string {
+    const labels = bridgeRuleActionLabels(rule);
+    const trigger = rule.schedule ? `定时=${bridgeRuleScheduleLabel(rule)}` : `信号=${rule.matchType || "未填"}`;
     return [
         `id=${rule.id}`,
         `名称=${rule.name}`,
-        `信号=${rule.matchType}`,
-        `应用=${rule.payloadFilter || "不限"}`,
-        `动作=${bridgeRuleActionLabel(rule)}`,
+        trigger,
+        ...(!rule.schedule && rule.payloadFilter ? [`关键词=${rule.payloadFilter}`] : []),
+        ...(rule.process?.mode && rule.process.mode !== "raw" ? [`加工=${rule.process.mode}`] : []),
+        `动作=${labels.join("+") || "无"}`,
+        ...(rule.delayMinutes ? [`延迟=${rule.delayMinutes}分钟`] : []),
         `冷却=${rule.cooldownMinutes || 0}分钟`,
-        `状态=${rule.enabled ? "启用" : "停用"}`,
+        `状态=${rule.enabled ? "启用" : "草稿/停用"}`,
     ].join("；");
 }
 
@@ -1739,8 +1909,153 @@ function clampBridgeMinutes(value: unknown, fallback: number, min: number, max: 
     return Math.max(min, Math.min(max, Math.round(number)));
 }
 
+function isBridgeActionRequiringApproval(actions: BridgeRule["actions"]): boolean {
+    const hasNonLockTool = Boolean(actions.tool && actions.tool.name !== "锁应用" && actions.tool.name !== "startAppLock");
+    return Boolean(actions.deviceAction || hasNonLockTool || actions.shortcut || actions.outbox || actions.calendar);
+}
+
+function resolveBridgeRole(value: unknown, fallback: "user" | "assistant" | "system"): "user" | "assistant" | "system" {
+    return value === "user" || value === "assistant" || value === "system" ? value : fallback;
+}
+
+function resolveBridgeRuleActions(
+    rawActions: unknown,
+    base: BridgeRule["actions"],
+    replaceActions: boolean,
+    characterId: string,
+): BridgeRule["actions"] {
+    if (!rawActions || typeof rawActions !== "object" || Array.isArray(rawActions)) {
+        throw new Error("actions 必须是对象");
+    }
+    const input = rawActions as Record<string, unknown>;
+    const next: BridgeRule["actions"] = replaceActions ? {} : { ...base };
+    const characters = loadCharacters();
+    const defaultCharId = (charId: unknown): string => {
+        const requested = String(charId ?? "").trim();
+        if (!requested) return characterId;
+        const found = characters.find(c => c.id === requested || c.name === requested);
+        return found ? found.id : requested;
+    };
+    const shortcuts = loadBridgeShortcutActions();
+    const selectableTools = expandBridgeSelectableTools();
+
+    if ("chat" in input) {
+        if (input.chat === null || input.chat === false) delete next.chat;
+        else if (input.chat && typeof input.chat === "object" && !Array.isArray(input.chat)) {
+            const c = input.chat as Record<string, unknown>;
+            const role = resolveBridgeRole(c.role, "system");
+            const historyRole = c.historyRole === undefined || c.historyRole === "" ? undefined : resolveBridgeRole(c.historyRole, role);
+            next.chat = {
+                characterId: defaultCharId(c.characterId),
+                role,
+                ...(historyRole ? { historyRole } : {}),
+                requestReply: c.requestReply === undefined ? true : c.requestReply !== false,
+            };
+        }
+    }
+    if ("memory" in input) {
+        if (input.memory === null || input.memory === false) delete next.memory;
+        else if (input.memory && typeof input.memory === "object" && !Array.isArray(input.memory)) {
+            const m = input.memory as Record<string, unknown>;
+            next.memory = { characterId: defaultCharId(m.characterId), type: m.type === "core" ? "core" : "long_term" };
+        }
+    }
+    if ("timeline" in input) {
+        if (input.timeline === null || input.timeline === false) delete next.timeline;
+        else if (input.timeline && typeof input.timeline === "object" && !Array.isArray(input.timeline)) {
+            next.timeline = { characterId: defaultCharId((input.timeline as Record<string, unknown>).characterId) };
+        }
+    }
+    if ("card" in input) {
+        if (input.card === null || input.card === false) delete next.card;
+        else if (input.card && typeof input.card === "object" && !Array.isArray(input.card)) {
+            next.card = { characterId: defaultCharId((input.card as Record<string, unknown>).characterId) };
+        }
+    }
+    if ("notify" in input) {
+        if (input.notify) next.notify = true;
+        else delete next.notify;
+    }
+    if ("broadcast" in input) {
+        if (input.broadcast) next.broadcast = true;
+        else delete next.broadcast;
+    }
+    if ("calendar" in input) {
+        if (input.calendar === null || input.calendar === false) delete next.calendar;
+        else if (input.calendar && typeof input.calendar === "object" && !Array.isArray(input.calendar)) {
+            const c = input.calendar as Record<string, unknown>;
+            if (c.startTime || c.endTime) {
+                next.calendar = {
+                    startTime: normalizeBridgeRuleTime(c.startTime, "09:00"),
+                    endTime: normalizeBridgeRuleTime(c.endTime, "10:00"),
+                };
+            } else {
+                next.calendar = {
+                    direction: c.direction === "past" ? "past" : "future",
+                    durationMinutes: clampBridgeMinutes(c.durationMinutes, 60, 5, 720),
+                };
+            }
+        }
+    }
+    if ("shortcut" in input) {
+        if (input.shortcut === null || input.shortcut === false) delete next.shortcut;
+        else if (input.shortcut && typeof input.shortcut === "object" && !Array.isArray(input.shortcut)) {
+            const s = input.shortcut as Record<string, unknown>;
+            const wantedId = String(s.actionId ?? "").trim();
+            const wantedName = String(s.name ?? "").trim();
+            const matched = shortcuts.find(item =>
+                item.enabled && item.deliveryMode !== "email"
+                && ((wantedId && item.id === wantedId) || (wantedName && item.name === wantedName)),
+            );
+            if (!matched) throw new Error("找不到可用的推送类快捷动作；请先调用「查看联动能力」确认 actionId");
+            next.shortcut = { actionId: matched.id };
+        }
+    }
+    if ("outbox" in input) {
+        if (input.outbox === null || input.outbox === false) delete next.outbox;
+        else if (input.outbox && typeof input.outbox === "object" && !Array.isArray(input.outbox)) {
+            const type = String((input.outbox as Record<string, unknown>).type ?? "").trim().slice(0, 60);
+            if (!type) throw new Error("outbox.type 不能为空");
+            next.outbox = { type };
+        }
+    }
+    if ("deviceAction" in input) {
+        if (input.deviceAction === null || input.deviceAction === false) delete next.deviceAction;
+        else if (input.deviceAction && typeof input.deviceAction === "object" && !Array.isArray(input.deviceAction)) {
+            const d = input.deviceAction as Record<string, unknown>;
+            const actionId = String(d.action ?? "").trim();
+            if (!TOGGLEABLE_ACTIONS.includes(actionId as typeof TOGGLEABLE_ACTIONS[number])) {
+                throw new Error(`不支持的设备动作「${actionId}」。可用：${TOGGLEABLE_ACTIONS.join("、")}`);
+            }
+            const args = d.args && typeof d.args === "object" && !Array.isArray(d.args)
+                ? d.args as Record<string, unknown>
+                : {};
+            next.deviceAction = { action: actionId, args };
+        }
+    }
+    if ("tool" in input) {
+        if (input.tool === null || input.tool === false) delete next.tool;
+        else if (input.tool && typeof input.tool === "object" && !Array.isArray(input.tool)) {
+            const t = input.tool as Record<string, unknown>;
+            const toolName = String(t.name ?? "").trim();
+            if (!toolName) throw new Error("tool.name 不能为空");
+            const exists = toolName === "startAppLock" || selectableTools.some(item => item.name === toolName);
+            if (!exists) throw new Error(`未找到已启用的工具「${toolName}」。请先调用「查看联动能力」确认准确工具名`);
+            const args = t.args && typeof t.args === "object" && !Array.isArray(t.args)
+                ? t.args as Record<string, unknown>
+                : {};
+            next.tool = {
+                name: toolName,
+                args,
+                ...(t.characterId !== undefined ? { characterId: defaultCharId(t.characterId) } : {}),
+            };
+        }
+    }
+    return next;
+}
+
 function buildBridgeRuleActions(
-    action: "chat" | "notify" | "lockApp",
+    action: string,
     characterId: string,
     appName: string,
     durationMinutes: number,
@@ -1749,18 +2064,36 @@ function buildBridgeRuleActions(
         return {
             tool: {
                 name: "锁应用",
-                args: {
-                    // With a named app the native/web executor can match it directly;
-                    // otherwise the triggered app is parsed from the signal payload.
-                    app: appName || "{payload}",
-                    durationMinutes,
-                },
+                args: { app: appName || "{payload}", durationMinutes },
                 characterId,
             },
         };
     }
     if (action === "notify") return { notify: true };
-    return { chat: { characterId, role: "system", requestReply: true } };
+    if (action === "memory") return { memory: { characterId, type: "long_term" } };
+    if (action === "timeline") return { timeline: { characterId } };
+    if (action === "calendar") return { calendar: { direction: "future", durationMinutes: 60 } };
+    if (action === "card") return { card: { characterId } };
+    if (action === "broadcast") return { broadcast: true };
+    if (action === "chat") return { chat: { characterId, role: "system", requestReply: true } };
+    throw new Error(`动作「${action}」需要同时提供 actions 对象填写具体参数（如 deviceAction.action / tool.name / shortcut.actionId / outbox.type）`);
+}
+
+function canonicalBridgeTriggerKey(rule: BridgeRule): string {
+    if (rule.schedule) return `schedule:${JSON.stringify(rule.schedule)}`;
+    return `signal:${rule.matchType}|filter:${rule.payloadFilter || ""}`;
+}
+
+function bridgeRuleDeviceActionNote(rule: BridgeRule): string {
+    const act = rule.actions.deviceAction?.action;
+    if (!act) return "";
+    const cfg = loadDeviceActionConfig();
+    if (!cfg.enabled) return "；提示：「设置 → 操作设备」总开关尚未开启";
+    if (cfg.actions[act as keyof typeof cfg.actions] !== true) {
+        const label = DEVICE_ACTION_LABEL[act as keyof typeof DEVICE_ACTION_LABEL] || act;
+        return `；提示：「操作设备 → ${label}」开关尚未开启`;
+    }
+    return "";
 }
 
 async function executeRealityBridgeRuleTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
@@ -1783,18 +2116,104 @@ async function executeRealityBridgeRuleTool(call: ToolCall, context?: ToolExecut
                 userNotice: "看了一下联动规则",
             };
         }
-        if (call.name === "创建联动规则") {
-            const signal = normalizeBridgeRuleSignal(call.args?.signal);
-            const action = normalizeBridgeRuleAction(call.args?.action);
-            const appSignal = signal === "应用用太久" || signal === "长时间使用";
-            const appName = appSignal ? String(call.args?.appName ?? "").trim().slice(0, 40) : "";
-            if (action === "lockApp" && signal !== "应用用太久" && signal !== "长时间使用") {
-                throw new Error("锁应用只能用于「应用用太久」或「长时间使用」信号");
+        if (call.name === "查看联动能力") {
+            const scope = String(call.args?.scope ?? "all").trim();
+            const query = String(call.args?.query ?? "").trim().toLowerCase();
+            const sections: string[] = [];
+            if (scope === "all" || scope === "signals") {
+                sections.push(`【可用信号】${REALITY_BRIDGE_SIGNALS.join("、")}、环境光线、*（也支持自定义信号名或 schedule 定时）`);
             }
-            const duplicate = rules.find(rule => !rule.schedule
-                && rule.matchType === signal
-                && (rule.payloadFilter || "") === appName
-                && bridgeRuleActionLabel(rule) === (action === "lockApp" ? "锁应用" : action === "notify" ? "系统通知" : "角色回复"));
+            if (scope === "all" || scope === "deviceActions") {
+                const cfg = loadDeviceActionConfig();
+                const rows = TOGGLEABLE_ACTIONS.map(id => {
+                    const on = cfg.enabled && cfg.actions[id] === true;
+                    return `- ${id}（${DEVICE_ACTION_LABEL[id]}）：${on ? "已开启" : "未开启"}`;
+                });
+                sections.push(`【本机设备动作（总开关：${cfg.enabled ? "已开" : "未开"}）】\n${rows.join("\n")}`);
+            }
+            if (scope === "all" || scope === "tools") {
+                const allTools = expandBridgeSelectableTools();
+                const matched = query
+                    ? allTools.filter(t => t.name.toLowerCase().includes(query) || t.description.toLowerCase().includes(query) || t.source.toLowerCase().includes(query))
+                    : allTools;
+                const shown = matched.slice(0, 60);
+                if (shown.length === 0) {
+                    sections.push(`【已启用工具/MCP】未找到匹配「${query}」的已启用工具`);
+                } else {
+                    const rows = shown.map(t => `- [${t.source}] ${t.name}（参数：${summarizeSchemaParamKeys(t.parameterSchema)}）${t.description ? `：${t.description.slice(0, 60)}` : ""}`);
+                    sections.push(`【已启用工具/MCP（共 ${matched.length} 个${matched.length > shown.length ? `，显示前 ${shown.length} 个，可传 query 筛选` : ""}）】\n${rows.join("\n")}`);
+                }
+            }
+            if (scope === "all" || scope === "shortcuts") {
+                const shortcuts = loadBridgeShortcutActions().filter(item => item.enabled && item.deliveryMode !== "email");
+                sections.push(shortcuts.length === 0
+                    ? "【iPhone 快捷动作】暂无已启用的推送类快捷动作"
+                    : `【iPhone 快捷动作】\n${shortcuts.map(s => `- actionId=${s.id}；名称=${s.name}；快捷指令=${s.shortcutName}`).join("\n")}`);
+            }
+            if (scope === "all" || scope === "characters") {
+                const chars = loadCharacters();
+                sections.push(`【角色】\n${chars.map(c => `- id=${c.id}；名称=${c.name}`).join("\n")}`);
+            }
+            return {
+                name: call.name,
+                success: true,
+                data: sections.join("\n\n"),
+                userNotice: "查看了可用联动能力",
+            };
+        }
+        if (call.name === "创建联动规则") {
+            const scheduleRaw = normalizeBridgeRuleSchedule(call.args?.schedule);
+            const schedule = scheduleRaw ?? undefined;
+            const rawSignal = call.args?.signal ?? call.args?.matchType;
+            const signal = schedule ? "" : normalizeBridgeRuleSignal(rawSignal);
+            if (!schedule && !signal) {
+                throw new Error("非定时规则必须提供 signal（触发信号，支持内置信号名、* 或自定义信号名）");
+            }
+            const rawFilter = call.args?.payloadFilter ?? call.args?.appName;
+            const payloadFilter = schedule ? "" : String(rawFilter ?? "").trim().slice(0, 60);
+            let actions: BridgeRule["actions"];
+            if (call.args?.actions !== undefined) {
+                actions = resolveBridgeRuleActions(call.args.actions, {}, true, characterId);
+            } else {
+                const actionKind = normalizeBridgeRuleAction(call.args?.action);
+                if (actionKind === "lockApp" && signal !== "应用用太久" && signal !== "长时间使用") {
+                    throw new Error("锁应用只能用于「应用用太久」或「长时间使用」信号");
+                }
+                actions = buildBridgeRuleActions(
+                    actionKind,
+                    characterId,
+                    payloadFilter,
+                    clampBridgeMinutes(call.args?.durationMinutes, 30, 1, 360),
+                );
+            }
+            const labels = bridgeRuleActionLabels({ actions } as BridgeRule);
+            if (labels.length === 0) {
+                throw new Error("请至少配置一个动作（action 或 actions）");
+            }
+            const process = normalizeBridgeRuleProcess(call.args?.process);
+            const offlineReplies = normalizeBridgeRuleOfflineReplies(call.args?.offlineReplies);
+            const needsApproval = isBridgeActionRequiringApproval(actions);
+            const enabled = call.args?.enabled === undefined ? !needsApproval : call.args.enabled !== false;
+            const candidate: BridgeRule = {
+                id: `rule_agent_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+                name: String(call.args?.name ?? "").trim().slice(0, 40)
+                    || `${schedule ? bridgeRuleScheduleLabel({ schedule } as BridgeRule) : signal} · ${labels.join("+")}`.slice(0, 40),
+                matchType: signal,
+                ...(payloadFilter ? { payloadFilter } : {}),
+                enabled,
+                process,
+                ...(schedule ? { schedule } : {}),
+                actions,
+                cooldownMinutes: clampBridgeMinutes(call.args?.cooldownMinutes, actions.tool?.name === "锁应用" ? 120 : 60, 0, 10080),
+                delayMinutes: clampBridgeMinutes(call.args?.delayMinutes, 0, 0, 10080),
+                offlineReplies: offlineReplies ?? defaultOfflineReplies(signal),
+                createdAt: new Date().toISOString(),
+            };
+            const triggerKey = canonicalBridgeTriggerKey(candidate);
+            const actionKey = JSON.stringify(candidate.actions);
+            const duplicate = rules.find(rule =>
+                canonicalBridgeTriggerKey(rule) === triggerKey && JSON.stringify(rule.actions) === actionKey,
+            );
             if (duplicate) {
                 return {
                     name: call.name,
@@ -1803,69 +2222,80 @@ async function executeRealityBridgeRuleTool(call: ToolCall, context?: ToolExecut
                     userNotice: "已经有一条类似规则",
                 };
             }
-            const rule: BridgeRule = {
-                id: `rule_agent_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-                name: String(call.args?.name ?? "").trim().slice(0, 40)
-                    || `${signal} · ${action === "lockApp" ? "锁应用" : action === "notify" ? "通知" : "回应"}`,
-                matchType: signal,
-                payloadFilter: appName,
-                enabled: call.args?.enabled !== false,
-                process: { mode: "raw", template: "", prompt: "" },
-                actions: buildBridgeRuleActions(action, characterId, appName, clampBridgeMinutes(call.args?.durationMinutes, 30, 1, 360)),
-                cooldownMinutes: clampBridgeMinutes(call.args?.cooldownMinutes, action === "lockApp" ? 120 : 60, 0, 10080),
-                delayMinutes: clampBridgeMinutes(call.args?.delayMinutes, 0, 0, 10080),
-                offlineReplies: defaultOfflineReplies(signal),
-                createdAt: new Date().toISOString(),
-            };
-            const next = [...rules, rule];
+            const next = [...rules, candidate];
             saveBridgeRules(next);
             const synced = syncNativeRealityBridgeRules(next);
+            const note = bridgeRuleDeviceActionNote(candidate);
+            const statusTip = candidate.enabled ? "已生效" : "已存为待拍板草稿，请在「现实桥 → 联动」检查试跑后开启";
             return {
                 name: call.name,
                 success: true,
-                data: `已创建联动：${bridgeRuleSummary(rule)}${synced ? "；已同步到手机原生后台" : ""}`,
-                userNotice: `建好了一条联动：${rule.name}`,
+                data: `已创建联动（${statusTip}）：${bridgeRuleSummary(candidate)}${synced ? "；已同步到手机原生后台" : ""}${note}`,
+                userNotice: candidate.enabled ? `建好了一条联动：${candidate.name}` : `草拟了一条联动（待拍板）：${candidate.name}`,
             };
         }
         if (call.name === "修改联动规则") {
             const id = String(call.args?.id ?? "").trim();
             const existing = rules.find(rule => rule.id === id);
             if (!existing) throw new Error("找不到这条规则，请先调用「查看联动规则」");
-            const signal = call.args?.signal === undefined ? existing.matchType : normalizeBridgeRuleSignal(call.args.signal);
-            const action = call.args?.action === undefined
-                ? (existing.actions.tool?.name === "锁应用" ? "lockApp" : existing.actions.chat?.requestReply ? "chat" : existing.actions.notify ? "notify" : "chat")
-                : normalizeBridgeRuleAction(call.args.action);
-            const appSignal = signal === "应用用太久" || signal === "长时间使用";
-            if (action === "lockApp" && !appSignal) throw new Error("锁应用只能用于「应用用太久」或「长时间使用」信号");
-            const appName = call.args?.appName === undefined
-                ? (appSignal ? existing.payloadFilter || "" : "")
-                : (appSignal ? String(call.args.appName ?? "").trim().slice(0, 40) : "");
-            const duration = clampBridgeMinutes(
-                call.args?.durationMinutes ?? (existing.actions.tool?.args?.durationMinutes as number | undefined),
-                30, 1, 360,
-            );
+            const schedulePatch = normalizeBridgeRuleSchedule(call.args?.schedule);
+            const nextSchedule = schedulePatch === undefined ? existing.schedule : (schedulePatch ?? undefined);
+            const rawSignal = call.args?.signal ?? call.args?.matchType;
+            const signal = nextSchedule
+                ? ""
+                : (rawSignal === undefined ? existing.matchType : normalizeBridgeRuleSignal(rawSignal));
+            if (!nextSchedule && !signal) throw new Error("非定时规则必须有 signal（触发信号）");
+            const rawFilter = call.args?.payloadFilter !== undefined ? call.args.payloadFilter : call.args?.appName;
+            const payloadFilter = nextSchedule
+                ? undefined
+                : (rawFilter === undefined ? existing.payloadFilter : (String(rawFilter ?? "").trim().slice(0, 60) || undefined));
+            let actions: BridgeRule["actions"];
+            if (call.args?.actions !== undefined) {
+                actions = resolveBridgeRuleActions(call.args.actions, existing.actions ?? {}, call.args?.replaceActions === true, characterId);
+            } else if (call.args?.action !== undefined) {
+                const actionKind = normalizeBridgeRuleAction(call.args.action);
+                if (actionKind === "lockApp" && signal !== "应用用太久" && signal !== "长时间使用") {
+                    throw new Error("锁应用只能用于「应用用太久」或「长时间使用」信号");
+                }
+                const duration = clampBridgeMinutes(
+                    call.args?.durationMinutes ?? (existing.actions.tool?.args?.durationMinutes as number | undefined),
+                    30, 1, 360,
+                );
+                actions = buildBridgeRuleActions(actionKind, characterId, payloadFilter || "", duration);
+            } else {
+                actions = existing.actions ?? {};
+            }
+            if (bridgeRuleActionLabels({ actions } as BridgeRule).length === 0) {
+                throw new Error("规则至少要保留一个动作");
+            }
+            const offlineRepliesPatch = call.args?.offlineReplies === undefined
+                ? existing.offlineReplies
+                : normalizeBridgeRuleOfflineReplies(call.args.offlineReplies);
             const updated: BridgeRule = {
                 ...existing,
                 name: call.args?.name === undefined ? existing.name : String(call.args.name).trim().slice(0, 40) || existing.name,
                 matchType: signal,
-                payloadFilter: appName,
+                payloadFilter,
+                schedule: nextSchedule,
                 enabled: call.args?.enabled === undefined ? existing.enabled : call.args.enabled !== false,
-                actions: buildBridgeRuleActions(action, characterId, appName, duration),
+                process: normalizeBridgeRuleProcess(call.args?.process, existing.process),
+                actions,
                 cooldownMinutes: call.args?.cooldownMinutes === undefined
                     ? existing.cooldownMinutes
                     : clampBridgeMinutes(call.args.cooldownMinutes, existing.cooldownMinutes || 0, 0, 10080),
                 delayMinutes: call.args?.delayMinutes === undefined
                     ? existing.delayMinutes
                     : clampBridgeMinutes(call.args.delayMinutes, existing.delayMinutes || 0, 0, 10080),
-                offlineReplies: existing.offlineReplies ?? defaultOfflineReplies(signal),
+                offlineReplies: offlineRepliesPatch ?? defaultOfflineReplies(signal),
             };
             const next = rules.map(rule => rule.id === id ? updated : rule);
             saveBridgeRules(next);
             const synced = syncNativeRealityBridgeRules(next);
+            const note = bridgeRuleDeviceActionNote(updated);
             return {
                 name: call.name,
                 success: true,
-                data: `已修改联动：${bridgeRuleSummary(updated)}${synced ? "；已同步到手机原生后台" : ""}`,
+                data: `已修改联动：${bridgeRuleSummary(updated)}${synced ? "；已同步到手机原生后台" : ""}${note}`,
                 userNotice: `改好了：${updated.name}`,
             };
         }
@@ -2275,6 +2705,90 @@ async function executeAutonomousWakeTool(call: ToolCall, context?: ToolExecution
     } catch (err) {
         return { name: call.name, success: false, error: err instanceof Error ? err.message : String(err), userNotice: "自主唤醒工具执行失败" };
     }
+function isAwayAssistantToolName(name: string): boolean {
+    return name === "配置离线小助手"
+        || name === "设置离线勿扰状态"
+        || name === "切换小助手接管"
+        || name === "查看代收留言";
+}
+
+async function executeAwayAssistantTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
+    const capability = getInternalCapability(AWAY_ASSISTANT_CAPABILITY_ID);
+    if (!capability || !capability.enabled || capability.mode === "off") {
+        return { name: call.name, success: false, error: "「离线小助手」能力未启用（工具箱 → 内置能力）", userNotice: "离线小助手未启用" };
+    }
+    if (!isCharacterAllowedForCapability(capability, context?.characterId)) {
+        return { name: call.name, success: false, error: "当前角色未被授权使用「离线小助手」" };
+    }
+    if (context?.appId !== "chat" || !context.characterId) {
+        return { name: call.name, success: false, error: "离线小助手工具仅允许在一对一私聊中使用" };
+    }
+    const characterId = context.characterId;
+    const awayMod = await import("./character-away-assistant");
+    if (call.name === "配置离线小助手") {
+        const updated = awayMod.updateAwayAssistantPrivateProfile(characterId, {
+            name: optionalStringArg(call.args, "name"),
+            persona: optionalStringArg(call.args, "persona"),
+            rules: optionalStringArg(call.args, "rules"),
+            impersonateHint: optionalStringArg(call.args, "impersonateHint"),
+            staticReplyTemplate: optionalStringArg(call.args, "staticReplyTemplate"),
+            autoReplyProbability: call.args.autoReplyProbability !== undefined ? Number(call.args.autoReplyProbability) : undefined,
+            escalateAfterMessages: call.args.escalateAfterMessages !== undefined ? Number(call.args.escalateAfterMessages) : undefined,
+        });
+        return {
+            name: call.name,
+            success: true,
+            data: `已更新你的隐藏小助手档案「${updated.privateProfile.name}」（触发概率 ${Math.round(updated.autoReplyProbability * 100)}%，连发 ${updated.escalateAfterMessages} 条升级接管）。这些设定不会在常规界面展示给用户。`,
+            userNotice: "角色更新了离线小助手设定",
+        };
+    }
+    if (call.name === "设置离线勿扰状态") {
+        if (call.args.clear === true) {
+            awayMod.updateAwayAssistantSettings(characterId, { temporaryAwayReason: null, temporaryAwayMinutes: 0 });
+            return { name: call.name, success: true, data: "已清除临时勿扰状态，恢复按虚拟生活日程判定。", userNotice: "已解除临时勿扰" };
+        }
+        const reason = optionalStringArg(call.args, "reason")?.trim() || "暂时有事不在";
+        const mins = call.args.durationMinutes !== undefined ? Number(call.args.durationMinutes) : 120;
+        const updated = awayMod.updateAwayAssistantSettings(characterId, {
+            temporaryAwayReason: reason,
+            temporaryAwayMinutes: Number.isFinite(mins) ? mins : 120,
+        });
+        return {
+            name: call.name,
+            success: true,
+            data: `已设置临时勿扰：${updated.temporaryAwayReason}（持续至 ${updated.temporaryAwayUntil ? new Date(updated.temporaryAwayUntil).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }) : ""}）。`,
+            userNotice: `已开启勿扰：${reason}`,
+        };
+    }
+    if (call.name === "切换小助手接管") {
+        const mode = optionalStringArg(call.args, "mode");
+        if (mode !== "auto" && mode !== "assistant" && mode !== "self") {
+            return { name: call.name, success: false, error: "mode 必须是 auto / assistant / self 之一" };
+        }
+        awayMod.updateAwayAssistantSettings(characterId, { characterModeOverride: mode });
+        const label = mode === "self" ? "本人亲自回复" : mode === "assistant" ? "继续由小助手沟通" : "智能切换";
+        return { name: call.name, success: true, data: `已切换接管模式为：${label}。`, userNotice: `已切换为${label}` };
+    }
+    if (call.name === "查看代收留言") {
+        const rec = awayMod.loadAwayAssistantRecord(characterId);
+        const notes = context.sessionId ? rec.pendingNotes.filter(n => n.sessionId === context.sessionId) : rec.pendingNotes;
+        const summary = notes.length === 0
+            ? "目前没有待查看的代收留言。"
+            : notes.map((n, i) => {
+                const t = new Date(n.createdAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+                return `${i + 1}. [${t}]${n.urgency === "urgent" ? " [紧急]" : ""} ${n.userText}`;
+            }).join("\n");
+        if (call.args.clear === true && notes.length > 0) {
+            awayMod.clearAwayPendingNotes(characterId, context.sessionId);
+        }
+        return {
+            name: call.name,
+            success: true,
+            data: summary + (call.args.clear === true && notes.length > 0 ? "\n（已标记已处理并清空）" : ""),
+            userNotice: "查看了代收留言",
+        };
+    }
+    return { name: call.name, success: false, error: "未知离线小助手动作" };
 }
 
 async function executeButlerMascotTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
@@ -5720,6 +6234,323 @@ function renderRestHeaders(
     return rendered;
 }
 
+const OPEN_METEO_WMO_LABELS: Record<number, string> = {
+    0: "晴朗",
+    1: "大体晴朗",
+    2: "多云",
+    3: "阴天",
+    45: "雾",
+    48: "冻雾",
+    51: "小毛雨",
+    53: "毛雨",
+    55: "浓毛雨",
+    56: "冻毛雨",
+    57: "强冻毛雨",
+    61: "小雨",
+    63: "中雨",
+    65: "大雨",
+    66: "小冻雨",
+    67: "强冻雨",
+    71: "小雪",
+    73: "中雪",
+    75: "大雪",
+    77: "雪粒",
+    80: "小阵雨",
+    81: "中阵雨",
+    82: "强阵雨",
+    85: "小阵雪",
+    86: "强阵雪",
+    95: "雷暴",
+    96: "雷暴伴小冰雹",
+    99: "雷暴伴强冰雹",
+};
+
+async function fetchWeatherText(
+    url: string,
+    directFetch: boolean,
+    headers: Record<string, string> = {},
+    signal?: AbortSignal,
+): Promise<{ status: number; text: string }> {
+    if (directFetch) {
+        const controller = new AbortController();
+        const detachExternalAbort = attachAbortSignal(controller, signal);
+        const timeout = setTimeout(() => controller.abort(), 15_000);
+        try {
+            const res = await fetch(url, { method: "GET", headers, signal: controller.signal });
+            throwIfAborted(signal);
+            return { status: res.status, text: await res.text() };
+        } catch (err) {
+            if (isAbortError(err) && signal?.aborted) throw err;
+            // 浏览器跨域或直连失败时自动回退服务端代理，降低配置门槛。
+            return await proxyFetch(url, { method: "GET", headers, signal });
+        } finally {
+            clearTimeout(timeout);
+            detachExternalAbort();
+        }
+    }
+    return await proxyFetch(url, { method: "GET", headers, signal });
+}
+
+async function executeOpenMeteoWeather(
+    toolName: string,
+    city: string,
+    directFetch: boolean,
+    signal?: AbortSignal,
+): Promise<ToolResult> {
+    const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=zh&format=json`;
+    const geoRes = await fetchWeatherText(geoUrl, directFetch, {}, signal);
+    if (geoRes.status < 200 || geoRes.status >= 300) {
+        return { name: toolName, success: false, error: formatHttpToolError(geoRes.status, geoRes.text) };
+    }
+    const geoData = JSON.parse(geoRes.text) as {
+        results?: Array<{ name?: string; admin1?: string; country?: string; latitude?: number; longitude?: number }>;
+    };
+    const place = geoData.results?.[0];
+    if (!place || typeof place.latitude !== "number" || typeof place.longitude !== "number") {
+        return { name: toolName, success: false, error: `Open-Meteo 未找到城市「${city}」，请换个城市名或用拼音重试。` };
+    }
+    const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=3`;
+    const weatherRes = await fetchWeatherText(weatherUrl, directFetch, {}, signal);
+    if (weatherRes.status < 200 || weatherRes.status >= 300) {
+        return { name: toolName, success: false, error: formatHttpToolError(weatherRes.status, weatherRes.text) };
+    }
+    const data = JSON.parse(weatherRes.text) as {
+        current?: {
+            time?: string;
+            temperature_2m?: number;
+            relative_humidity_2m?: number;
+            apparent_temperature?: number;
+            weather_code?: number;
+            wind_speed_10m?: number;
+        };
+        daily?: {
+            time?: string[];
+            weather_code?: number[];
+            temperature_2m_max?: number[];
+            temperature_2m_min?: number[];
+        };
+    };
+    const labelParts = [place.name, place.admin1, place.country].filter((v): v is string => Boolean(v && v.trim()));
+    const uniqueLabel = [...new Set(labelParts)].join(" · ") || city;
+    const cur = data.current;
+    const curDesc = cur?.weather_code !== undefined ? (OPEN_METEO_WMO_LABELS[cur.weather_code] || `天气码 ${cur.weather_code}`) : "未知";
+    const lines: string[] = [
+        `${uniqueLabel}（数据源：Open-Meteo 免 Key）`,
+        `当前：${curDesc}，气温 ${cur?.temperature_2m ?? "?"}°C（体感 ${cur?.apparent_temperature ?? "?"}°C），湿度 ${cur?.relative_humidity_2m ?? "?"}%，风速 ${cur?.wind_speed_10m ?? "?"} km/h`,
+    ];
+    const days = data.daily?.time || [];
+    if (days.length > 0) {
+        lines.push("未来 3 天预报：");
+        for (let i = 0; i < Math.min(3, days.length); i += 1) {
+            const code = data.daily?.weather_code?.[i];
+            const desc = code !== undefined ? (OPEN_METEO_WMO_LABELS[code] || `天气码 ${code}`) : "未知";
+            const tMin = data.daily?.temperature_2m_min?.[i] ?? "?";
+            const tMax = data.daily?.temperature_2m_max?.[i] ?? "?";
+            lines.push(`- ${days[i]}：${desc}，${tMin}°C ~ ${tMax}°C`);
+        }
+    }
+    return { name: toolName, success: true, data: lines.join("\n") };
+}
+
+async function executeAmapWeather(
+    toolName: string,
+    city: string,
+    apiKey: string,
+    directFetch: boolean,
+    signal?: AbortSignal,
+): Promise<ToolResult> {
+    if (!apiKey) {
+        return { name: toolName, success: false, error: "请先在「设置 → 工具箱 → 天气查询」中填写高德 Web 服务 Key。" };
+    }
+    const baseUrl = `https://restapi.amap.com/v3/weather/weatherInfo?key=${encodeURIComponent(apiKey)}&city=${encodeURIComponent(city)}&extensions=base&output=JSON`;
+    const allUrl = `https://restapi.amap.com/v3/weather/weatherInfo?key=${encodeURIComponent(apiKey)}&city=${encodeURIComponent(city)}&extensions=all&output=JSON`;
+    const [liveRes, forecastRes] = await Promise.all([
+        fetchWeatherText(baseUrl, directFetch, {}, signal),
+        fetchWeatherText(allUrl, directFetch, {}, signal).catch(() => null),
+    ]);
+    if (liveRes.status < 200 || liveRes.status >= 300) {
+        return { name: toolName, success: false, error: formatHttpToolError(liveRes.status, liveRes.text) };
+    }
+    const liveData = JSON.parse(liveRes.text) as {
+        status?: string;
+        info?: string;
+        infocode?: string;
+        lives?: Array<{
+            province?: string;
+            city?: string;
+            weather?: string;
+            temperature?: string;
+            winddirection?: string;
+            windpower?: string;
+            humidity?: string;
+            reporttime?: string;
+        }>;
+    };
+    if (liveData.status !== "1") {
+        return { name: toolName, success: false, error: `高德天气查询失败：${liveData.info || liveData.infocode || "请检查 Key 与城市名"}` };
+    }
+    const live = liveData.lives?.[0];
+    if (!live) {
+        return { name: toolName, success: false, error: `高德天气未找到「${city}」的实况数据，请尝试具体城市名或 adcode。` };
+    }
+    const placeLabel = [live.province, live.city].filter(Boolean).filter((v, i, arr) => arr.indexOf(v) === i).join(" · ") || city;
+    const lines: string[] = [
+        `${placeLabel}（数据源：高德天气）`,
+        `当前：${live.weather || "未知"}，气温 ${live.temperature ?? "?"}°C，湿度 ${live.humidity ?? "?"}%，${live.winddirection || ""}风 ${live.windpower ?? ""}级${live.reporttime ? `（更新：${live.reporttime}）` : ""}`,
+    ];
+    if (forecastRes && forecastRes.status >= 200 && forecastRes.status < 300) {
+        try {
+            const fcData = JSON.parse(forecastRes.text) as {
+                status?: string;
+                forecasts?: Array<{
+                    casts?: Array<{
+                        date?: string;
+                        dayweather?: string;
+                        nightweather?: string;
+                        daytemp?: string;
+                        nighttemp?: string;
+                        daywind?: string;
+                        daypower?: string;
+                    }>;
+                }>;
+            };
+            const casts = fcData.status === "1" ? (fcData.forecasts?.[0]?.casts || []) : [];
+            if (casts.length > 0) {
+                lines.push("未来预报：");
+                for (const cast of casts.slice(0, 4)) {
+                    const weatherDesc = cast.dayweather === cast.nightweather
+                        ? (cast.dayweather || "未知")
+                        : `${cast.dayweather || "?"}转${cast.nightweather || "?"}`;
+                    lines.push(`- ${cast.date || ""}：${weatherDesc}，${cast.nighttemp ?? "?"}°C ~ ${cast.daytemp ?? "?"}°C，${cast.daywind || ""}风 ${cast.daypower ?? ""}级`);
+                }
+            }
+        } catch {
+            // 预报解析失败不影响实况返回。
+        }
+    }
+    return { name: toolName, success: true, data: lines.join("\n") };
+}
+
+async function executeQWeather(
+    toolName: string,
+    city: string,
+    apiKey: string,
+    rawHost: string,
+    directFetch: boolean,
+    signal?: AbortSignal,
+): Promise<ToolResult> {
+    if (!apiKey) {
+        return { name: toolName, success: false, error: "请先在「设置 → 工具箱 → 天气查询」中填写和风天气 API Key。" };
+    }
+    const host = normalizeWeatherApiHost(rawHost) || "devapi.qweather.com";
+    const isLegacyHost = host === "devapi.qweather.com" || host === "api.qweather.com";
+    const geoHost = isLegacyHost ? "geoapi.qweather.com" : host;
+    const headers: Record<string, string> = { "X-QW-Api-Key": apiKey };
+    const geoUrl = `https://${geoHost}/geo/v2/city/lookup?location=${encodeURIComponent(city)}&number=1&lang=zh`;
+    const geoRes = await fetchWeatherText(geoUrl, directFetch, headers, signal);
+    if (geoRes.status < 200 || geoRes.status >= 300) {
+        return { name: toolName, success: false, error: formatHttpToolError(geoRes.status, geoRes.text) };
+    }
+    const geoData = JSON.parse(geoRes.text) as {
+        code?: string;
+        location?: Array<{ id?: string; name?: string; adm1?: string; adm2?: string; country?: string }>;
+    };
+    if (geoData.code !== "200" || !geoData.location?.[0]?.id) {
+        return { name: toolName, success: false, error: `和风天气城市查询失败（code=${geoData.code || "未知"}）：请确认 API Host、Key 与城市名「${city}」。` };
+    }
+    const place = geoData.location[0];
+    const locationId = place.id!;
+    const nowUrl = `https://${host}/v7/weather/now?location=${encodeURIComponent(locationId)}&lang=zh`;
+    const d3Url = `https://${host}/v7/weather/3d?location=${encodeURIComponent(locationId)}&lang=zh`;
+    const [nowRes, d3Res] = await Promise.all([
+        fetchWeatherText(nowUrl, directFetch, headers, signal),
+        fetchWeatherText(d3Url, directFetch, headers, signal).catch(() => null),
+    ]);
+    if (nowRes.status < 200 || nowRes.status >= 300) {
+        return { name: toolName, success: false, error: formatHttpToolError(nowRes.status, nowRes.text) };
+    }
+    const nowData = JSON.parse(nowRes.text) as {
+        code?: string;
+        now?: {
+            obsTime?: string;
+            temp?: string;
+            feelsLike?: string;
+            text?: string;
+            windDir?: string;
+            windScale?: string;
+            humidity?: string;
+        };
+    };
+    if (nowData.code !== "200" || !nowData.now) {
+        return { name: toolName, success: false, error: `和风天气实况查询失败（code=${nowData.code || "未知"}）。` };
+    }
+    const placeLabel = [place.name, place.adm2, place.adm1, place.country]
+        .filter((v): v is string => Boolean(v && v.trim()))
+        .filter((v, i, arr) => arr.indexOf(v) === i)
+        .join(" · ") || city;
+    const cur = nowData.now;
+    const lines: string[] = [
+        `${placeLabel}（数据源：和风天气 QWeather）`,
+        `当前：${cur.text || "未知"}，气温 ${cur.temp ?? "?"}°C（体感 ${cur.feelsLike ?? "?"}°C），湿度 ${cur.humidity ?? "?"}%，${cur.windDir || ""} ${cur.windScale ?? ""}级`,
+    ];
+    if (d3Res && d3Res.status >= 200 && d3Res.status < 300) {
+        try {
+            const d3Data = JSON.parse(d3Res.text) as {
+                code?: string;
+                daily?: Array<{
+                    fxDate?: string;
+                    tempMin?: string;
+                    tempMax?: string;
+                    textDay?: string;
+                    textNight?: string;
+                    windDirDay?: string;
+                    windScaleDay?: string;
+                }>;
+            };
+            if (d3Data.code === "200" && Array.isArray(d3Data.daily) && d3Data.daily.length > 0) {
+                lines.push("未来 3 天预报：");
+                for (const d of d3Data.daily.slice(0, 3)) {
+                    const desc = d.textDay === d.textNight ? (d.textDay || "未知") : `${d.textDay || "?"}转${d.textNight || "?"}`;
+                    lines.push(`- ${d.fxDate || ""}：${desc}，${d.tempMin ?? "?"}°C ~ ${d.tempMax ?? "?"}°C，${d.windDirDay || ""} ${d.windScaleDay ?? ""}级`);
+                }
+            }
+        } catch {
+            // 预报解析失败不影响实况返回。
+        }
+    }
+    return { name: toolName, success: true, data: lines.join("\n") };
+}
+
+export async function testBuiltinWeatherConnection(options: {
+    provider: WeatherProviderId;
+    apiKey?: string;
+    apiHost?: string;
+    directFetch?: boolean;
+    city?: string;
+}): Promise<{ message: string }> {
+    const city = (options.city || "上海").trim() || "上海";
+    const key = (options.apiKey || "").trim();
+    const host = (options.apiHost || "").trim();
+    const directFetch = options.directFetch ?? true;
+    let result: ToolResult;
+    if (options.provider === "open_meteo") {
+        result = await executeOpenMeteoWeather("天气查询", city, directFetch);
+    } else if (options.provider === "amap") {
+        result = await executeAmapWeather("天气查询", city, key, directFetch);
+    } else if (options.provider === "qweather") {
+        result = await executeQWeather("天气查询", city, key, host, directFetch);
+    } else {
+        if (!key) throw new Error("请先填写 WeatherAPI Key。");
+        const url = `https://api.weatherapi.com/v1/current.json?key=${encodeURIComponent(key)}&q=${encodeURIComponent(city)}`;
+        const res = await fetchWeatherText(url, directFetch);
+        if (res.status < 200 || res.status >= 300) throw new Error(formatHttpToolError(res.status, res.text));
+        const data = JSON.parse(res.text) as { location?: { name?: string }; current?: { temp_c?: number; condition?: { text?: string } } };
+        result = { name: "天气查询", success: true, data: `${data.location?.name || city}：${data.current?.condition?.text || "未知"}，${data.current?.temp_c ?? "?"}°C` };
+    }
+    if (!result.success) throw new Error(result.error || "天气接口测试失败");
+    return { message: `连接成功：${(result.data || "").split("\n")[0]}${result.data?.includes("\n") ? ` · ${result.data.split("\n")[1]}` : ""}` };
+}
+
 async function executeRestTool(tool: RestToolConfig, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     try {
         throwIfAborted(signal);
@@ -5729,6 +6560,27 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
             else if (v === "false") { typedFixed[k] = false; }
             else if (v !== "" && !isNaN(Number(v))) { typedFixed[k] = Number(v); }
             else { typedFixed[k] = v; }
+        }
+        const isBuiltinWeather = tool.id === "builtin_weather";
+        if (isBuiltinWeather) {
+            const city = String(args.q ?? args.city ?? "").trim();
+            if (!city) return { name: tool.name, success: false, error: "请提供要查询的城市名（q）。" };
+            const weatherProvider = normalizeWeatherProvider(tool.fixedParams?.provider, String(tool.fixedParams?.key || ""));
+            const weatherKey = String(tool.fixedParams?.key || "").trim();
+            const weatherHost = String(tool.fixedParams?.api_host || "").trim();
+            const directFetch = tool.directFetch ?? true;
+            if (weatherProvider === "open_meteo") {
+                return await executeOpenMeteoWeather(tool.name, city, directFetch, signal);
+            }
+            if (weatherProvider === "amap") {
+                return await executeAmapWeather(tool.name, city, weatherKey, directFetch, signal);
+            }
+            if (weatherProvider === "qweather") {
+                return await executeQWeather(tool.name, city, weatherKey, weatherHost, directFetch, signal);
+            }
+            // WeatherAPI 走下方通用 REST 流程，但剔除内部切换字段避免污染 query。
+            delete typedFixed.provider;
+            delete typedFixed.api_host;
         }
         const isBuiltinSearch = tool.id === "builtin_search";
         const searchProvider: SearchProviderId = isBuiltinSearch

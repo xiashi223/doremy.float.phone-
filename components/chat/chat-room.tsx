@@ -61,6 +61,16 @@ import { generateGroupChatCompletion, generateGroupOfflineChatCompletion, parseG
 import { appendChatOfflineTurn, deleteChatOfflineTurn, deleteChatOfflineTurnsFrom, extractThinkingTag, loadChatOfflineTurns, parseOfflineResponse, saveChatOfflineTurns, updateChatOfflineTurn, type ChatOfflineTurn } from "@/lib/chat-offline-storage";
 import { applyDisplayRegex, applyEditRegex } from "@/lib/llm-prompt-assembler";
 import { scheduleFollowUp, cancelFollowUp, cancelBackgroundGeneration, isBackgroundReplyGenerating } from "@/lib/follow-up-service";
+import {
+    AWAY_ASSISTANT_UPDATED_EVENT,
+    attachAssistantNoteToLatestPending,
+    evaluateAwayIncomingMessage,
+    generateAwayAssistantReply,
+    getAwayAssistantPublicSummary,
+    markAwayBacklogReadOnCharacterReply,
+    wakeCharacterFromAway,
+    type AwayAssistantPublicSummary,
+} from "@/lib/character-away-assistant";
 import { beginTurn } from "@/lib/turn-coordinator";
 import { useKeyboardDismissAutoSend } from "@/components/chat/use-keyboard-dismiss-auto-send";
 import { cancelBailoutKey } from "@/lib/push-bailout-client";
@@ -1413,6 +1423,8 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
     });
     const [isGenerating, setIsGenerating] = useState(false);
     const [sleepNotice, setSleepNotice] = useState<{ pending: number; threshold: number } | null>(null);
+    const [awaySummary, setAwaySummary] = useState<AwayAssistantPublicSummary | null>(null);
+    const awayAssistantAbortRef = useRef<AbortController | null>(null);
     const [offlineMode, setOfflineMode] = useState(false);
     const [theaterMode, setTheaterMode] = useState(() => kvGet(CHAT_THEATER_MODE_PREFIX + session.id) === "1");
     const [thoughtMode, setThoughtMode] = useState(false);
@@ -1494,6 +1506,21 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
         window.addEventListener(CUSTOM_APPS_UPDATED_EVENT, syncCustomPlusActions);
         return () => window.removeEventListener(CUSTOM_APPS_UPDATED_EVENT, syncCustomPlusActions);
     }, []);
+
+    useEffect(() => {
+        if (session.isGroup || !character?.id) {
+            setAwaySummary(null);
+            return;
+        }
+        const refreshAway = () => setAwaySummary(getAwayAssistantPublicSummary(character.id));
+        refreshAway();
+        window.addEventListener(AWAY_ASSISTANT_UPDATED_EVENT, refreshAway);
+        return () => {
+            window.removeEventListener(AWAY_ASSISTANT_UPDATED_EVENT, refreshAway);
+            awayAssistantAbortRef.current?.abort();
+            awayAssistantAbortRef.current = null;
+        };
+    }, [session.isGroup, session.id, character?.id]);
 
     useEffect(() => {
         setTheaterMode(kvGet(CHAT_THEATER_MODE_PREFIX + session.id) === "1");
@@ -4208,6 +4235,8 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
     const triggerAIResponse = async (replyOptions?: { ephemeralSystemNote?: string; skipFollowUp?: boolean }) => {
         // 手动点击生成/自动续写时，如果最后一条是角色消息，视为明确唤醒指令。
         // 普通发送消息仍由 shouldSuppressLifeSleepReply 按 5–10 条未回复消息累计判断。
+        awayAssistantAbortRef.current?.abort();
+        awayAssistantAbortRef.current = null;
         const newestBeforeGenerate = loadChatMessages(session.id);
         const lastBeforeGenerate = newestBeforeGenerate[newestBeforeGenerate.length - 1];
         if (!session.isGroup && character && lastBeforeGenerate?.role === "assistant") {
@@ -4520,6 +4549,10 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
 
                 if (lastSendResult) {
                     const lifeCharacterId = resolveSessionCharacterId(session);
+                    if (lifeCharacterId) {
+                        markAwayBacklogReadOnCharacterReply(lifeCharacterId, session.id);
+                        setAwaySummary(getAwayAssistantPublicSummary(lifeCharacterId));
+                    }
                     if (lifeCharacterId && isCharacterCoPresentInLifeScene(lifeCharacterId)) {
                         cancelFollowUp(session.id);
                     } else if (replyOptions?.skipFollowUp !== true) {
@@ -4681,6 +4714,82 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
         return true;
     };
 
+    const handleAwayIncomingAfterSend = (userText: string, messageId: string): "bypass" | "intercepted" | "urgent_wake" => {
+        if (session.isGroup || !character?.id) return "bypass";
+        const decision = evaluateAwayIncomingMessage({
+            characterId: character.id,
+            sessionId: session.id,
+            messageId,
+            userText,
+        });
+        setAwaySummary(getAwayAssistantPublicSummary(character.id));
+        if (decision.action === "bypass" || decision.action === "self_reply") return "bypass";
+        if (decision.action === "urgent_wake") {
+            kvRemove("life-sleep-pending-reply:" + session.id);
+            kvRemove("life-sleep-wake-threshold:" + session.id + ":offline");
+            kvRemove("life-sleep-wake-threshold:" + session.id + ":online");
+            setSleepNotice(null);
+            showChatToast(`检测到紧急消息，正在叫醒 ${character.name}...`, 3000);
+            return "urgent_wake";
+        }
+        if (decision.action === "static_reply") {
+            const autoMsg = pushChatMessage({
+                sessionId: session.id,
+                role: "assistant",
+                content: decision.text,
+                mediaData: { awayReplyKind: "static", awayPendingForCharacter: true },
+            });
+            setMessages(prev => [...prev, autoMsg]);
+            setPendingGenerate(false);
+            return "intercepted";
+        }
+        if (decision.action === "silent_wait") {
+            setPendingGenerate(false);
+            return "intercepted";
+        }
+        // assistant_takeover: 轻量小助手接管聊天
+        setPendingGenerate(false);
+        awayAssistantAbortRef.current?.abort();
+        const controller = new AbortController();
+        awayAssistantAbortRef.current = controller;
+        const targetCharId = character.id;
+        const targetSessionId = session.id;
+        const targetUserName = userIdentity?.name || "用户";
+        const latestHistory = loadChatMessages(targetSessionId);
+        void generateAwayAssistantReply({
+            characterId: targetCharId,
+            sessionId: targetSessionId,
+            userName: targetUserName,
+            status: decision.status,
+            recentMessages: latestHistory,
+            signal: controller.signal,
+        }).then(reply => {
+            if (controller.signal.aborted) return;
+            const assistantMsg = pushChatMessage({
+                sessionId: targetSessionId,
+                role: "assistant",
+                content: reply.text,
+                mediaData: {
+                    awayReplyKind: "assistant",
+                    awayAssistantName: reply.assistantName,
+                    awayPendingForCharacter: true,
+                },
+            });
+            setMessages(prev => [...prev, assistantMsg]);
+            attachAssistantNoteToLatestPending(targetCharId, reply.text, reply.urgency);
+            setAwaySummary(getAwayAssistantPublicSummary(targetCharId));
+            if (reply.urgency === "urgent") {
+                showChatToast(`${reply.assistantName}觉得这件事比较急，可以点上方「叫醒 TA」让本人来看。`, 3600);
+            }
+        }).catch(err => {
+            if (controller.signal.aborted || isAbortLikeError(err)) return;
+            showChatToast(`小助手暂时离线：${err instanceof Error ? err.message : String(err)}`, 2800);
+        }).finally(() => {
+            if (awayAssistantAbortRef.current === controller) awayAssistantAbortRef.current = null;
+        });
+        return "intercepted";
+    };
+
     const handleSendText = (text: string, options?: { autoReply?: boolean }): boolean => {
         if (!ensureGroupSpeakPermission()) return false;
         const trimmed = text.trim();
@@ -4741,6 +4850,13 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                     showChatToast("已记下私密心声，仅自己可见");
                     return;
                 }
+                const awayOutcome = handleAwayIncomingAfterSend(thoughtContent, thoughtMsg.id);
+                if (awayOutcome === "intercepted") return;
+                if (awayOutcome === "urgent_wake") {
+                    setPendingGenerate(true);
+                    void triggerAIResponse();
+                    return;
+                }
                 if (shouldSuppressLifeSleepReply(thoughtContent)) { setPendingGenerate(false); return; }
                 setPendingGenerate(true);
                 if (options?.autoReply) void triggerAIResponse();
@@ -4761,7 +4877,16 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
             });
 
             setMessages(prev => [...prev, newMsg]);
-            if (!diceOnly && shouldSuppressLifeSleepReply(currentText)) { setPendingGenerate(false); return; }
+            if (!diceOnly) {
+                const awayOutcome = handleAwayIncomingAfterSend(currentText, newMsg.id);
+                if (awayOutcome === "intercepted") return;
+                if (awayOutcome === "urgent_wake") {
+                    setPendingGenerate(true);
+                    void triggerAIResponse();
+                    return;
+                }
+                if (shouldSuppressLifeSleepReply(currentText)) { setPendingGenerate(false); return; }
+            }
             if (diceOnly) {
                 const diceAside = pushChatMessage({
                     sessionId: session.id,
@@ -6576,10 +6701,42 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                 avatar={session.isGroup ? undefined : (character?.avatar || undefined)}
                 onOpen={() => setShowMusicPanel(true)}
             />
-            {sleepNotice && !session.isGroup && (
-                <div className="chat-room-main-pane" style={{ display: "flex", alignItems: "center", gap: 8, margin: "0 12px 8px", padding: "8px 12px", borderRadius: 12, background: "rgba(118, 83, 77, 0.10)", border: "1px solid rgba(118, 83, 77, 0.18)", fontSize: 12, color: "var(--c-text, #493c34)" }}>
-                    <span style={{ flex: 1, minWidth: 0 }}>🌙 {character?.name || "TA"} 正在睡觉，已收到你 {sleepNotice.pending} 条消息。再发 {Math.max(0, sleepNotice.threshold - sleepNotice.pending)} 条左右会随机吵醒，也可以直接叫醒 TA。</span>
-                    <button type="button" style={{ flexShrink: 0, border: 0, borderRadius: 999, padding: "6px 10px", background: "var(--c-icon, #76534d)", color: "#fff", fontSize: 12 }} onClick={() => {
+            {awaySummary?.enabled && !session.isGroup && (awaySummary.awayStatus.away || awaySummary.characterModeOverride === "assistant" || awaySummary.pendingCount > 0) && (
+                <div className="chat-room-main-pane chat-away-banner">
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                        {awaySummary.characterModeOverride === "assistant"
+                            ? `小助手正在代为沟通（待看留言 ${awaySummary.pendingCount} 条）`
+                            : awaySummary.awayStatus.away
+                                ? `${character?.name || "TA"} ${awaySummary.awayStatus.label}${awaySummary.pendingCount > 0 ? ` · 已代收 ${awaySummary.pendingCount} 条留言` : ""}`
+                                : `有 ${awaySummary.pendingCount} 条离线留言待 ${character?.name || "TA"} 集中补看`}
+                    </span>
+                    <button
+                        type="button"
+                        className="chat-away-banner-btn"
+                        onClick={() => {
+                            if (!character?.id) return;
+                            awayAssistantAbortRef.current?.abort();
+                            wakeCharacterFromAway(character.id);
+                            kvRemove("life-sleep-pending-reply:" + session.id);
+                            kvRemove("life-sleep-wake-threshold:" + session.id + ":offline");
+                            kvRemove("life-sleep-wake-threshold:" + session.id + ":online");
+                            setSleepNotice(null);
+                            setAwaySummary(getAwayAssistantPublicSummary(character.id));
+                            void triggerAIResponse();
+                        }}
+                    >
+                        {awaySummary.awayStatus.kind === "sleep"
+                            ? "叫醒 TA"
+                            : (awaySummary.awayStatus.away || awaySummary.characterModeOverride === "assistant")
+                                ? "让本人补看"
+                                : "补看留言"}
+                    </button>
+                </div>
+            )}
+            {sleepNotice && !awaySummary?.enabled && !session.isGroup && (
+                <div className="chat-room-main-pane chat-away-banner">
+                    <span style={{ flex: 1, minWidth: 0 }}>{character?.name || "TA"} 正在睡觉，已收到你 {sleepNotice.pending} 条消息。再发 {Math.max(0, sleepNotice.threshold - sleepNotice.pending)} 条左右会随机吵醒，也可以直接叫醒 TA。</span>
+                    <button type="button" className="chat-away-banner-btn" onClick={() => {
                         kvRemove("life-sleep-pending-reply:" + session.id);
                         kvRemove("life-sleep-wake-threshold:" + session.id + ":offline");
                         kvRemove("life-sleep-wake-threshold:" + session.id + ":online");

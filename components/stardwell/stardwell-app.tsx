@@ -1,0 +1,1630 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  BarChart2,
+  Bookmark,
+  ChevronDown,
+  ChevronLeft,
+  Clock,
+  CloudRain,
+  Copy,
+  Download,
+  Globe,
+  Layers,
+  PenLine,
+  Pin,
+  RefreshCw,
+  Search,
+  Shuffle,
+  Trash2,
+  X,
+} from "lucide-react";
+import { loadCharacters, CHARACTERS_UPDATED_EVENT } from "@/lib/character-storage";
+import type { Character } from "@/lib/character-types";
+import { hydrateChatStorage, isChatStorageHydrated } from "@/lib/chat-storage";
+import { estimateTokens } from "@/lib/token-counter";
+import {
+  PRESET_CITIES,
+  STAGE_EVOLUTION_STORIES,
+  buildPlanetChronicles,
+  computeCityMetrics,
+  fetchOpenMeteoWeather,
+  getAlmanacSnapshot,
+  getFallbackWeather,
+  searchCityCoords,
+  toIsoDate,
+} from "@/lib/stardwell-almanac";
+import {
+  buildCharacterChatIndex,
+  filterFloors,
+  type FloorRoleFilter,
+  type FloorScopeFilter,
+  type FloorSortOrder,
+  type StardwellChatSummary,
+  type StardwellFloorItem,
+} from "@/lib/stardwell-chat-index";
+import {
+  describePlanetGenome,
+  getPlanetCodexMeta,
+  renderPixelPlanetDataUrl,
+  type PlanetRenderOptions,
+} from "@/lib/stardwell-planet";
+import {
+  FAVORITE_GROWTH_WEIGHT,
+  FOCUS_MINUTES_PER_POINT,
+  STARDWELL_STAGES,
+  STARDWELL_UPDATED_EVENT,
+  computePlanetGrowth,
+  exportFavoritesAsJson,
+  exportFavoritesAsMarkdown,
+  getOrCreatePlanetProfile,
+  loadStardwellState,
+  removeFavorite,
+  renameCharacterPlanet,
+  rerollCharacterPlanet,
+  toggleFavoriteMessage,
+  touchStardwellOpenedAt,
+  updateFavorite,
+  updateWeatherCache,
+  updateWeatherPrefs,
+  type StardwellFavorite,
+  type StardwellState,
+} from "@/lib/stardwell-storage";
+import "./stardwell.css";
+
+type TabId = "planet" | "favorites" | "floors" | "stats";
+type PlanetSubTab = "overview" | "story" | "log";
+
+const FLOOR_PAGE_SIZE = 40;
+const WEATHER_CACHE_TTL_MS = 2 * 3_600_000;
+
+const FX_SEEDS = Array.from({ length: 14 }, (_, i) => ({
+  left: `${(i * 19 + 7) % 94}%`,
+  top: `${(i * 29 + 11) % 86}%`,
+  delay: `${(i * 0.42).toFixed(2)}s`,
+}));
+
+function formatShortDate(iso: string | null): string {
+  if (!iso) return "--";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "--";
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function formatDateTime(iso: string | null): string {
+  if (!iso) return "--";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "--";
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  const h = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  return `${m}-${day} ${h}:${min}`;
+}
+
+function formatMinutes(minutes: number): string {
+  if (minutes < 60) return `${minutes} 分钟`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
+}
+
+function PixelPlanetThumb({
+  seed,
+  stage,
+  size = 28,
+  renderOptions,
+}: {
+  seed: number;
+  stage: number;
+  size?: number;
+  renderOptions?: PlanetRenderOptions;
+}) {
+  const px = size >= 140 ? 96 : size >= 48 ? 64 : 28;
+  const wKey = renderOptions?.weather ?? "clear";
+  const fKey = renderOptions?.festivalTint ? renderOptions.festivalTint.join(",") : "";
+  const src = useMemo(
+    () => renderPixelPlanetDataUrl(seed, stage, px, renderOptions),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [seed, stage, px, wKey, fKey],
+  );
+  if (!src) {
+    return <span style={{ width: size, height: size, display: "inline-block" }} />;
+  }
+  return (
+    <img
+      src={src}
+      alt=""
+      width={size}
+      height={size}
+      className="sd-pixel"
+      style={{ width: size, height: size }}
+    />
+  );
+}
+
+export function StardwellApp({
+  onClose,
+  onNotice,
+}: {
+  onClose: () => void;
+  onNotice?: (message: string) => void;
+}) {
+  const [tab, setTab] = useState<TabId>("planet");
+  const [characters, setCharacters] = useState<Character[]>([]);
+  const [selectedCharId, setSelectedCharId] = useState<string>("");
+  const [state, setState] = useState<StardwellState>(() => loadStardwellState());
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [hydrating, setHydrating] = useState(() => !isChatStorageHydrated());
+
+  const [floorScope, setFloorScope] = useState<FloorScopeFilter>("all");
+  const [floorRole, setFloorRole] = useState<FloorRoleFilter>("all");
+  const [floorMedia, setFloorMedia] = useState<string>("all");
+  const [floorQuery, setFloorQuery] = useState<string>("");
+  const [floorJump, setFloorJump] = useState<string>("");
+  const [floorSort, setFloorSort] = useState<FloorSortOrder>("desc");
+  const [floorOnlyFav, setFloorOnlyFav] = useState<boolean>(false);
+  const [floorLimit, setFloorLimit] = useState<number>(FLOOR_PAGE_SIZE);
+
+  const [favScope, setFavScope] = useState<"current" | "all">("current");
+  const [favOnlyPinned, setFavOnlyPinned] = useState<boolean>(false);
+  const [favQuery, setFavQuery] = useState<string>("");
+
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
+
+  const [editingFav, setEditingFav] = useState<StardwellFavorite | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [tagsDraft, setTagsDraft] = useState("");
+
+  const [planetSubTab, setPlanetSubTab] = useState<PlanetSubTab>("overview");
+  const [previewStage, setPreviewStage] = useState<number | null>(null);
+  const [charSwitchOpen, setCharSwitchOpen] = useState(false);
+  const [chronicleOpen, setChronicleOpen] = useState(false);
+  const [offlineHours, setOfflineHours] = useState(0);
+  const [cityInput, setCityInput] = useState("");
+  const [weatherLoading, setWeatherLoading] = useState(false);
+  const [selectedHmDay, setSelectedHmDay] = useState<string | null>(null);
+
+  const notify = useCallback((msg: string) => {
+    onNotice?.(msg);
+  }, [onNotice]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const syncAll = () => {
+      const list = loadCharacters();
+      setCharacters(list);
+      setState(loadStardwellState());
+      setSelectedCharId(prev => {
+        if (prev && list.some(c => c.id === prev)) return prev;
+        return list[0]?.id ?? "";
+      });
+    };
+
+    syncAll();
+    setOfflineHours(touchStardwellOpenedAt());
+    if (!isChatStorageHydrated()) {
+      void hydrateChatStorage().finally(() => {
+        if (cancelled) return;
+        setHydrating(false);
+        syncAll();
+        setRefreshTick(t => t + 1);
+      });
+    } else {
+      setHydrating(false);
+    }
+
+    window.addEventListener(STARDWELL_UPDATED_EVENT, syncAll);
+    window.addEventListener(CHARACTERS_UPDATED_EVENT, syncAll);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(STARDWELL_UPDATED_EVENT, syncAll);
+      window.removeEventListener(CHARACTERS_UPDATED_EVENT, syncAll);
+    };
+  }, []);
+
+  const charNameMap = useMemo(() => new Map(characters.map(c => [c.id, c.name])), [characters]);
+  const selectedChar = useMemo(
+    () => characters.find(c => c.id === selectedCharId) ?? characters[0] ?? null,
+    [characters, selectedCharId],
+  );
+
+  const allIndexes = useMemo(() => {
+    const map = new Map<string, { summary: StardwellChatSummary; floors: StardwellFloorItem[] }>();
+    if (hydrating) return map;
+    for (const c of characters) {
+      map.set(c.id, buildCharacterChatIndex(c));
+    }
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [characters, hydrating, refreshTick]);
+
+  const favoriteCountByChar = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const fav of state.favorites) {
+      map.set(fav.characterId, (map.get(fav.characterId) || 0) + 1);
+    }
+    return map;
+  }, [state.favorites]);
+
+  const selectedIndex = selectedChar ? allIndexes.get(selectedChar.id) ?? null : null;
+  const selectedSummary = selectedIndex?.summary ?? null;
+  const selectedFloors = selectedIndex?.floors ?? [];
+
+  const selectedPlanet = useMemo(
+    () => (selectedChar ? getOrCreatePlanetProfile(state, selectedChar.id) : null),
+    [state, selectedChar],
+  );
+
+  const selectedGenome = useMemo(
+    () => (selectedPlanet ? describePlanetGenome(selectedPlanet.seed) : null),
+    [selectedPlanet],
+  );
+
+  const selectedCodex = useMemo(
+    () => (selectedGenome ? getPlanetCodexMeta(selectedGenome) : null),
+    [selectedGenome],
+  );
+
+  const selectedGrowth = useMemo(() => {
+    if (!selectedChar) return null;
+    return computePlanetGrowth({
+      messageCount: selectedSummary?.growthMessageCount ?? 0,
+      favoriteCount: favoriteCountByChar.get(selectedChar.id) ?? 0,
+      focusMinutes: state.focusActiveMinutes,
+    });
+  }, [selectedChar, selectedSummary, favoriteCountByChar, state.focusActiveMinutes]);
+
+  const almanac = useMemo(() => getAlmanacSnapshot(), []);
+
+  const effectiveWeather = useMemo(() => {
+    if (state.weatherPrefs?.enabled && state.weatherCache) return state.weatherCache;
+    return getFallbackWeather(selectedPlanet?.seed ?? 1, almanac.solarTerm.season);
+  }, [state.weatherPrefs, state.weatherCache, selectedPlanet, almanac.solarTerm.season]);
+
+  const planetRenderOptions = useMemo<PlanetRenderOptions>(() => ({
+    weather: effectiveWeather.condition,
+    festivalTint: almanac.festivalTint ?? (almanac.solarTerm.isExactDay ? almanac.solarTerm.particleTint : null),
+  }), [effectiveWeather.condition, almanac.festivalTint, almanac.solarTerm.isExactDay, almanac.solarTerm.particleTint]);
+
+  const displayStage = previewStage ?? selectedGrowth?.stage ?? 0;
+
+  const cityMetrics = useMemo(() => {
+    if (!selectedPlanet || !selectedGrowth) return null;
+    return computeCityMetrics({
+      seed: selectedPlanet.seed,
+      totalPoints: selectedGrowth.totalPoints,
+      stage: selectedGrowth.stage,
+      favoriteCount: selectedGrowth.favoriteCount,
+      activeDays: selectedSummary?.activeDays ?? 0,
+      firstMessageAt: selectedSummary?.firstMessageAt ?? null,
+      lastMessageAt: selectedSummary?.lastMessageAt ?? null,
+      planetCreatedAt: selectedPlanet.createdAt,
+      weather: effectiveWeather,
+    });
+  }, [selectedPlanet, selectedGrowth, selectedSummary, effectiveWeather]);
+
+  const chronicles = useMemo(() => {
+    if (!selectedChar || !selectedPlanet || !selectedGenome || !selectedGrowth || !cityMetrics) return [];
+    return buildPlanetChronicles({
+      planetName: selectedPlanet.alias || `${selectedChar.name} · 星`,
+      archetype: selectedGenome.archetype,
+      stage: selectedGrowth.stage,
+      metrics: cityMetrics,
+      almanac,
+      weather: effectiveWeather,
+      offlineHours,
+      recentFavCount: favoriteCountByChar.get(selectedChar.id) ?? 0,
+    });
+  }, [selectedChar, selectedPlanet, selectedGenome, selectedGrowth, cityMetrics, almanac, effectiveWeather, offlineHours, favoriteCountByChar]);
+
+  const refreshLiveWeather = useCallback(async (lat: number, lon: number, cityName?: string, silent = false) => {
+    setWeatherLoading(true);
+    try {
+      const cache = await fetchOpenMeteoWeather(lat, lon, cityName);
+      setState(updateWeatherCache(cache));
+      if (!silent) notify(`已同步天气：${cityName ? `${cityName} · ` : ""}${cache.label}`);
+    } catch {
+      if (!silent) notify("天气获取失败，已使用季风天气");
+    } finally {
+      setWeatherLoading(false);
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    const prefs = state.weatherPrefs;
+    if (!prefs?.enabled || prefs.lat === undefined || prefs.lon === undefined) return;
+    const age = state.weatherCache ? Date.now() - state.weatherCache.fetchedAt : Number.POSITIVE_INFINITY;
+    if (state.weatherCache?.source === "live" && age < WEATHER_CACHE_TTL_MS) return;
+    void refreshLiveWeather(prefs.lat, prefs.lon, prefs.cityName, true);
+  }, [state.weatherPrefs, state.weatherCache, refreshLiveWeather]);
+
+  const handleToggleWeatherSync = () => {
+    const cur = state.weatherPrefs;
+    if (cur?.enabled) {
+      setState(updateWeatherPrefs({ ...cur, enabled: false }));
+      notify("已关闭现实天气同步");
+      return;
+    }
+    const preset = PRESET_CITIES[0];
+    if (!preset) return;
+    const next = {
+      enabled: true,
+      cityName: cur?.cityName || preset.name,
+      lat: cur?.lat ?? preset.lat,
+      lon: cur?.lon ?? preset.lon,
+    };
+    setState(updateWeatherPrefs(next));
+    void refreshLiveWeather(next.lat, next.lon, next.cityName, false);
+  };
+
+  const handleApplyCityQuery = async () => {
+    const q = cityInput.trim();
+    if (!q) return;
+    setWeatherLoading(true);
+    try {
+      const found = await searchCityCoords(q);
+      if (!found) {
+        notify("未找到该城市");
+        return;
+      }
+      setState(updateWeatherPrefs({ enabled: true, cityName: found.name, lat: found.lat, lon: found.lon }));
+      setCityInput("");
+      await refreshLiveWeather(found.lat, found.lon, found.name, false);
+    } catch {
+      notify("城市检索失败");
+    } finally {
+      setWeatherLoading(false);
+    }
+  };
+
+  const handleGeoWeather = () => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      notify("当前环境不支持定位，请直接输入城市名");
+      return;
+    }
+    setWeatherLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        setState(updateWeatherPrefs({ enabled: true, cityName: "当前位置", lat, lon }));
+        void refreshLiveWeather(lat, lon, "当前位置", false);
+      },
+      () => {
+        setWeatherLoading(false);
+        notify("未获得定位权限，可手动选择城市");
+      },
+      { timeout: 8000 },
+    );
+  };
+
+  const monthHeatmap = useMemo(() => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const firstDay = new Date(year, month, 1);
+    const startOffset = (firstDay.getDay() + 6) % 7; // 周一起
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const daily = selectedSummary?.dailyCounts ?? {};
+    const favByDay = new Map<string, number>();
+    if (selectedChar) {
+      for (const f of state.favorites) {
+        if (f.characterId !== selectedChar.id) continue;
+        const d = toIsoDate(new Date(f.messageCreatedAt));
+        favByDay.set(d, (favByDay.get(d) || 0) + 1);
+      }
+    }
+    let maxCount = 1;
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const iso = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const c = daily[iso] || 0;
+      if (c > maxCount) maxCount = c;
+    }
+    const cells: Array<{ key: string; iso?: string; day?: number; count: number; favCount: number; level: number }> = [];
+    for (let i = 0; i < startOffset; i += 1) {
+      cells.push({ key: `pad-${i}`, count: 0, favCount: 0, level: -1 });
+    }
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const iso = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const count = daily[iso] || 0;
+      const favCount = favByDay.get(iso) || 0;
+      const ratio = count / maxCount;
+      const level = count === 0 ? 0 : ratio >= 0.72 ? 4 : ratio >= 0.45 ? 3 : ratio >= 0.2 ? 2 : 1;
+      cells.push({ key: iso, iso, day, count, favCount, level });
+    }
+    return { label: `${year} 年 ${month + 1} 月`, cells };
+  }, [selectedSummary, selectedChar, state.favorites]);
+
+  const selectedBookmarkedIds = useMemo(() => {
+    const set = new Set<string>();
+    if (!selectedChar) return set;
+    for (const f of state.favorites) {
+      if (f.characterId === selectedChar.id) set.add(f.messageId);
+    }
+    return set;
+  }, [state.favorites, selectedChar]);
+
+  const filteredFloors = useMemo(() => {
+    return filterFloors(selectedFloors, {
+      scope: floorScope,
+      role: floorRole,
+      query: floorQuery,
+      bookmarkedIds: selectedBookmarkedIds,
+      onlyBookmarked: floorOnlyFav,
+      mediaType: floorMedia,
+      jumpFloor: floorJump,
+      sort: floorSort,
+    });
+  }, [
+    selectedFloors,
+    floorScope,
+    floorRole,
+    floorQuery,
+    selectedBookmarkedIds,
+    floorOnlyFav,
+    floorMedia,
+    floorJump,
+    floorSort,
+  ]);
+
+  const visibleFloors = useMemo(
+    () => filteredFloors.slice(0, floorLimit),
+    [filteredFloors, floorLimit],
+  );
+
+  const availableMediaTypes = useMemo(() => selectedSummary?.mediaCounts ?? [], [selectedSummary]);
+
+  const filteredFavorites = useMemo(() => {
+    const q = favQuery.trim().toLowerCase();
+    const list = state.favorites.filter(item => {
+      if (favScope === "current" && selectedChar && item.characterId !== selectedChar.id) return false;
+      if (favOnlyPinned && !item.pinned) return false;
+      if (q) {
+        const charName = charNameMap.get(item.characterId) || "";
+        const hit =
+          item.content.toLowerCase().includes(q)
+          || item.note.toLowerCase().includes(q)
+          || item.senderName.toLowerCase().includes(q)
+          || item.sessionLabel.toLowerCase().includes(q)
+          || charName.toLowerCase().includes(q)
+          || item.tags.some(t => t.toLowerCase().includes(q))
+          || `#${item.floorIndex}` === q;
+        if (!hit) return false;
+      }
+      return true;
+    });
+    return list.sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      return new Date(b.savedAt).getTime() - new Date(a.savedAt).getTime();
+    });
+  }, [state.favorites, favScope, favOnlyPinned, favQuery, selectedChar, charNameMap]);
+
+  const recentFavoritesForChar = useMemo(() => {
+    if (!selectedChar) return [];
+    return state.favorites.filter(f => f.characterId === selectedChar.id).slice(0, 3);
+  }, [state.favorites, selectedChar]);
+
+  const handleRefresh = () => {
+    setState(loadStardwellState());
+    setCharacters(loadCharacters());
+    setRefreshTick(t => t + 1);
+    notify("已刷新栖星数据");
+  };
+
+  const handleRerollPlanet = () => {
+    if (!selectedChar) return;
+    rerollCharacterPlanet(selectedChar.id);
+    setState(loadStardwellState());
+    notify("已切换新的随机星球外观");
+  };
+
+  const openRenameModal = () => {
+    if (!selectedChar || !selectedPlanet) return;
+    setRenameDraft(selectedPlanet.alias || `${selectedChar.name} · 星`);
+    setRenameOpen(true);
+  };
+
+  const saveRenameModal = () => {
+    if (!selectedChar) return;
+    renameCharacterPlanet(selectedChar.id, renameDraft);
+    setState(loadStardwellState());
+    setRenameOpen(false);
+    notify("已更新星球名称");
+  };
+
+  const handleToggleFloorFavorite = (floor: StardwellFloorItem) => {
+    if (!selectedChar) return;
+    const result = toggleFavoriteMessage({
+      characterId: selectedChar.id,
+      sessionId: floor.sessionId,
+      sessionLabel: floor.sessionLabel,
+      isGroup: floor.isGroup,
+      messageId: floor.messageId,
+      floorIndex: floor.floorIndex,
+      role: floor.role,
+      senderName: floor.senderName,
+      content: floor.text,
+      messageCreatedAt: floor.createdAt,
+    });
+    setState(result.state);
+    notify(result.added ? `已收藏 #${floor.floorIndex}` : `已取消收藏 #${floor.floorIndex}`);
+  };
+
+  const openEditFavorite = (fav: StardwellFavorite) => {
+    setEditingFav(fav);
+    setNoteDraft(fav.note);
+    setTagsDraft(fav.tags.join(", "));
+  };
+
+  const saveEditFavorite = () => {
+    if (!editingFav) return;
+    const tags = tagsDraft
+      .split(/[,，、/\s]+/)
+      .map(s => s.trim())
+      .filter(Boolean);
+    const next = updateFavorite(editingFav.id, { note: noteDraft, tags });
+    setState(next);
+    setEditingFav(null);
+    notify("已保存备注与标签");
+  };
+
+  const handleCopyText = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      notify("已复制到剪贴板");
+    } catch {
+      notify("复制失败");
+    }
+  };
+
+  const maxHourCount = useMemo(() => {
+    const arr = selectedSummary?.hourlyDistribution ?? [];
+    return Math.max(1, ...arr);
+  }, [selectedSummary]);
+
+  const maxMediaCount = useMemo(() => {
+    const arr = selectedSummary?.mediaCounts ?? [];
+    return Math.max(1, arr[0]?.count ?? 1);
+  }, [selectedSummary]);
+
+  return (
+    <div className="sd">
+      <header className="sd-topbar">
+        <div className="sd-topbar-left">
+          <button type="button" className="sd-icon-btn" onClick={onClose} aria-label="返回桌面">
+            <ChevronLeft size={20} />
+          </button>
+          <div style={{ minWidth: 0 }}>
+            <div className="sd-topbar-title">栖星</div>
+            <div className="sd-topbar-sub">
+              {selectedChar && cityMetrics
+                ? `相伴第 ${cityMetrics.companionDays} 天 · 0 Token`
+                : "每个角色一颗像素星球"}
+            </div>
+          </div>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          {characters.length > 0 && selectedChar && selectedPlanet && selectedGrowth && (
+            <button
+              type="button"
+              className="sd-char-trigger"
+              onClick={() => setCharSwitchOpen(true)}
+              aria-label="切换角色"
+            >
+              <PixelPlanetThumb seed={selectedPlanet.seed} stage={selectedGrowth.stage} size={20} />
+              <span className="sd-char-trigger-name">{selectedChar.name}</span>
+              <ChevronDown size={13} />
+            </button>
+          )}
+          <button type="button" className="sd-icon-btn" onClick={handleRefresh} aria-label="刷新数据">
+            <RefreshCw size={17} />
+          </button>
+        </div>
+      </header>
+
+      <main className="sd-main">
+        {characters.length === 0 ? (
+          <div className="sd-empty">
+            尚未创建角色。<br />
+            先在「角色」中新建角色卡，栖星会自动为每个角色生成一颗专属像素星球。
+          </div>
+        ) : hydrating ? (
+          <div className="sd-empty">正在读取本地聊天记录…</div>
+        ) : (
+          <>
+            {tab === "planet" && selectedChar && selectedPlanet && selectedGenome && selectedGrowth && cityMetrics && selectedCodex && (
+              <>
+                <section className="sd-stage" aria-label="当前角色星球画布">
+                  <div className="sd-stage-stars" aria-hidden="true" />
+                  <div className="sd-fx" aria-hidden="true">
+                    {effectiveWeather.condition === "rain" && FX_SEEDS.map((fx, i) => (
+                      <span key={`r-${i}`} className="sd-fx-drop" style={{ left: fx.left, animationDelay: fx.delay }} />
+                    ))}
+                    {effectiveWeather.condition === "snow" && FX_SEEDS.map((fx, i) => (
+                      <span key={`s-${i}`} className="sd-fx-flake" style={{ left: fx.left, animationDelay: fx.delay }} />
+                    ))}
+                    {effectiveWeather.condition === "fog" && (
+                      <>
+                        <span className="sd-fx-fog" style={{ top: "26%" }} />
+                        <span className="sd-fx-fog" style={{ top: "58%", animationDelay: "-3.5s" }} />
+                      </>
+                    )}
+                    {effectiveWeather.condition === "storm" && <span className="sd-fx-flash" />}
+                    {(almanac.festivalTint || almanac.solarTerm.isExactDay) && FX_SEEDS.slice(0, 9).map((fx, i) => {
+                      const t = almanac.festivalTint ?? almanac.solarTerm.particleTint;
+                      return (
+                        <span
+                          key={`f-${i}`}
+                          className="sd-fx-mote"
+                          style={{
+                            left: fx.left,
+                            top: fx.top,
+                            animationDelay: fx.delay,
+                            background: `rgb(${t[0]}, ${t[1]}, ${t[2]})`,
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    className="sd-stage-tag-tl"
+                    onClick={() => setChronicleOpen(true)}
+                    aria-label="查看天气与节气"
+                  >
+                    <CloudRain size={12} />
+                    <span>
+                      {effectiveWeather.label}
+                      {effectiveWeather.tempC !== undefined ? ` ${effectiveWeather.tempC}°C` : ""}
+                      {` · ${almanac.festivalLabel || almanac.solarTerm.name}`}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="sd-hud-btn"
+                    onClick={() => setChronicleOpen(true)}
+                    aria-label="打开世界大事件记"
+                  >
+                    <span className="sd-hud-top">相伴 D+{cityMetrics.companionDays}</span>
+                    <span className="sd-hud-metrics">
+                      人口 {cityMetrics.populationLabel} · 生态 {cityMetrics.ecology}%
+                    </span>
+                    <span className="sd-hud-metrics">
+                      能源 {cityMetrics.energy}% · 幸福 {cityMetrics.happiness}%
+                    </span>
+                    <span className="sd-hud-hint">
+                      {cityMetrics.activityState === "quiet" ? "静默停滞 · 点看纪要" : "点看世界大事件记"}
+                    </span>
+                  </button>
+
+                  <div className="sd-planet-orbit">
+                    <span
+                      className="sd-planet-halo"
+                      style={{ background: `radial-gradient(circle, ${selectedGenome.palette.css.accent} 0%, transparent 72%)` }}
+                    />
+                    <PixelPlanetThumb
+                      seed={selectedPlanet.seed}
+                      stage={displayStage}
+                      size={208}
+                      renderOptions={planetRenderOptions}
+                    />
+                  </div>
+
+                  <div className="sd-stage-caption">
+                    <div className="sd-stage-title-row">
+                      <span>{selectedPlanet.alias || `${selectedChar.name} · 星`}</span>
+                      <button type="button" className="sd-stage-edit-btn" onClick={openRenameModal} aria-label="重命名">
+                        <PenLine size={13} />
+                      </button>
+                    </div>
+
+                    <div className="sd-stage-subtabs" role="tablist">
+                      {([["overview", "总览"], ["story", "故事"], ["log", "记录"]] as const).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`sd-stage-subtab${planetSubTab === id ? " active" : ""}`}
+                          onClick={() => {
+                            setPlanetSubTab(id);
+                            if (id === "overview") setPreviewStage(null);
+                          }}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="sd-stage-era">
+                      阶段 {displayStage} · {STARDWELL_STAGES[displayStage]?.label ?? ""} · 演化 {cityMetrics.evolutionBillionYears} 亿年
+                    </div>
+                    <p className="sd-stage-story">
+                      {planetSubTab === "story"
+                        ? (STAGE_EVOLUTION_STORIES[displayStage]?.line ?? selectedCodex.blurb)
+                        : (almanac.festivalLabel
+                          ? `${almanac.festivalLabel} · ${almanac.solarTerm.mood}`
+                          : selectedCodex.blurb)}
+                    </p>
+                  </div>
+                </section>
+
+                {planetSubTab === "overview" && (
+                  <>
+                    <section className="sd-card">
+                      <div className="sd-planet-meta" style={{ justifyContent: "flex-start", marginTop: 0 }}>
+                        <span className={`sd-badge${selectedCodex.rarity === "epic" ? " sd-rarity-epic" : selectedCodex.rarity === "rare" ? " sd-rarity-rare" : ""}`}>
+                          {selectedCodex.rarityLabel}
+                        </span>
+                        {selectedCodex.tags.map(tag => (
+                          <span key={tag} className="sd-badge">{tag}</span>
+                        ))}
+                        <span className="sd-badge">{cityMetrics.activityLabel}</span>
+                      </div>
+
+                      <div className="sd-swatches" style={{ marginTop: 10 }} aria-label="随机像素色板">
+                        {[selectedGenome.palette.css.deep, selectedGenome.palette.css.base, selectedGenome.palette.css.mid, selectedGenome.palette.css.high, selectedGenome.palette.css.accent].map((hex, i) => (
+                          <span key={`${hex}-${i}`} className="sd-swatch" style={{ background: hex }} title={hex} />
+                        ))}
+                      </div>
+
+                      <div className="sd-progress-wrap">
+                        <div className="sd-progress-head">
+                          <span>成长值 {selectedGrowth.totalPoints}</span>
+                          <span>
+                            {selectedGrowth.stageNext === null
+                              ? "已抵达最高阶段"
+                              : `距下一阶段还差 ${Math.max(0, selectedGrowth.stageNext - selectedGrowth.totalPoints)}`}
+                          </span>
+                        </div>
+                        <div className="sd-progress-track">
+                          <div className="sd-progress-fill" style={{ width: `${Math.round(selectedGrowth.progress * 100)}%` }} />
+                        </div>
+                      </div>
+
+                      <div className="sd-hero-actions">
+                        <button type="button" className="sd-btn" onClick={() => setChronicleOpen(true)}>
+                          <span>世界大事件记</span>
+                        </button>
+                        <button type="button" className="sd-btn" onClick={handleRerollPlanet}>
+                          <Shuffle size={14} />
+                          <span>换一颗星</span>
+                        </button>
+                      </div>
+                    </section>
+
+                    <section className="sd-card">
+                      <div className="sd-section-head">
+                        <span className="sd-section-title">养料构成</span>
+                        <span className="sd-section-note">正向反馈 · 久不聊仅停滞</span>
+                      </div>
+                      <div className="sd-grid-3">
+                        <div className="sd-stat-tile">
+                          <div className="sd-stat-value">{selectedGrowth.messagePoints}</div>
+                          <div className="sd-stat-label">聊天消息</div>
+                          <div className="sd-stat-sub">私聊 + 群发言</div>
+                        </div>
+                        <div className="sd-stat-tile">
+                          <div className="sd-stat-value">{selectedGrowth.favoritePoints}</div>
+                          <div className="sd-stat-label">收藏片段</div>
+                          <div className="sd-stat-sub">{selectedGrowth.favoriteCount} 条 x{FAVORITE_GROWTH_WEIGHT}</div>
+                        </div>
+                        <div className="sd-stat-tile">
+                          <div className="sd-stat-value">{selectedGrowth.focusPoints}</div>
+                          <div className="sd-stat-label">陪伴时长</div>
+                          <div className="sd-stat-sub">{formatMinutes(selectedGrowth.focusMinutes)}</div>
+                        </div>
+                      </div>
+                    </section>
+                  </>
+                )}
+
+                {planetSubTab === "story" && (
+                  <section className="sd-card">
+                    <div className="sd-section-head">
+                      <span className="sd-section-title">演化过程回放</span>
+                      <button
+                        type="button"
+                        className="sd-section-note"
+                        onClick={() => setPreviewStage(null)}
+                      >
+                        {previewStage === null ? "当前真实阶段" : "回到当前阶段"}
+                      </button>
+                    </div>
+                    <div className="sd-evo-strip">
+                      {STARDWELL_STAGES.map(st => {
+                        const active = displayStage === st.stage;
+                        const locked = st.stage > selectedGrowth.stage;
+                        return (
+                          <button
+                            key={st.stage}
+                            type="button"
+                            className={`sd-evo-node${active ? " active" : ""}${locked ? " locked" : ""}`}
+                            onClick={() => setPreviewStage(st.stage)}
+                          >
+                            <PixelPlanetThumb seed={selectedPlanet.seed} stage={st.stage} size={32} />
+                            <span>{st.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="sd-chronicle-item" style={{ marginTop: 10 }}>
+                      <div className="sd-chronicle-head">
+                        <span>阶段 {displayStage} · {STAGE_EVOLUTION_STORIES[displayStage]?.title}</span>
+                        <span className="sd-section-note">
+                          {displayStage > selectedGrowth.stage ? "未抵达预览" : "已演化"}
+                        </span>
+                      </div>
+                      <div className="sd-chronicle-body">
+                        {STAGE_EVOLUTION_STORIES[displayStage]?.line}
+                      </div>
+                    </div>
+                  </section>
+                )}
+
+                {planetSubTab === "log" && (
+                  <section className="sd-card">
+                    <div className="sd-section-head">
+                      <span className="sd-section-title">演化与节气记录</span>
+                      <button type="button" className="sd-section-note" onClick={() => setChronicleOpen(true)}>
+                        展开全部
+                      </button>
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                      {chronicles.slice(0, 4).map(item => (
+                        <div key={item.id} className="sd-chronicle-item">
+                          <div className="sd-chronicle-head">
+                            <span>{item.title}</span>
+                            <span className="sd-tag">{item.badge}</span>
+                          </div>
+                          <div className="sd-chronicle-body">{item.detail}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                <section className="sd-card">
+                  <div className="sd-section-head">
+                    <span className="sd-section-title">最近收藏</span>
+                    <button type="button" className="sd-section-note" onClick={() => setTab("favorites")}>
+                      查看全部
+                    </button>
+                  </div>
+                  {recentFavoritesForChar.length === 0 ? (
+                    <div className="sd-empty" style={{ padding: "20px 12px" }}>
+                      还没有收藏片段。前往「楼层」勾选想要留存的对话即可增加养料。
+                    </div>
+                  ) : (
+                    recentFavoritesForChar.map(fav => (
+                      <div key={fav.id} className="sd-item-card" style={{ marginBottom: 8 }}>
+                        <div className="sd-item-meta">
+                          <span className="sd-item-floor">#{fav.floorIndex}</span>
+                          <span className="sd-item-sender">{fav.senderName || "角色"}</span>
+                          <span>{fav.sessionLabel}</span>
+                        </div>
+                        <div className="sd-item-body" style={{ marginTop: 6 }}>
+                          {fav.content.length > 90 ? `${fav.content.slice(0, 90)}…` : fav.content}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </section>
+              </>
+            )}
+
+            {tab === "favorites" && (
+              <>
+                <div className="sd-controls">
+                  <div className="sd-search-row">
+                    <div className="sd-input-wrap">
+                      <Search size={14} />
+                      <input
+                        value={favQuery}
+                        onChange={e => setFavQuery(e.target.value)}
+                        placeholder="搜索正文、备注、标签或 #楼层"
+                      />
+                      {favQuery && (
+                        <button type="button" onClick={() => setFavQuery("")} aria-label="清空搜索">
+                          <X size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="sd-chip-row">
+                    <button
+                      type="button"
+                      className={`sd-pill${favScope === "current" ? " active" : ""}`}
+                      onClick={() => setFavScope("current")}
+                    >
+                      当前角色
+                    </button>
+                    <button
+                      type="button"
+                      className={`sd-pill${favScope === "all" ? " active" : ""}`}
+                      onClick={() => setFavScope("all")}
+                    >
+                      全部角色
+                    </button>
+                    <button
+                      type="button"
+                      className={`sd-pill${favOnlyPinned ? " active" : ""}`}
+                      onClick={() => setFavOnlyPinned(v => !v)}
+                    >
+                      <Pin size={11} />
+                      <span>置顶</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sd-pill"
+                      disabled={filteredFavorites.length === 0}
+                      onClick={() => {
+                        const label = favScope === "current" ? (selectedChar?.name || "角色") : "全部";
+                        exportFavoritesAsMarkdown(filteredFavorites, label);
+                        notify("已导出 Markdown");
+                      }}
+                    >
+                      <Download size={11} />
+                      <span>MD</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sd-pill"
+                      disabled={filteredFavorites.length === 0}
+                      onClick={() => {
+                        const label = favScope === "current" ? (selectedChar?.name || "角色") : "全部";
+                        exportFavoritesAsJson(filteredFavorites, label);
+                        notify("已导出 JSON");
+                      }}
+                    >
+                      <Download size={11} />
+                      <span>JSON</span>
+                    </button>
+                  </div>
+                </div>
+
+                {filteredFavorites.length === 0 ? (
+                  <div className="sd-empty">
+                    暂无匹配收藏。<br />
+                    去「楼层」浏览并勾选对话，即可收集到这里。
+                  </div>
+                ) : (
+                  filteredFavorites.map(fav => (
+                    <article key={fav.id} className="sd-item-card">
+                      <div className="sd-item-head">
+                        <div className="sd-item-meta">
+                          <span className="sd-item-floor">#{fav.floorIndex}</span>
+                          <span className="sd-item-sender">{fav.senderName || "角色"}</span>
+                          <span>{fav.sessionLabel}</span>
+                          {fav.isGroup && <span>群聊</span>}
+                          {favScope === "all" && <span>· {charNameMap.get(fav.characterId) || "角色"}</span>}
+                        </div>
+                        {fav.pinned && <span className="sd-badge">置顶</span>}
+                      </div>
+                      <div className="sd-item-body">{fav.content}</div>
+                      {fav.note.trim() && <div className="sd-item-note">{fav.note}</div>}
+                      {fav.tags.length > 0 && (
+                        <div className="sd-item-tags">
+                          {fav.tags.map(t => (
+                            <span key={t} className="sd-tag">{t}</span>
+                          ))}
+                        </div>
+                      )}
+                      <div className="sd-item-foot">
+                        <span>{formatDateTime(fav.messageCreatedAt)} · ≈{estimateTokens(fav.content)} tok</span>
+                        <div className="sd-item-actions">
+                          <button
+                            type="button"
+                            className={`sd-mini-btn${fav.pinned ? " active" : ""}`}
+                            onClick={() => setState(updateFavorite(fav.id, { pinned: !fav.pinned }))}
+                          >
+                            <Pin size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            className="sd-mini-btn"
+                            onClick={() => openEditFavorite(fav)}
+                          >
+                            <PenLine size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            className="sd-mini-btn"
+                            onClick={() => void handleCopyText(fav.content)}
+                          >
+                            <Copy size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            className="sd-mini-btn sd-btn-danger"
+                            onClick={() => {
+                              setState(removeFavorite(fav.id));
+                              notify("已移除收藏");
+                            }}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  ))
+                )}
+              </>
+            )}
+
+            {tab === "floors" && selectedChar && (
+              <>
+                <div className="sd-controls">
+                  <div className="sd-search-row">
+                    <div className="sd-input-wrap">
+                      <Search size={14} />
+                      <input
+                        value={floorQuery}
+                        onChange={e => {
+                          setFloorQuery(e.target.value);
+                          setFloorLimit(FLOOR_PAGE_SIZE);
+                        }}
+                        placeholder="检索对话正文或会话名"
+                      />
+                      {floorQuery && (
+                        <button type="button" onClick={() => setFloorQuery("")} aria-label="清空搜索">
+                          <X size={13} />
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      className="sd-floor-jump"
+                      value={floorJump}
+                      onChange={e => {
+                        setFloorJump(e.target.value);
+                        setFloorLimit(FLOOR_PAGE_SIZE);
+                      }}
+                      placeholder="#楼层"
+                      inputMode="numeric"
+                    />
+                  </div>
+
+                  <div className="sd-chip-row">
+                    {([["all", "全部"], ["direct", "私聊"], ["group", "群聊"]] as const).map(([v, label]) => (
+                      <button
+                        key={v}
+                        type="button"
+                        className={`sd-pill${floorScope === v ? " active" : ""}`}
+                        onClick={() => {
+                          setFloorScope(v);
+                          setFloorLimit(FLOOR_PAGE_SIZE);
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                    {([["all", "双方"], ["assistant", "角色"], ["user", "我"]] as const).map(([v, label]) => (
+                      <button
+                        key={v}
+                        type="button"
+                        className={`sd-pill${floorRole === v ? " active" : ""}`}
+                        onClick={() => {
+                          setFloorRole(v);
+                          setFloorLimit(FLOOR_PAGE_SIZE);
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className={`sd-pill${floorOnlyFav ? " active" : ""}`}
+                      onClick={() => setFloorOnlyFav(v => !v)}
+                    >
+                      仅看收藏
+                    </button>
+                    <button
+                      type="button"
+                      className="sd-pill"
+                      onClick={() => setFloorSort(s => (s === "desc" ? "asc" : "desc"))}
+                    >
+                      {floorSort === "desc" ? "最新优先" : "最早优先"}
+                    </button>
+                  </div>
+
+                  {availableMediaTypes.length > 1 && (
+                    <div className="sd-chip-row">
+                      <button
+                        type="button"
+                        className={`sd-pill${floorMedia === "all" ? " active" : ""}`}
+                        onClick={() => setFloorMedia("all")}
+                      >
+                        全部类型
+                      </button>
+                      {availableMediaTypes.slice(0, 6).map(m => (
+                        <button
+                          key={m.type}
+                          type="button"
+                          className={`sd-pill${floorMedia === m.type ? " active" : ""}`}
+                          onClick={() => setFloorMedia(m.type)}
+                        >
+                          {m.label} {m.count}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="sd-section-head">
+                  <span className="sd-section-note">共匹配 {filteredFloors.length} 条楼层</span>
+                </div>
+
+                {visibleFloors.length === 0 ? (
+                  <div className="sd-empty">当前筛选条件下没有匹配楼层。</div>
+                ) : (
+                  <>
+                    {visibleFloors.map(floor => {
+                      const saved = selectedBookmarkedIds.has(floor.messageId);
+                      return (
+                        <article key={floor.key} className="sd-item-card">
+                          <div className="sd-item-head">
+                            <div className="sd-item-meta">
+                              <span className="sd-item-floor">#{floor.floorIndex}</span>
+                              <span className="sd-item-sender">{floor.senderName}</span>
+                              <span>{floor.sessionLabel}</span>
+                              {floor.isGroup && <span>群聊</span>}
+                            </div>
+                            <button
+                              type="button"
+                              className={`sd-mini-btn${saved ? " active" : ""}`}
+                              onClick={() => handleToggleFloorFavorite(floor)}
+                            >
+                              <Bookmark size={11} />
+                              <span>{saved ? "已藏" : "收藏"}</span>
+                            </button>
+                          </div>
+                          <div className="sd-item-body">{floor.text}</div>
+                          <div className="sd-item-foot">
+                            <span>{formatDateTime(floor.createdAt)}</span>
+                            <span>{floor.charCount} 字 · ≈{floor.tokenCount} tok</span>
+                          </div>
+                        </article>
+                      );
+                    })}
+                    {filteredFloors.length > visibleFloors.length && (
+                      <button
+                        type="button"
+                        className="sd-btn"
+                        style={{ width: "100%" }}
+                        onClick={() => setFloorLimit(n => n + FLOOR_PAGE_SIZE)}
+                      >
+                        加载更多（剩余 {filteredFloors.length - visibleFloors.length} 条）
+                      </button>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+
+            {tab === "stats" && selectedChar && selectedSummary && selectedPlanet && selectedGrowth && (
+              <>
+                <section className="sd-card">
+                  <div className="sd-section-head">
+                    <span className="sd-section-title">星历热力图 · {monthHeatmap.label}</span>
+                    <span className="sd-section-note">高活跃/收藏日显现微星</span>
+                  </div>
+                  <div className="sd-heatmap-week">
+                    {["一", "二", "三", "四", "五", "六", "日"].map(d => <span key={d}>{d}</span>)}
+                  </div>
+                  <div className="sd-heatmap-grid">
+                    {monthHeatmap.cells.map(cell => {
+                      if (cell.level < 0 || !cell.iso) {
+                        return <div key={cell.key} className="sd-hm-cell empty" />;
+                      }
+                      const showPlanet = cell.level >= 3 || cell.favCount > 0;
+                      const isSel = selectedHmDay === cell.iso;
+                      return (
+                        <button
+                          key={cell.key}
+                          type="button"
+                          className={`sd-hm-cell${cell.level > 0 ? ` lv${cell.level}` : ""}${isSel ? " active" : ""}`}
+                          onClick={() => setSelectedHmDay(prev => (prev === cell.iso ? null : cell.iso ?? null))}
+                          title={`${cell.iso} · ${cell.count} 条消息${cell.favCount > 0 ? ` · ${cell.favCount} 收藏` : ""}`}
+                        >
+                          {showPlanet ? (
+                            <PixelPlanetThumb
+                              seed={(selectedPlanet.seed + (cell.day || 1) * 131) >>> 0}
+                              stage={cell.favCount > 0 ? Math.max(3, selectedGrowth.stage) : Math.min(4, cell.level + 1)}
+                              size={20}
+                            />
+                          ) : (
+                            <span>{cell.day}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {selectedHmDay && (() => {
+                    const cell = monthHeatmap.cells.find(c => c.iso === selectedHmDay);
+                    if (!cell) return null;
+                    return (
+                      <div className="sd-hm-detail">
+                        <span>{selectedHmDay} · 消息 {cell.count} 条 · 收藏 {cell.favCount} 条</span>
+                        <button type="button" className="sd-section-note" onClick={() => setSelectedHmDay(null)}>收起</button>
+                      </div>
+                    );
+                  })()}
+                </section>
+
+                <section className="sd-card">
+                  <div className="sd-section-head">
+                    <span className="sd-section-title">{selectedChar.name} · 楼层统计</span>
+                    <span className="sd-section-note">
+                      私聊 {selectedSummary.directSessionCount} · 群聊 {selectedSummary.groupSessionCount}
+                    </span>
+                  </div>
+                  <div className="sd-grid-3">
+                    <div className="sd-stat-tile">
+                      <div className="sd-stat-value">{selectedSummary.growthMessageCount}</div>
+                      <div className="sd-stat-label">总楼层</div>
+                    </div>
+                    <div className="sd-stat-tile">
+                      <div className="sd-stat-value">{selectedSummary.assistantMessageCount}</div>
+                      <div className="sd-stat-label">角色发言</div>
+                    </div>
+                    <div className="sd-stat-tile">
+                      <div className="sd-stat-value">{selectedSummary.userMessageCount}</div>
+                      <div className="sd-stat-label">我的发言</div>
+                    </div>
+                  </div>
+                  <div className="sd-grid-3" style={{ marginTop: 8 }}>
+                    <div className="sd-stat-tile">
+                      <div className="sd-stat-value">{selectedSummary.totalCharCount}</div>
+                      <div className="sd-stat-label">累计字数</div>
+                    </div>
+                    <div className="sd-stat-tile">
+                      <div className="sd-stat-value">{selectedSummary.activeDays}</div>
+                      <div className="sd-stat-label">活跃天数</div>
+                    </div>
+                    <div className="sd-stat-tile">
+                      <div className="sd-stat-value">{favoriteCountByChar.get(selectedChar.id) ?? 0}</div>
+                      <div className="sd-stat-label">收藏数</div>
+                    </div>
+                  </div>
+                  <div className="sd-grid-3" style={{ marginTop: 8 }}>
+                    <div className="sd-stat-tile">
+                      <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>
+                        {formatShortDate(selectedSummary.firstMessageAt)}
+                      </div>
+                      <div className="sd-stat-label">首次对话</div>
+                    </div>
+                    <div className="sd-stat-tile">
+                      <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>
+                        {formatShortDate(selectedSummary.lastMessageAt)}
+                      </div>
+                      <div className="sd-stat-label">最近对话</div>
+                    </div>
+                    <div className="sd-stat-tile">
+                      <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>
+                        ≈{selectedSummary.totalTokenCount.toLocaleString("zh-CN")}
+                      </div>
+                      <div className="sd-stat-label">估算 Token</div>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="sd-card">
+                  <div className="sd-section-head">
+                    <span className="sd-section-title">陪伴活跃计时</span>
+                    <span className="sd-section-note">每 {FOCUS_MINUTES_PER_POINT} 分钟 +1 养料</span>
+                  </div>
+                  <div className="sd-grid-2">
+                    <div className="sd-stat-tile">
+                      <div className="sd-stat-value">{formatMinutes(state.focusActiveMinutes)}</div>
+                      <div className="sd-stat-label">累计前台陪伴</div>
+                    </div>
+                    <div className="sd-stat-tile">
+                      <div className="sd-stat-value">{formatMinutes(state.focusTodayMinutes)}</div>
+                      <div className="sd-stat-label">今日前台陪伴</div>
+                    </div>
+                  </div>
+                  <p className="sd-desc" style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                    <Clock size={12} />
+                    <span>仅在页面可见且 90 秒内有操作时计入，后台挂机不累加。</span>
+                  </p>
+                </section>
+
+                <section className="sd-card">
+                  <div className="sd-section-head">
+                    <span className="sd-section-title">24 小时对话分布</span>
+                    <span className="sd-section-note">按消息本地时间</span>
+                  </div>
+                  <div className="sd-bars" aria-label="24 小时分布柱状图">
+                    {selectedSummary.hourlyDistribution.map((count, hour) => (
+                      <div key={hour} className="sd-bar-col" title={`${hour}:00 · ${count} 条`}>
+                        <div
+                          className="sd-bar-fill"
+                          style={{ height: `${Math.max(4, Math.round((count / maxHourCount) * 100))}%`, opacity: count > 0 ? 0.85 : 0.16 }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="sd-bar-axis">
+                    <span>00</span>
+                    <span>06</span>
+                    <span>12</span>
+                    <span>18</span>
+                    <span>23</span>
+                  </div>
+                </section>
+
+                <section className="sd-card">
+                  <div className="sd-section-head">
+                    <span className="sd-section-title">消息类型构成</span>
+                    <span className="sd-section-note">{selectedSummary.mediaCounts.length} 类</span>
+                  </div>
+                  {selectedSummary.mediaCounts.length === 0 ? (
+                    <div className="sd-empty" style={{ padding: "16px 12px" }}>暂无消息记录</div>
+                  ) : (
+                    selectedSummary.mediaCounts.map(item => (
+                      <div key={item.type} className="sd-media-row">
+                        <span className="sd-media-label">{item.label}</span>
+                        <div className="sd-media-track">
+                          <div
+                            className="sd-media-fill"
+                            style={{ width: `${Math.max(3, Math.round((item.count / maxMediaCount) * 100))}%` }}
+                          />
+                        </div>
+                        <span className="sd-media-count">{item.count}</span>
+                      </div>
+                    ))
+                  )}
+                </section>
+              </>
+            )}
+          </>
+        )}
+      </main>
+
+      <nav className="sd-nav" aria-label="栖星导航">
+        <button type="button" className={tab === "planet" ? "active" : ""} onClick={() => setTab("planet")}>
+          <Globe size={18} />
+          <span>星球</span>
+        </button>
+        <button type="button" className={tab === "favorites" ? "active" : ""} onClick={() => setTab("favorites")}>
+          <Bookmark size={18} />
+          <span>收藏</span>
+        </button>
+        <button type="button" className={tab === "floors" ? "active" : ""} onClick={() => setTab("floors")}>
+          <Layers size={18} />
+          <span>楼层</span>
+        </button>
+        <button type="button" className={tab === "stats" ? "active" : ""} onClick={() => setTab("stats")}>
+          <BarChart2 size={18} />
+          <span>统计</span>
+        </button>
+      </nav>
+
+      {renameOpen && selectedChar && (
+        <div className="sd-overlay" onClick={() => setRenameOpen(false)}>
+          <div className="sd-modal" onClick={e => e.stopPropagation()}>
+            <div className="sd-modal-head">
+              <h3>重命名星球</h3>
+              <button type="button" className="sd-icon-btn" onClick={() => setRenameOpen(false)} aria-label="关闭">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="sd-modal-body">
+              <div className="sd-field">
+                <label htmlFor="sd-planet-rename">星球名称（留空恢复默认）</label>
+                <input
+                  id="sd-planet-rename"
+                  value={renameDraft}
+                  onChange={e => setRenameDraft(e.target.value)}
+                  maxLength={24}
+                  placeholder={`${selectedChar.name} · 星`}
+                />
+              </div>
+            </div>
+            <div className="sd-modal-foot">
+              <button type="button" className="sd-btn sd-btn-compact" onClick={() => setRenameOpen(false)}>取消</button>
+              <button type="button" className="sd-btn sd-btn-compact sd-btn-primary" onClick={saveRenameModal}>保存</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {charSwitchOpen && (
+        <div className="sd-overlay" onClick={() => setCharSwitchOpen(false)}>
+          <div className="sd-modal sd-modal-tall" onClick={e => e.stopPropagation()}>
+            <div className="sd-modal-head">
+              <h3>切换观测角色</h3>
+              <button type="button" className="sd-icon-btn" onClick={() => setCharSwitchOpen(false)} aria-label="关闭">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="sd-modal-body sd-modal-scroll">
+              {characters.map(char => {
+                const profile = getOrCreatePlanetProfile(state, char.id);
+                const idx = allIndexes.get(char.id);
+                const g = computePlanetGrowth({
+                  messageCount: idx?.summary.growthMessageCount ?? 0,
+                  favoriteCount: favoriteCountByChar.get(char.id) ?? 0,
+                  focusMinutes: state.focusActiveMinutes,
+                });
+                const genome = describePlanetGenome(profile.seed);
+                const active = selectedChar?.id === char.id;
+                return (
+                  <button
+                    key={char.id}
+                    type="button"
+                    className={`sd-char-option${active ? " active" : ""}`}
+                    onClick={() => {
+                      setSelectedCharId(char.id);
+                      setPreviewStage(null);
+                      setSelectedHmDay(null);
+                      setFloorLimit(FLOOR_PAGE_SIZE);
+                      setFloorMedia("all");
+                      setCharSwitchOpen(false);
+                    }}
+                  >
+                    <PixelPlanetThumb seed={profile.seed} stage={g.stage} size={36} />
+                    <div className="sd-char-option-meta">
+                      <div className="sd-char-option-name">{profile.alias || char.name}</div>
+                      <div className="sd-char-option-sub">
+                        {char.name} · 阶段 {g.stage} {g.stageLabel} · {genome.archetypeLabel}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {chronicleOpen && selectedChar && selectedPlanet && cityMetrics && (
+        <div className="sd-overlay" onClick={() => setChronicleOpen(false)}>
+          <div className="sd-modal sd-modal-tall" onClick={e => e.stopPropagation()}>
+            <div className="sd-modal-head">
+              <h3>世界大事件记</h3>
+              <button type="button" className="sd-icon-btn" onClick={() => setChronicleOpen(false)} aria-label="关闭">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="sd-modal-body sd-modal-scroll">
+              <div className="sd-grid-2">
+                <div className="sd-stat-tile">
+                  <div className="sd-stat-value" style={{ fontSize: "calc(14px * var(--app-text-scale, 1))" }}>
+                    相伴第 {cityMetrics.companionDays} 天
+                  </div>
+                  <div className="sd-stat-label">{cityMetrics.activityLabel}</div>
+                </div>
+                <div className="sd-stat-tile">
+                  <div className="sd-stat-value" style={{ fontSize: "calc(14px * var(--app-text-scale, 1))" }}>
+                    {cityMetrics.populationLabel} 人
+                  </div>
+                  <div className="sd-stat-label">
+                    生态 {cityMetrics.ecology}% · 能源 {cityMetrics.energy}% · 幸福 {cityMetrics.happiness}%
+                  </div>
+                </div>
+              </div>
+
+              <div className="sd-weather-bar">
+                <div className="sd-weather-row">
+                  <span className="sd-section-title" style={{ fontSize: "calc(12px * var(--app-text-scale, 1))" }}>
+                    现实天气挂钩（Open-Meteo 免 Key）
+                  </span>
+                  <button
+                    type="button"
+                    className={`sd-pill${state.weatherPrefs?.enabled ? " active" : ""}`}
+                    onClick={handleToggleWeatherSync}
+                    disabled={weatherLoading}
+                  >
+                    {weatherLoading ? "同步中…" : state.weatherPrefs?.enabled ? "已开启" : "未开启"}
+                  </button>
+                </div>
+                {state.weatherPrefs?.enabled && (
+                  <>
+                    <div className="sd-weather-row">
+                      <input
+                        className="sd-city-input"
+                        value={cityInput}
+                        onChange={e => setCityInput(e.target.value)}
+                        placeholder={state.weatherPrefs.cityName ? `当前：${state.weatherPrefs.cityName}` : "输入城市名"}
+                      />
+                      <button type="button" className="sd-pill" onClick={() => void handleApplyCityQuery()} disabled={weatherLoading}>
+                        切换城市
+                      </button>
+                      <button type="button" className="sd-pill" onClick={handleGeoWeather} disabled={weatherLoading}>
+                        定位
+                      </button>
+                    </div>
+                    <div className="sd-chip-row">
+                      {PRESET_CITIES.map(city => (
+                        <button
+                          key={city.name}
+                          type="button"
+                          className={`sd-pill${state.weatherPrefs?.cityName === city.name ? " active" : ""}`}
+                          onClick={() => {
+                            setState(updateWeatherPrefs({ enabled: true, cityName: city.name, lat: city.lat, lon: city.lon }));
+                            void refreshLiveWeather(city.lat, city.lon, city.name, false);
+                          }}
+                        >
+                          {city.name}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {chronicles.map(item => (
+                <div key={item.id} className="sd-chronicle-item">
+                  <div className="sd-chronicle-head">
+                    <span>{item.title}</span>
+                    <span className="sd-tag">{item.badge}</span>
+                  </div>
+                  <div className="sd-chronicle-body">{item.detail}</div>
+                  {item.stageHint !== undefined && (
+                    <button
+                      type="button"
+                      className="sd-section-note"
+                      style={{ alignSelf: "flex-start" }}
+                      onClick={() => {
+                        setPreviewStage(item.stageHint ?? null);
+                        setPlanetSubTab("story");
+                        setChronicleOpen(false);
+                      }}
+                    >
+                      在主画布回放阶段 {item.stageHint}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editingFav && (
+        <div className="sd-overlay" onClick={() => setEditingFav(null)}>
+          <div className="sd-modal" onClick={e => e.stopPropagation()}>
+            <div className="sd-modal-head">
+              <h3>编辑收藏备注</h3>
+              <button type="button" className="sd-icon-btn" onClick={() => setEditingFav(null)} aria-label="关闭">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="sd-modal-body">
+              <div className="sd-field">
+                <label htmlFor="sd-fav-note">备注</label>
+                <textarea
+                  id="sd-fav-note"
+                  value={noteDraft}
+                  onChange={e => setNoteDraft(e.target.value)}
+                  maxLength={400}
+                  placeholder="记下当时为什么收藏这句话"
+                />
+              </div>
+              <div className="sd-field">
+                <label htmlFor="sd-fav-tags">标签（逗号或空格分隔）</label>
+                <input
+                  id="sd-fav-tags"
+                  value={tagsDraft}
+                  onChange={e => setTagsDraft(e.target.value)}
+                  placeholder="例如：台词, 约定, 日常"
+                />
+              </div>
+            </div>
+            <div className="sd-modal-foot">
+              <button type="button" className="sd-btn sd-btn-compact" onClick={() => setEditingFav(null)}>取消</button>
+              <button type="button" className="sd-btn sd-btn-compact sd-btn-primary" onClick={saveEditFavorite}>保存</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
