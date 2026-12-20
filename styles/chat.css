@@ -2789,6 +2789,87 @@
   font-style: italic;
   margin-top: 8px;
 }
+.chat-thought-subtext-btn {
+  border: none;
+  background: rgba(201,169,110,0.16);
+  color: #8b6d3b;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+/* ── 群聊状态栏 / 心声卡片：黑白配色 ── */
+.chat-status-bare.is-group-mono {
+  background: #ffffff;
+  color: #141414;
+  border: 1px solid #141414;
+  border-top: 3px solid #141414;
+  border-radius: 8px;
+  padding: 12px 14px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+.chat-status-bare.is-group-mono .chat-markdown {
+  color: #1f1f1f;
+}
+.chat-thought-card.is-group-mono {
+  background: #ffffff;
+  color: #141414;
+  border: 1px solid #141414;
+  border-top: 3px solid #141414;
+  border-radius: 8px;
+  padding: 12px 14px 10px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  animation: thoughtCardIn 0.3s ease-out;
+}
+.chat-thought-card.is-group-mono.is-user-thought {
+  background: #f5f5f5;
+  border: 1px solid #141414;
+  border-top: 3px solid #141414;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+.chat-thought-card.is-group-mono .chat-thought-tape-left,
+.chat-thought-card.is-group-mono .chat-thought-tape-right {
+  display: none;
+}
+.chat-thought-card.is-group-mono .chat-thought-title {
+  color: #141414;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid rgba(20, 20, 20, 0.12);
+}
+.chat-thought-card.is-group-mono .chat-thought-body {
+  color: #262626;
+  font-style: normal;
+}
+.chat-thought-card.is-group-mono .chat-thought-sig {
+  color: #737373;
+  font-style: normal;
+}
+.chat-thought-card.is-group-mono .chat-thought-subtext-btn {
+  border: 1px solid #141414;
+  background: #141414;
+  color: #ffffff;
+  font-weight: 500;
+}
+.state-panel.is-mono {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  background: #f5f5f5;
+  border: 1px solid rgba(20, 20, 20, 0.14);
+}
+.state-panel.is-mono span {
+  color: #141414;
+}
+.state-panel.is-mono .state-bar-track {
+  background: rgba(20, 20, 20, 0.12);
+}
 
 /* ── Monologue heart icon ── */
 .chat-monologue-heart {

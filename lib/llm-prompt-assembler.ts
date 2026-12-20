@@ -18,7 +18,7 @@ import { buildCharacterTimeContext, buildGroupTimeContext, type CharacterTimeCon
 import { formatShoppingPaymentRequestHistory } from "./shopping-payment-request";
 import { buildGroupAdminBracketText } from "./group-admin";
 import { musicListeningHistoryText } from "./music-listening";
-import { appendUserSubtextForPrompt, formatUserThoughtForHistory } from "./user-thought";
+import { appendUserSubtextForPrompt, formatUserThoughtForHistory, isUserThoughtSecret } from "./user-thought";
 
 export type LLMMessageRole = "system" | "user" | "assistant" | "tool";
 export type LLMToolCallPayload = { id: string; name: string; args: Record<string, unknown>; thoughtSignature?: string };
@@ -2237,7 +2237,8 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
                 return;
             }
             if (msg.mediaType === "tool_notice"
-                || isNativeToolResultMessage(msg)) return;
+                || isNativeToolResultMessage(msg)
+                || (msg.mediaType === "user_thought" && isUserThoughtSecret(msg))) return;
             const promptRole = resolveHistoryPromptRole(msg);
             const ts = (timeAware && msg.createdAt) ? formatChatTimestamp(msg.createdAt, groupPromptTimestampOptions) : "";
             const showTs = ts && !(ts === prevTs && promptRole === prevRole);
@@ -2252,6 +2253,7 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
                 imageUrl = visionImageUrl;
             }
             body = musicListeningHistoryText(msg, body);
+            body = appendUserSubtextForPrompt(msg, body, resolvedUserName);
 
             const isAssistantImage = imageUrl && msg.role === "assistant" && msg.mediaType === "media_file";
             const text = isAssistantImage
