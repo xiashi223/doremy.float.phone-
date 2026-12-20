@@ -165,12 +165,293 @@
   background: var(--c-panel);
 }
 
+/* 顶部单角色切换胶囊 */
+.sd-char-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 196px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 999px;
+  background: var(--c-input);
+  border: 1px solid var(--c-card-border);
+  color: var(--c-text-title);
+  font-size: calc(12px * var(--app-text-scale, 1));
+  font-weight: 600;
+}
+.sd-char-trigger:active {
+  background: var(--c-panel);
+}
+.sd-char-trigger-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 全幅深空沉浸星幕舞台（去掉小方框套球） */
+.sd-stage {
+  position: relative;
+  margin: -14px -14px 12px;
+  padding: 20px 14px 16px;
+  min-height: 296px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 44%, #1f2738 0%, #141924 58%, #0e121a 100%);
+  border-bottom: 1px solid var(--c-card-border);
+}
+
+.sd-stage-stars {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(1.5px 1.5px at 14% 22%, rgba(255, 255, 255, 0.72) 50%, transparent 100%),
+    radial-gradient(1px 1px at 28% 72%, rgba(210, 228, 255, 0.55) 50%, transparent 100%),
+    radial-gradient(2px 2px at 42% 16%, rgba(255, 240, 210, 0.6) 50%, transparent 100%),
+    radial-gradient(1px 1px at 63% 26%, rgba(255, 255, 255, 0.5) 50%, transparent 100%),
+    radial-gradient(1.5px 1.5px at 78% 18%, rgba(205, 228, 255, 0.65) 50%, transparent 100%),
+    radial-gradient(1px 1px at 86% 62%, rgba(255, 255, 255, 0.55) 50%, transparent 100%),
+    radial-gradient(1.5px 1.5px at 22% 52%, rgba(255, 228, 198, 0.48) 50%, transparent 100%),
+    radial-gradient(1px 1px at 71% 82%, rgba(210, 232, 255, 0.52) 50%, transparent 100%);
+}
+
+/* 轻天候 / 节气像素粒子层（零 blur，纯 CSS） */
+.sd-fx {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.sd-fx-drop {
+  position: absolute;
+  top: -12px;
+  width: 1.5px;
+  height: 11px;
+  background: rgba(176, 216, 255, 0.52);
+  animation: sd-rain 1.15s linear infinite;
+}
+.sd-fx-flake {
+  position: absolute;
+  top: -8px;
+  width: 3px;
+  height: 3px;
+  background: rgba(242, 248, 255, 0.78);
+  animation: sd-snow 4.2s linear infinite;
+}
+.sd-fx-mote {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  opacity: 0.72;
+  animation: sd-float 5.2s ease-in-out infinite;
+}
+.sd-fx-fog {
+  position: absolute;
+  left: -10%;
+  right: -10%;
+  height: 46px;
+  background: linear-gradient(90deg, transparent, rgba(214, 224, 238, 0.14), transparent);
+  animation: sd-fog 9s ease-in-out infinite;
+}
+.sd-fx-flash {
+  position: absolute;
+  inset: 0;
+  background: rgba(216, 200, 255, 0.12);
+  opacity: 0;
+  animation: sd-flash 6s steps(2, end) infinite;
+}
+@keyframes sd-rain {
+  0% { transform: translate(0, 0); opacity: 0.7; }
+  100% { transform: translate(-22px, 320px); opacity: 0.1; }
+}
+@keyframes sd-snow {
+  0% { transform: translate(0, 0); opacity: 0.85; }
+  100% { transform: translate(18px, 320px); opacity: 0.15; }
+}
+@keyframes sd-float {
+  0%, 100% { transform: translateY(0); opacity: 0.35; }
+  50% { transform: translateY(-9px); opacity: 0.85; }
+}
+@keyframes sd-fog {
+  0%, 100% { transform: translateX(-4%); }
+  50% { transform: translateX(4%); }
+}
+@keyframes sd-flash {
+  0%, 92%, 100% { opacity: 0; }
+  94%, 97% { opacity: 1; }
+}
+
+/* 右上角透明微文字角标（点击弹出世界大事件记） */
+.sd-hud-btn {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  text-align: right;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(12, 16, 26, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(238, 243, 252, 0.84);
+  font-variant-numeric: tabular-nums;
+}
+.sd-hud-btn:active {
+  background: rgba(255, 255, 255, 0.12);
+}
+.sd-hud-top {
+  font-size: calc(10px * var(--app-text-scale, 1));
+  letter-spacing: 0.3px;
+  color: rgba(255, 255, 255, 0.9);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.sd-hud-metrics {
+  font-size: calc(9.5px * var(--app-text-scale, 1));
+  line-height: 1.4;
+  color: rgba(214, 224, 240, 0.72);
+}
+.sd-hud-hint {
+  font-size: calc(9px * var(--app-text-scale, 1));
+  color: rgba(200, 214, 238, 0.56);
+}
+
+/* 左上角轻量节气/状态微标 */
+.sd-stage-tag-tl {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 4;
+  font-size: calc(10px * var(--app-text-scale, 1));
+  color: rgba(226, 234, 248, 0.72);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  letter-spacing: 0.3px;
+}
+
+/* 居中大星球（无边框，带柔和呼吸悬浮感） */
+.sd-planet-orbit {
+  position: relative;
+  z-index: 2;
+  width: 220px;
+  height: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 22px auto 6px;
+  animation: sd-bob 6s ease-in-out infinite;
+}
+@keyframes sd-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+.sd-planet-halo {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0.2;
+}
+
+.sd-stage-caption {
+  position: relative;
+  z-index: 3;
+  text-align: center;
+  margin-top: 2px;
+  max-width: 92%;
+}
+.sd-stage-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: rgba(246, 249, 255, 0.96);
+  font-size: calc(18px * var(--app-text-scale, 1));
+  font-weight: 600;
+  letter-spacing: 0.5px;
+}
+.sd-stage-edit-btn {
+  color: rgba(218, 228, 245, 0.68);
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+}
+.sd-stage-subtabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 8px;
+}
+.sd-stage-subtab {
+  font-size: calc(12px * var(--app-text-scale, 1));
+  color: rgba(206, 216, 235, 0.58);
+  padding: 2px 4px;
+  border-bottom: 2px solid transparent;
+}
+.sd-stage-subtab.active {
+  color: rgba(255, 255, 255, 0.96);
+  border-bottom-color: rgba(255, 255, 255, 0.85);
+  font-weight: 600;
+}
+.sd-stage-era {
+  margin-top: 8px;
+  font-size: calc(11px * var(--app-text-scale, 1));
+  color: rgba(226, 234, 248, 0.78);
+  font-variant-numeric: tabular-nums;
+}
+.sd-stage-story {
+  margin-top: 5px;
+  font-size: calc(12px * var(--app-text-scale, 1));
+  color: rgba(220, 229, 245, 0.72);
+  line-height: 1.55;
+  max-width: 300px;
+}
+
+/* 演化阶段横向缩略条 */
+.sd-evo-strip {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+.sd-evo-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 2px;
+  border-radius: 10px;
+  border: 1px solid var(--c-card-border);
+  background: var(--c-panel);
+  font-size: calc(10px * var(--app-text-scale, 1));
+  color: var(--c-text);
+}
+.sd-evo-node.active {
+  border-color: var(--c-text-title);
+  color: var(--c-text-title);
+  font-weight: 600;
+}
+.sd-evo-node.locked {
+  opacity: 0.48;
+}
+
 .sd-hero {
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding: 18px 14px 16px;
+  padding: 14px;
 }
 
 .sd-planet-frame {
@@ -781,4 +1062,162 @@
   gap: 8px;
   padding: 10px 14px 14px;
   border-top: 1px solid var(--c-card-border);
+}
+
+/* 稀有度徽章 */
+.sd-rarity-epic {
+  border-color: #7c62c4;
+  color: #7c62c4;
+  font-weight: 600;
+}
+.sd-rarity-rare {
+  border-color: #3d7cb8;
+  color: #3d7cb8;
+  font-weight: 600;
+}
+
+/* 弹窗内大事件记时间线 */
+.sd-modal-tall {
+  max-height: 78%;
+  display: flex;
+  flex-direction: column;
+}
+.sd-modal-scroll {
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+}
+.sd-chronicle-item {
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--c-card-border);
+  background: var(--c-input);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sd-chronicle-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: calc(12px * var(--app-text-scale, 1));
+  font-weight: 600;
+  color: var(--c-text-title);
+}
+.sd-chronicle-body {
+  font-size: calc(11.5px * var(--app-text-scale, 1));
+  color: var(--c-text);
+  line-height: 1.5;
+}
+.sd-weather-bar {
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--c-card-border);
+  background: var(--c-card);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sd-weather-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sd-city-input {
+  flex: 1;
+  min-width: 110px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--c-card-border);
+  background: var(--c-panel);
+  font-size: calc(12px * var(--app-text-scale, 1));
+  outline: none;
+}
+
+/* 统计页 · 活跃热力图（带微型星球里程碑） */
+.sd-heatmap-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 4px;
+  font-size: calc(9.5px * var(--app-text-scale, 1));
+  color: var(--c-text);
+  text-align: center;
+}
+.sd-heatmap-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.sd-hm-cell {
+  aspect-ratio: 1 / 1;
+  border-radius: 6px;
+  border: 1px solid var(--c-card-border);
+  background: var(--c-input);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  padding: 1px;
+  font-size: calc(9px * var(--app-text-scale, 1));
+  color: var(--c-text);
+  font-variant-numeric: tabular-nums;
+}
+.sd-hm-cell.lv1 { background: rgba(76, 152, 128, 0.22); border-color: rgba(76, 152, 128, 0.35); }
+.sd-hm-cell.lv2 { background: rgba(76, 152, 128, 0.42); border-color: rgba(76, 152, 128, 0.55); color: var(--c-text-title); }
+.sd-hm-cell.lv3 { background: rgba(212, 148, 62, 0.42); border-color: rgba(212, 148, 62, 0.6); color: var(--c-text-title); }
+.sd-hm-cell.lv4 { background: rgba(206, 102, 78, 0.52); border-color: rgba(206, 102, 78, 0.7); color: #fff; }
+.sd-hm-cell.active { outline: 2px solid var(--c-text-title); outline-offset: -1px; }
+.sd-hm-cell.empty { background: transparent; border-color: transparent; }
+.sd-hm-detail {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--c-input);
+  border: 1px solid var(--c-card-border);
+  font-size: calc(11.5px * var(--app-text-scale, 1));
+  color: var(--c-text);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 角色切换列表 */
+.sd-char-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--c-card-border);
+  background: var(--c-input);
+  text-align: left;
+}
+.sd-char-option.active {
+  border-color: var(--c-text-title);
+  background: var(--c-panel);
+}
+.sd-char-option-meta {
+  flex: 1;
+  min-width: 0;
+}
+.sd-char-option-name {
+  font-size: calc(13px * var(--app-text-scale, 1));
+  font-weight: 600;
+  color: var(--c-text-title);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sd-char-option-sub {
+  font-size: calc(11px * var(--app-text-scale, 1));
+  color: var(--c-text);
+  margin-top: 2px;
 }

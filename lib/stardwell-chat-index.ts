@@ -39,6 +39,7 @@ export type StardwellChatSummary = {
   firstMessageAt: string | null;
   lastMessageAt: string | null;
   hourlyDistribution: number[];
+  dailyCounts: Record<string, number>;
   mediaCounts: Array<{ type: string; label: string; count: number }>;
 };
 
@@ -155,6 +156,7 @@ export function buildCharacterChatIndex(character: Character): {
 
   const floors: StardwellFloorItem[] = [];
   const activeDaySet = new Set<string>();
+  const dailyCounts: Record<string, number> = {};
   const hourly = new Array<number>(24).fill(0);
   const mediaMap = new Map<string, number>();
 
@@ -174,7 +176,10 @@ export function buildCharacterChatIndex(character: Character): {
       else if (msg.role === "user") userMessageCount += 1;
       totalCharCount += text.length;
       const day = formatDateKey(msg.createdAt);
-      if (day) activeDaySet.add(day);
+      if (day) {
+        activeDaySet.add(day);
+        dailyCounts[day] = (dailyCounts[day] || 0) + 1;
+      }
       const d = new Date(msg.createdAt);
       const ms = d.getTime();
       if (!Number.isNaN(ms)) {
@@ -269,6 +274,7 @@ export function buildCharacterChatIndex(character: Character): {
       firstMessageAt,
       lastMessageAt,
       hourlyDistribution: hourly,
+      dailyCounts,
       mediaCounts,
     },
     floors,
