@@ -337,16 +337,17 @@
   letter-spacing: 0.3px;
 }
 
-/* 居中大星球（无边框，带柔和呼吸悬浮感） */
+/* 居中大星球（无边框，带柔和呼吸悬浮感；宽度放宽以容纳扩充后的完整星环画布，高度保持紧凑） */
 .sd-planet-orbit {
   position: relative;
   z-index: 2;
-  width: 220px;
-  height: 220px;
+  width: 100%;
+  height: 204px;
   display: flex;
   align-items: center;
   justify-content: center;
-  margin: 22px auto 6px;
+  margin: 18px auto 6px;
+  overflow: visible;
   animation: sd-bob 6s ease-in-out infinite;
 }
 @keyframes sd-bob {
@@ -356,7 +357,11 @@
 
 .sd-planet-halo {
   position: absolute;
-  inset: 14px;
+  width: 192px;
+  height: 192px;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
   border-radius: 50%;
   pointer-events: none;
   opacity: 0.2;
@@ -1222,12 +1227,13 @@
   margin-top: 2px;
 }
 
-/* ── 4 层 GPU 轻量动效（零 blur，纯 translate3d / rotate） ── */
+/* ── 分层 GPU 轻量动效（零 blur；前后星环与球体同步浮动，伴星直立沿倾角椭圆轨道公转并前后穿插） ── */
 .sd-hero-layers {
   position: relative;
-  width: 208px;
-  height: 208px;
-  contain: layout style;
+  flex: none;
+  width: 312px;
+  height: 312px;
+  overflow: visible;
 }
 .sd-layer {
   position: absolute;
@@ -1238,16 +1244,16 @@
   will-change: transform;
 }
 .sd-layer-back {
-  animation: sd-drift-back 18s ease-in-out infinite;
+  z-index: 1;
 }
 .sd-layer-body {
-  animation: sd-drift-body 7.5s ease-in-out infinite;
+  z-index: 2;
 }
 .sd-layer-sprite {
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: center;
-  animation: sd-drift-body 6.8s ease-in-out infinite;
 }
 .sd-layer-sprite img {
   max-width: 84%;
@@ -1255,26 +1261,115 @@
   object-fit: contain;
 }
 .sd-layer-front {
-  animation: sd-drift-front 11s ease-in-out infinite;
+  z-index: 3;
 }
-.sd-layer-moons {
-  animation: sd-orbit-moon 22s linear infinite;
+.sd-moon-node {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+  will-change: transform;
+  animation-name: sd-moon-path, sd-moon-depth;
+  animation-timing-function: linear, steps(1, end);
+  animation-iteration-count: infinite, infinite;
 }
-@keyframes sd-drift-back {
-  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
-  50% { transform: translate3d(0, -3px, 0) rotate(3deg); }
+@keyframes sd-moon-depth {
+  0% { z-index: 4; }
+  50% { z-index: 0; }
+  100% { z-index: 4; }
 }
-@keyframes sd-drift-body {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  50% { transform: translate3d(0, -4px, 0); }
-}
-@keyframes sd-drift-front {
-  0%, 100% { transform: translate3d(-2px, 0, 0); }
-  50% { transform: translate3d(2px, -3px, 0); }
-}
-@keyframes sd-orbit-moon {
-  0% { transform: rotate(0deg); }
-  100% { transform: rotate(360deg); }
+@keyframes sd-moon-path {
+  0% {
+    transform: translate3d(
+      calc(var(--m-rx) * var(--m-cos)),
+      calc(var(--m-rx) * var(--m-sin)),
+      0
+    );
+  }
+  8.333% {
+    transform: translate3d(
+      calc(var(--m-rx) * 0.866 * var(--m-cos) - var(--m-ry) * 0.5 * var(--m-sin)),
+      calc(var(--m-rx) * 0.866 * var(--m-sin) + var(--m-ry) * 0.5 * var(--m-cos)),
+      0
+    );
+  }
+  16.667% {
+    transform: translate3d(
+      calc(var(--m-rx) * 0.5 * var(--m-cos) - var(--m-ry) * 0.866 * var(--m-sin)),
+      calc(var(--m-rx) * 0.5 * var(--m-sin) + var(--m-ry) * 0.866 * var(--m-cos)),
+      0
+    );
+  }
+  25% {
+    transform: translate3d(
+      calc(var(--m-ry) * -1 * var(--m-sin)),
+      calc(var(--m-ry) * var(--m-cos)),
+      0
+    );
+  }
+  33.333% {
+    transform: translate3d(
+      calc(var(--m-rx) * -0.5 * var(--m-cos) - var(--m-ry) * 0.866 * var(--m-sin)),
+      calc(var(--m-rx) * -0.5 * var(--m-sin) + var(--m-ry) * 0.866 * var(--m-cos)),
+      0
+    );
+  }
+  41.667% {
+    transform: translate3d(
+      calc(var(--m-rx) * -0.866 * var(--m-cos) - var(--m-ry) * 0.5 * var(--m-sin)),
+      calc(var(--m-rx) * -0.866 * var(--m-sin) + var(--m-ry) * 0.5 * var(--m-cos)),
+      0
+    );
+  }
+  50% {
+    transform: translate3d(
+      calc(var(--m-rx) * -1 * var(--m-cos)),
+      calc(var(--m-rx) * -1 * var(--m-sin)),
+      0
+    );
+  }
+  58.333% {
+    transform: translate3d(
+      calc(var(--m-rx) * -0.866 * var(--m-cos) + var(--m-ry) * 0.5 * var(--m-sin)),
+      calc(var(--m-rx) * -0.866 * var(--m-sin) - var(--m-ry) * 0.5 * var(--m-cos)),
+      0
+    );
+  }
+  66.667% {
+    transform: translate3d(
+      calc(var(--m-rx) * -0.5 * var(--m-cos) + var(--m-ry) * 0.866 * var(--m-sin)),
+      calc(var(--m-rx) * -0.5 * var(--m-sin) - var(--m-ry) * 0.866 * var(--m-cos)),
+      0
+    );
+  }
+  75% {
+    transform: translate3d(
+      calc(var(--m-ry) * var(--m-sin)),
+      calc(var(--m-ry) * -1 * var(--m-cos)),
+      0
+    );
+  }
+  83.333% {
+    transform: translate3d(
+      calc(var(--m-rx) * 0.5 * var(--m-cos) + var(--m-ry) * 0.866 * var(--m-sin)),
+      calc(var(--m-rx) * 0.5 * var(--m-sin) - var(--m-ry) * 0.866 * var(--m-cos)),
+      0
+    );
+  }
+  91.667% {
+    transform: translate3d(
+      calc(var(--m-rx) * 0.866 * var(--m-cos) + var(--m-ry) * 0.5 * var(--m-sin)),
+      calc(var(--m-rx) * 0.866 * var(--m-sin) - var(--m-ry) * 0.5 * var(--m-cos)),
+      0
+    );
+  }
+  100% {
+    transform: translate3d(
+      calc(var(--m-rx) * var(--m-cos)),
+      calc(var(--m-rx) * var(--m-sin)),
+      0
+    );
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .sd-planet-orbit,
@@ -1282,7 +1377,7 @@
   .sd-layer-body,
   .sd-layer-sprite,
   .sd-layer-front,
-  .sd-layer-moons,
+  .sd-moon-node,
   .sd-fx-drop,
   .sd-fx-flake,
   .sd-fx-mote,

@@ -48,7 +48,7 @@ export type StardwellChatSummary = {
 
 export type FloorScopeFilter = "all" | "direct" | "group";
 export type FloorRoleFilter = "all" | "assistant" | "user";
-export type FloorSortOrder = "desc" | "asc";
+export type FloorSortOrder = "desc" | "asc" | "tokens";
 
 const MEDIA_LABELS: Record<string, string> = {
   text: "文字",
@@ -69,6 +69,8 @@ const MEDIA_LABELS: Record<string, string> = {
   xiaohongshu_note_share: "笔记分享",
   app_card: "应用卡片",
   media_file: "文件",
+  group_poll: "群投票",
+  group_chain: "群接龙",
   user_thought: "心声",
   system_instruction: "系统事件",
 };
@@ -323,6 +325,9 @@ export function filterFloors(
     return true;
   });
 
+  if (opts.sort === "tokens") {
+    return [...filtered].sort((a, b) => b.tokenCount - a.tokenCount);
+  }
   if (opts.sort === "desc") {
     return [...filtered].sort((a, b) => {
       const tDiff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
