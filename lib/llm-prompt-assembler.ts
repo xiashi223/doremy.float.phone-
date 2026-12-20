@@ -17,6 +17,7 @@ import { formatCharacterRelationsForPrompt } from "./character-world-storage";
 import { buildCharacterTimeContext, buildGroupTimeContext, type CharacterTimeContext } from "./character-time";
 import { formatShoppingPaymentRequestHistory } from "./shopping-payment-request";
 import { buildGroupAdminBracketText } from "./group-admin";
+import { formatGroupChainForHistory, formatGroupPollForHistory } from "./group-activities";
 import { musicListeningHistoryText } from "./music-listening";
 import { appendUserSubtextForPrompt, formatUserThoughtForHistory } from "./user-thought";
 
@@ -1227,6 +1228,10 @@ export function formatRichMediaForHistory(msg: ChatMessage, userName: string, ch
             return d?.adminAction
                 ? buildGroupAdminBracketText(d.adminAction, d.adminActorName || charName, d.adminTargetName || "", d.adminMuteMinutes)
                 : msg.content;
+        case "group_poll":
+            return d?.groupPoll ? formatGroupPollForHistory(d.groupPoll) : msg.content;
+        case "group_chain":
+            return d?.groupChain ? formatGroupChainForHistory(d.groupChain) : msg.content;
         case "poke": {
             if (isGroup) {
                 return `[${d?.pokeSender || charName}拍了拍${d?.pokeTarget || userName}]`;

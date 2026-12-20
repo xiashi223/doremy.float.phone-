@@ -149,6 +149,43 @@ export function getGroupMemberPreferredName(session: ChatSession, key: string, u
     return getGroupMemberDisplayName(key, userName);
 }
 
+/**
+ * Who may edit `targetKey`'s group nickname?
+ * Owner can edit anyone; admin can edit self and plain members;
+ * plain members can only edit their own nickname.
+ */
+export function canEditGroupMemberNickname(
+    session: ChatSession,
+    actorKey: string,
+    targetKey: string,
+): boolean {
+    if (!actorKey || !targetKey || !isGroupMemberKey(session, actorKey)) return false;
+    if (actorKey === targetKey) return true;
+    const actorRole = getGroupRole(session, actorKey);
+    const targetRole = getGroupRole(session, targetKey);
+    if (actorRole === "owner") return true;
+    if (actorRole === "admin") return targetRole === "member";
+    return false;
+}
+
+/**
+ * Who may edit `targetKey`'s custom group title (头衔)?
+ * Owner can set any member's title; admin can set self & plain members' titles;
+ * plain members cannot grant or modify titles.
+ */
+export function canEditGroupMemberTitle(
+    session: ChatSession,
+    actorKey: string,
+    targetKey: string,
+): boolean {
+    if (!actorKey || !targetKey || !isGroupMemberKey(session, actorKey)) return false;
+    const actorRole = getGroupRole(session, actorKey);
+    const targetRole = getGroupRole(session, targetKey);
+    if (actorRole === "owner") return true;
+    if (actorRole === "admin") return targetKey === actorKey || targetRole === "member";
+    return false;
+}
+
 export function setGroupMemberProfile(
     session: ChatSession,
     key: string,

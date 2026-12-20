@@ -170,6 +170,8 @@ export type ChatMessage = {
         | "reading_discuss"
         | "system_instruction"
         | "group_admin_notice"
+        | "group_poll"
+        | "group_chain"
         | "media_file"
         | "user_thought"
         | `plugin:${string}`; // 聊天插件自定义消息类型（由注册该 kind 的插件渲染气泡）
@@ -259,6 +261,8 @@ export type ChatMessage = {
         adminTargetName?: string; // 群管理操作目标显示名
         adminMuteMinutes?: number;// 禁言时长（分钟）
         groupCoupEvent?: { challengerKey: string; defenderKey: string; game: "dice" | "rps"; challengerDetail: string; defenderDetail: string; won: boolean; swappedRole?: string; winTitle?: string; loseTitle?: string };
+        groupPoll?: import("./group-activities").GroupPollData;
+        groupChain?: import("./group-activities").GroupChainData;
         blacklistEvent?: "block" | "unblock"; // 仿真拉黑系统事件类型（私聊：用户拉黑/解除拉黑角色）
         blacklistCharacterName?: string; // 拉黑事件发生时的角色名（用于事件详情与上下文）
         blacklistUserName?: string;      // 拉黑事件发生时的用户名（用于事件详情与上下文）
@@ -692,6 +696,8 @@ const MEDIA_PREVIEW_MAP: Record<string, string> = {
     app_card: "[应用卡片]",
     tool_notice: "[执行动作]",
     system_instruction: "[系统指令]",
+    group_poll: "[群投票]",
+    group_chain: "[群接龙]",
     media_file: "[文件]",
 };
 
