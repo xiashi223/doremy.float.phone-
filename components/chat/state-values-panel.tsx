@@ -29,13 +29,14 @@ function getColor(name: string): string {
 
 type Props = {
     stateValues: StateValue[];
+    monochrome?: boolean;
 };
 
-export function StateValuesPanel({ stateValues }: Props) {
+export function StateValuesPanel({ stateValues, monochrome = false }: Props) {
     if (!stateValues || stateValues.length === 0) return null;
 
     return (
-        <div className="state-panel">
+        <div className={`state-panel${monochrome ? " is-mono" : ""}`}>
             {stateValues.map((sv) => {
                 const color = getColor(sv.name);
                 const isHigh = sv.value > 80;
@@ -49,7 +50,7 @@ export function StateValuesPanel({ stateValues }: Props) {
                                 className="state-bar-fill"
                                 style={{
                                     width: `${sv.value}%`,
-                                    background: `linear-gradient(90deg, color-mix(in srgb, ${color} 40%, transparent), color-mix(in srgb, ${color} 80%, transparent))`,
+                                    background: monochrome ? "linear-gradient(90deg, #525252, #141414)" : `linear-gradient(90deg, color-mix(in srgb, ${color} 40%, transparent), color-mix(in srgb, ${color} 80%, transparent))`,
                                 }}
                                 {...(isHigh ? { "data-high": "" } : {})}
                             />

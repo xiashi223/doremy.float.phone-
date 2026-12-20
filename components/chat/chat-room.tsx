@@ -7672,9 +7672,9 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                                 数值裸放在状态栏上方。 */}
                             {hasFoldedPanel && expandedMonologueId === msg.id
                                 && (renderMsg.statusPanel || (!renderMsg.innerMonologue && cardStateValues && cardStateValues.length > 0)) && (
-                                <div className="chat-status-bare">
+                                <div className={`chat-status-bare${session.isGroup && !(renderMsg.statusPanel && msg.statusRegionMode === "custom" && statusRegionCfg.renderHtml.trim()) ? " is-group-mono" : ""}`}>
                                     {!renderMsg.innerMonologue && cardStateValues && cardStateValues.length > 0 && (
-                                        <StateValuesPanel stateValues={cardStateValues} />
+                                        <StateValuesPanel stateValues={cardStateValues} monochrome={Boolean(session.isGroup)} />
                                     )}
                                     {renderMsg.statusPanel && (
                                         msg.statusRegionMode === "custom" && statusRegionCfg.renderHtml.trim() ? (
@@ -7687,7 +7687,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                             )}
                             {/* Inner monologue card (sticky note / journal style) */}
                             {hasFoldedPanel && expandedMonologueId === msg.id && renderMsg.innerMonologue && (
-                                <div className={`chat-thought-card${msg.role === "user" ? ` is-user-thought${msg.mediaData?.thoughtSecret ? " is-secret" : ""}` : ""}`}>
+                                <div className={`chat-thought-card${msg.role === "user" ? ` is-user-thought${msg.mediaData?.thoughtSecret ? " is-secret" : ""}` : ""}${session.isGroup ? " is-group-mono" : ""}`}>
                                     {/* Decorative washi tape */}
                                     <div className="chat-thought-tape-left" />
                                     <div className="chat-thought-tape-right" />
@@ -7706,7 +7706,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                                     </div>
                                     {/* State values panel */}
                                     {msg.role !== "user" && cardStateValues && cardStateValues.length > 0 && (
-                                        <StateValuesPanel stateValues={cardStateValues} />
+                                        <StateValuesPanel stateValues={cardStateValues} monochrome={Boolean(session.isGroup)} />
                                     )}
                                     <div className="chat-thought-body">
                                         <BilingualTextBlock text={msg.displayProjected ? renderMsg.innerMonologue : renderDisplayText(renderMsg.innerMonologue, msg.role === "user" ? 1 : 6, false)} mode="markdown" defaultExpanded={session.collapseBilingualTranslation !== false ? false : true} />

@@ -2776,6 +2776,75 @@
   border-color: #111111;
   color: #ffffff;
 }
+
+/* ── 群聊状态栏 / 心声卡片黑白样式（仅群聊生效，自定义 renderHtml 不套此框） ── */
+.chat-status-bare.is-group-mono {
+  background: #ffffff;
+  color: #141414;
+  border: 1px solid #141414;
+  border-top: 3px solid #141414;
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+.chat-status-bare.is-group-mono .chat-markdown,
+.chat-status-bare.is-group-mono .chat-markdown p {
+  color: #141414;
+}
+.chat-thought-card.is-group-mono {
+  background: #ffffff;
+  color: #141414;
+  border: 1px solid #141414;
+  border-top: 3px solid #141414;
+  border-radius: 10px;
+  padding: 12px 14px 10px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+  animation: thoughtCardIn 0.3s ease-out;
+}
+.chat-thought-card.is-group-mono.is-user-thought {
+  background: #f5f5f5;
+  border: 1px solid #141414;
+  border-top: 3px solid #141414;
+}
+.chat-thought-card.is-group-mono.is-user-thought.is-secret {
+  border-style: dashed;
+  border-top-style: solid;
+}
+.chat-thought-card.is-group-mono .chat-thought-tape-left,
+.chat-thought-card.is-group-mono .chat-thought-tape-right {
+  display: none;
+}
+.chat-thought-card.is-group-mono .chat-thought-title {
+  color: #141414;
+  letter-spacing: 0.5px;
+}
+.chat-thought-card.is-group-mono .chat-thought-body {
+  color: #141414;
+  font-style: normal;
+}
+.chat-thought-card.is-group-mono .chat-thought-sig {
+  color: #525252;
+  font-style: normal;
+}
+.chat-thought-card.is-group-mono .chat-thought-subtext-btn {
+  background: #141414;
+  border-color: #141414;
+  color: #ffffff;
+}
+.chat-thought-card.is-group-mono .chat-thought-subtext-btn.is-secret {
+  background: #ffffff;
+  border-color: #141414;
+  color: #141414;
+}
+.state-panel.is-mono {
+  color: #141414;
+}
+.state-panel.is-mono .state-bar-track {
+  background: #e5e5e5;
+}
+.state-panel.is-mono .state-bar-fill {
+  background: linear-gradient(90deg, #525252, #141414);
+}
 .chat-thought-tape-left {
   position: absolute;
   top: -6px;
