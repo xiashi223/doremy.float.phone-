@@ -20,7 +20,10 @@ import {
     saveRestToolPackages,
     expandToolNameMacros,
     getEnabledTools,
+    normalizeWeatherApiHost,
+    normalizeWeatherProvider,
     toolNameMatches,
+    type WeatherProviderId,
 } from "./tool-storage";
 import { buildSearchRequest, formatSearchResults, normalizeSearchProvider, parseSearchResponse, searchProviderMeta, type SearchProviderId } from "./search-providers";
 import { executeCustomAppToolCall } from "./custom-app-tool-runtime";
@@ -5621,6 +5624,323 @@ function renderRestHeaders(
     return rendered;
 }
 
+const OPEN_METEO_WMO_LABELS: Record<number, string> = {
+    0: "晴朗",
+    1: "大体晴朗",
+    2: "多云",
+    3: "阴天",
+    45: "雾",
+    48: "冻雾",
+    51: "小毛雨",
+    53: "毛雨",
+    55: "浓毛雨",
+    56: "冻毛雨",
+    57: "强冻毛雨",
+    61: "小雨",
+    63: "中雨",
+    65: "大雨",
+    66: "小冻雨",
+    67: "强冻雨",
+    71: "小雪",
+    73: "中雪",
+    75: "大雪",
+    77: "雪粒",
+    80: "小阵雨",
+    81: "中阵雨",
+    82: "强阵雨",
+    85: "小阵雪",
+    86: "强阵雪",
+    95: "雷暴",
+    96: "雷暴伴小冰雹",
+    99: "雷暴伴强冰雹",
+};
+
+async function fetchWeatherText(
+    url: string,
+    directFetch: boolean,
+    headers: Record<string, string> = {},
+    signal?: AbortSignal,
+): Promise<{ status: number; text: string }> {
+    if (directFetch) {
+        const controller = new AbortController();
+        const detachExternalAbort = attachAbortSignal(controller, signal);
+        const timeout = setTimeout(() => controller.abort(), 15_000);
+        try {
+            const res = await fetch(url, { method: "GET", headers, signal: controller.signal });
+            throwIfAborted(signal);
+            return { status: res.status, text: await res.text() };
+        } catch (err) {
+            if (isAbortError(err) && signal?.aborted) throw err;
+            // 浏览器跨域或直连失败时自动回退服务端代理，降低配置门槛。
+            return await proxyFetch(url, { method: "GET", headers, signal });
+        } finally {
+            clearTimeout(timeout);
+            detachExternalAbort();
+        }
+    }
+    return await proxyFetch(url, { method: "GET", headers, signal });
+}
+
+async function executeOpenMeteoWeather(
+    toolName: string,
+    city: string,
+    directFetch: boolean,
+    signal?: AbortSignal,
+): Promise<ToolResult> {
+    const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=zh&format=json`;
+    const geoRes = await fetchWeatherText(geoUrl, directFetch, {}, signal);
+    if (geoRes.status < 200 || geoRes.status >= 300) {
+        return { name: toolName, success: false, error: formatHttpToolError(geoRes.status, geoRes.text) };
+    }
+    const geoData = JSON.parse(geoRes.text) as {
+        results?: Array<{ name?: string; admin1?: string; country?: string; latitude?: number; longitude?: number }>;
+    };
+    const place = geoData.results?.[0];
+    if (!place || typeof place.latitude !== "number" || typeof place.longitude !== "number") {
+        return { name: toolName, success: false, error: `Open-Meteo 未找到城市「${city}」，请换个城市名或用拼音重试。` };
+    }
+    const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=3`;
+    const weatherRes = await fetchWeatherText(weatherUrl, directFetch, {}, signal);
+    if (weatherRes.status < 200 || weatherRes.status >= 300) {
+        return { name: toolName, success: false, error: formatHttpToolError(weatherRes.status, weatherRes.text) };
+    }
+    const data = JSON.parse(weatherRes.text) as {
+        current?: {
+            time?: string;
+            temperature_2m?: number;
+            relative_humidity_2m?: number;
+            apparent_temperature?: number;
+            weather_code?: number;
+            wind_speed_10m?: number;
+        };
+        daily?: {
+            time?: string[];
+            weather_code?: number[];
+            temperature_2m_max?: number[];
+            temperature_2m_min?: number[];
+        };
+    };
+    const labelParts = [place.name, place.admin1, place.country].filter((v): v is string => Boolean(v && v.trim()));
+    const uniqueLabel = [...new Set(labelParts)].join(" · ") || city;
+    const cur = data.current;
+    const curDesc = cur?.weather_code !== undefined ? (OPEN_METEO_WMO_LABELS[cur.weather_code] || `天气码 ${cur.weather_code}`) : "未知";
+    const lines: string[] = [
+        `${uniqueLabel}（数据源：Open-Meteo 免 Key）`,
+        `当前：${curDesc}，气温 ${cur?.temperature_2m ?? "?"}°C（体感 ${cur?.apparent_temperature ?? "?"}°C），湿度 ${cur?.relative_humidity_2m ?? "?"}%，风速 ${cur?.wind_speed_10m ?? "?"} km/h`,
+    ];
+    const days = data.daily?.time || [];
+    if (days.length > 0) {
+        lines.push("未来 3 天预报：");
+        for (let i = 0; i < Math.min(3, days.length); i += 1) {
+            const code = data.daily?.weather_code?.[i];
+            const desc = code !== undefined ? (OPEN_METEO_WMO_LABELS[code] || `天气码 ${code}`) : "未知";
+            const tMin = data.daily?.temperature_2m_min?.[i] ?? "?";
+            const tMax = data.daily?.temperature_2m_max?.[i] ?? "?";
+            lines.push(`- ${days[i]}：${desc}，${tMin}°C ~ ${tMax}°C`);
+        }
+    }
+    return { name: toolName, success: true, data: lines.join("\n") };
+}
+
+async function executeAmapWeather(
+    toolName: string,
+    city: string,
+    apiKey: string,
+    directFetch: boolean,
+    signal?: AbortSignal,
+): Promise<ToolResult> {
+    if (!apiKey) {
+        return { name: toolName, success: false, error: "请先在「设置 → 工具箱 → 天气查询」中填写高德 Web 服务 Key。" };
+    }
+    const baseUrl = `https://restapi.amap.com/v3/weather/weatherInfo?key=${encodeURIComponent(apiKey)}&city=${encodeURIComponent(city)}&extensions=base&output=JSON`;
+    const allUrl = `https://restapi.amap.com/v3/weather/weatherInfo?key=${encodeURIComponent(apiKey)}&city=${encodeURIComponent(city)}&extensions=all&output=JSON`;
+    const [liveRes, forecastRes] = await Promise.all([
+        fetchWeatherText(baseUrl, directFetch, {}, signal),
+        fetchWeatherText(allUrl, directFetch, {}, signal).catch(() => null),
+    ]);
+    if (liveRes.status < 200 || liveRes.status >= 300) {
+        return { name: toolName, success: false, error: formatHttpToolError(liveRes.status, liveRes.text) };
+    }
+    const liveData = JSON.parse(liveRes.text) as {
+        status?: string;
+        info?: string;
+        infocode?: string;
+        lives?: Array<{
+            province?: string;
+            city?: string;
+            weather?: string;
+            temperature?: string;
+            winddirection?: string;
+            windpower?: string;
+            humidity?: string;
+            reporttime?: string;
+        }>;
+    };
+    if (liveData.status !== "1") {
+        return { name: toolName, success: false, error: `高德天气查询失败：${liveData.info || liveData.infocode || "请检查 Key 与城市名"}` };
+    }
+    const live = liveData.lives?.[0];
+    if (!live) {
+        return { name: toolName, success: false, error: `高德天气未找到「${city}」的实况数据，请尝试具体城市名或 adcode。` };
+    }
+    const placeLabel = [live.province, live.city].filter(Boolean).filter((v, i, arr) => arr.indexOf(v) === i).join(" · ") || city;
+    const lines: string[] = [
+        `${placeLabel}（数据源：高德天气）`,
+        `当前：${live.weather || "未知"}，气温 ${live.temperature ?? "?"}°C，湿度 ${live.humidity ?? "?"}%，${live.winddirection || ""}风 ${live.windpower ?? ""}级${live.reporttime ? `（更新：${live.reporttime}）` : ""}`,
+    ];
+    if (forecastRes && forecastRes.status >= 200 && forecastRes.status < 300) {
+        try {
+            const fcData = JSON.parse(forecastRes.text) as {
+                status?: string;
+                forecasts?: Array<{
+                    casts?: Array<{
+                        date?: string;
+                        dayweather?: string;
+                        nightweather?: string;
+                        daytemp?: string;
+                        nighttemp?: string;
+                        daywind?: string;
+                        daypower?: string;
+                    }>;
+                }>;
+            };
+            const casts = fcData.status === "1" ? (fcData.forecasts?.[0]?.casts || []) : [];
+            if (casts.length > 0) {
+                lines.push("未来预报：");
+                for (const cast of casts.slice(0, 4)) {
+                    const weatherDesc = cast.dayweather === cast.nightweather
+                        ? (cast.dayweather || "未知")
+                        : `${cast.dayweather || "?"}转${cast.nightweather || "?"}`;
+                    lines.push(`- ${cast.date || ""}：${weatherDesc}，${cast.nighttemp ?? "?"}°C ~ ${cast.daytemp ?? "?"}°C，${cast.daywind || ""}风 ${cast.daypower ?? ""}级`);
+                }
+            }
+        } catch {
+            // 预报解析失败不影响实况返回。
+        }
+    }
+    return { name: toolName, success: true, data: lines.join("\n") };
+}
+
+async function executeQWeather(
+    toolName: string,
+    city: string,
+    apiKey: string,
+    rawHost: string,
+    directFetch: boolean,
+    signal?: AbortSignal,
+): Promise<ToolResult> {
+    if (!apiKey) {
+        return { name: toolName, success: false, error: "请先在「设置 → 工具箱 → 天气查询」中填写和风天气 API Key。" };
+    }
+    const host = normalizeWeatherApiHost(rawHost) || "devapi.qweather.com";
+    const isLegacyHost = host === "devapi.qweather.com" || host === "api.qweather.com";
+    const geoHost = isLegacyHost ? "geoapi.qweather.com" : host;
+    const headers: Record<string, string> = { "X-QW-Api-Key": apiKey };
+    const geoUrl = `https://${geoHost}/geo/v2/city/lookup?location=${encodeURIComponent(city)}&number=1&lang=zh`;
+    const geoRes = await fetchWeatherText(geoUrl, directFetch, headers, signal);
+    if (geoRes.status < 200 || geoRes.status >= 300) {
+        return { name: toolName, success: false, error: formatHttpToolError(geoRes.status, geoRes.text) };
+    }
+    const geoData = JSON.parse(geoRes.text) as {
+        code?: string;
+        location?: Array<{ id?: string; name?: string; adm1?: string; adm2?: string; country?: string }>;
+    };
+    if (geoData.code !== "200" || !geoData.location?.[0]?.id) {
+        return { name: toolName, success: false, error: `和风天气城市查询失败（code=${geoData.code || "未知"}）：请确认 API Host、Key 与城市名「${city}」。` };
+    }
+    const place = geoData.location[0];
+    const locationId = place.id!;
+    const nowUrl = `https://${host}/v7/weather/now?location=${encodeURIComponent(locationId)}&lang=zh`;
+    const d3Url = `https://${host}/v7/weather/3d?location=${encodeURIComponent(locationId)}&lang=zh`;
+    const [nowRes, d3Res] = await Promise.all([
+        fetchWeatherText(nowUrl, directFetch, headers, signal),
+        fetchWeatherText(d3Url, directFetch, headers, signal).catch(() => null),
+    ]);
+    if (nowRes.status < 200 || nowRes.status >= 300) {
+        return { name: toolName, success: false, error: formatHttpToolError(nowRes.status, nowRes.text) };
+    }
+    const nowData = JSON.parse(nowRes.text) as {
+        code?: string;
+        now?: {
+            obsTime?: string;
+            temp?: string;
+            feelsLike?: string;
+            text?: string;
+            windDir?: string;
+            windScale?: string;
+            humidity?: string;
+        };
+    };
+    if (nowData.code !== "200" || !nowData.now) {
+        return { name: toolName, success: false, error: `和风天气实况查询失败（code=${nowData.code || "未知"}）。` };
+    }
+    const placeLabel = [place.name, place.adm2, place.adm1, place.country]
+        .filter((v): v is string => Boolean(v && v.trim()))
+        .filter((v, i, arr) => arr.indexOf(v) === i)
+        .join(" · ") || city;
+    const cur = nowData.now;
+    const lines: string[] = [
+        `${placeLabel}（数据源：和风天气 QWeather）`,
+        `当前：${cur.text || "未知"}，气温 ${cur.temp ?? "?"}°C（体感 ${cur.feelsLike ?? "?"}°C），湿度 ${cur.humidity ?? "?"}%，${cur.windDir || ""} ${cur.windScale ?? ""}级`,
+    ];
+    if (d3Res && d3Res.status >= 200 && d3Res.status < 300) {
+        try {
+            const d3Data = JSON.parse(d3Res.text) as {
+                code?: string;
+                daily?: Array<{
+                    fxDate?: string;
+                    tempMin?: string;
+                    tempMax?: string;
+                    textDay?: string;
+                    textNight?: string;
+                    windDirDay?: string;
+                    windScaleDay?: string;
+                }>;
+            };
+            if (d3Data.code === "200" && Array.isArray(d3Data.daily) && d3Data.daily.length > 0) {
+                lines.push("未来 3 天预报：");
+                for (const d of d3Data.daily.slice(0, 3)) {
+                    const desc = d.textDay === d.textNight ? (d.textDay || "未知") : `${d.textDay || "?"}转${d.textNight || "?"}`;
+                    lines.push(`- ${d.fxDate || ""}：${desc}，${d.tempMin ?? "?"}°C ~ ${d.tempMax ?? "?"}°C，${d.windDirDay || ""} ${d.windScaleDay ?? ""}级`);
+                }
+            }
+        } catch {
+            // 预报解析失败不影响实况返回。
+        }
+    }
+    return { name: toolName, success: true, data: lines.join("\n") };
+}
+
+export async function testBuiltinWeatherConnection(options: {
+    provider: WeatherProviderId;
+    apiKey?: string;
+    apiHost?: string;
+    directFetch?: boolean;
+    city?: string;
+}): Promise<{ message: string }> {
+    const city = (options.city || "上海").trim() || "上海";
+    const key = (options.apiKey || "").trim();
+    const host = (options.apiHost || "").trim();
+    const directFetch = options.directFetch ?? true;
+    let result: ToolResult;
+    if (options.provider === "open_meteo") {
+        result = await executeOpenMeteoWeather("天气查询", city, directFetch);
+    } else if (options.provider === "amap") {
+        result = await executeAmapWeather("天气查询", city, key, directFetch);
+    } else if (options.provider === "qweather") {
+        result = await executeQWeather("天气查询", city, key, host, directFetch);
+    } else {
+        if (!key) throw new Error("请先填写 WeatherAPI Key。");
+        const url = `https://api.weatherapi.com/v1/current.json?key=${encodeURIComponent(key)}&q=${encodeURIComponent(city)}`;
+        const res = await fetchWeatherText(url, directFetch);
+        if (res.status < 200 || res.status >= 300) throw new Error(formatHttpToolError(res.status, res.text));
+        const data = JSON.parse(res.text) as { location?: { name?: string }; current?: { temp_c?: number; condition?: { text?: string } } };
+        result = { name: "天气查询", success: true, data: `${data.location?.name || city}：${data.current?.condition?.text || "未知"}，${data.current?.temp_c ?? "?"}°C` };
+    }
+    if (!result.success) throw new Error(result.error || "天气接口测试失败");
+    return { message: `连接成功：${(result.data || "").split("\n")[0]}${result.data?.includes("\n") ? ` · ${result.data.split("\n")[1]}` : ""}` };
+}
+
 async function executeRestTool(tool: RestToolConfig, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     try {
         throwIfAborted(signal);
@@ -5630,6 +5950,27 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
             else if (v === "false") { typedFixed[k] = false; }
             else if (v !== "" && !isNaN(Number(v))) { typedFixed[k] = Number(v); }
             else { typedFixed[k] = v; }
+        }
+        const isBuiltinWeather = tool.id === "builtin_weather";
+        if (isBuiltinWeather) {
+            const city = String(args.q ?? args.city ?? "").trim();
+            if (!city) return { name: tool.name, success: false, error: "请提供要查询的城市名（q）。" };
+            const weatherProvider = normalizeWeatherProvider(tool.fixedParams?.provider, String(tool.fixedParams?.key || ""));
+            const weatherKey = String(tool.fixedParams?.key || "").trim();
+            const weatherHost = String(tool.fixedParams?.api_host || "").trim();
+            const directFetch = tool.directFetch ?? true;
+            if (weatherProvider === "open_meteo") {
+                return await executeOpenMeteoWeather(tool.name, city, directFetch, signal);
+            }
+            if (weatherProvider === "amap") {
+                return await executeAmapWeather(tool.name, city, weatherKey, directFetch, signal);
+            }
+            if (weatherProvider === "qweather") {
+                return await executeQWeather(tool.name, city, weatherKey, weatherHost, directFetch, signal);
+            }
+            // WeatherAPI 走下方通用 REST 流程，但剔除内部切换字段避免污染 query。
+            delete typedFixed.provider;
+            delete typedFixed.api_host;
         }
         const isBuiltinSearch = tool.id === "builtin_search";
         const searchProvider: SearchProviderId = isBuiltinSearch
