@@ -649,19 +649,88 @@ const BUILTIN_WEB_READER: RestToolConfig = {
     updatedAt: 0,
 };
 
+export type WeatherProviderId = "open_meteo" | "amap" | "qweather" | "weatherapi";
+
+export type WeatherProviderMeta = {
+    id: WeatherProviderId;
+    label: string;
+    endpoint: string;
+    keyOptional?: boolean;
+    needsApiHost?: boolean;
+    keyLabel: string;
+    hint: string;
+};
+
+export const WEATHER_PROVIDERS: WeatherProviderMeta[] = [
+    {
+        id: "open_meteo",
+        label: "Open-Meteo（免 Key，默认推荐）",
+        endpoint: "https://api.open-meteo.com/v1/forecast",
+        keyOptional: true,
+        keyLabel: "",
+        hint: "无需注册或 API Key，支持全球城市实时天气与近 3 天预报。",
+    },
+    {
+        id: "amap",
+        label: "高德天气（国内稳定，需 Web 服务 Key）",
+        endpoint: "https://restapi.amap.com/v3/weather/weatherInfo",
+        keyLabel: "高德 Web 服务 Key",
+        hint: "去高德开放平台创建「Web 服务」类型应用获取 Key；支持中文城市名与 adcode。",
+    },
+    {
+        id: "qweather",
+        label: "和风天气 QWeather（预报最全，需 Key + Host）",
+        endpoint: "https://devapi.qweather.com/v7/weather/now",
+        needsApiHost: true,
+        keyLabel: "和风天气 API Key",
+        hint: "去和风天气控制台获取 API Key 与专属 API Host（如 xxx.qweatherapi.com）；支持实况与 3 天预报。",
+    },
+    {
+        id: "weatherapi",
+        label: "WeatherAPI（国际源，需 Key）",
+        endpoint: "https://api.weatherapi.com/v1/current.json",
+        keyLabel: "WeatherAPI Key",
+        hint: "去 WeatherAPI 注册获取 Key。",
+    },
+];
+
+export function normalizeWeatherProvider(value: unknown, existingKey = ""): WeatherProviderId {
+    if (WEATHER_PROVIDERS.some(item => item.id === value)) return value as WeatherProviderId;
+    // 兼容旧配置：未记录 provider 但已填 Key 的老用户保留 WeatherAPI，其余默认 Open-Meteo。
+    return existingKey.trim() ? "weatherapi" : "open_meteo";
+}
+
+export function weatherProviderMeta(provider: WeatherProviderId): WeatherProviderMeta {
+    return WEATHER_PROVIDERS.find(item => item.id === provider) ?? WEATHER_PROVIDERS[0];
+}
+
+export function normalizeWeatherApiHost(raw?: string): string {
+    const trimmed = String(raw ?? "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    return trimmed;
+}
+
+export function weatherEndpoint(provider: WeatherProviderId, apiHost = ""): string {
+    if (provider === "qweather") {
+        const host = normalizeWeatherApiHost(apiHost);
+        return `https://${host || "devapi.qweather.com"}/v7/weather/now`;
+    }
+    return weatherProviderMeta(provider).endpoint;
+}
+
 const BUILTIN_WEATHER: RestToolConfig = {
     id: "builtin_weather",
     name: "天气查询",
-    description: "查询指定城市的实时天气信息",
-    endpoint: "https://api.weatherapi.com/v1/current.json",
+    description: "查询指定城市的实时天气与近 3 天预报（默认 Open-Meteo 免 Key，支持切换高德天气 / 和风天气 / WeatherAPI）",
+    endpoint: "https://api.open-meteo.com/v1/forecast",
     method: "GET",
     parameterSchema: JSON.stringify({
         type: "object",
         properties: {
-            q: { type: "string", description: "城市名，如「上海」「Beijing」" },
+            q: { type: "string", description: "城市名，如「上海」「Beijing」；高德也支持 adcode" },
         },
+        required: ["q"],
     }),
-    fixedParams: { key: "" },  // 用户需在设置中填入 WeatherAPI Key
+    fixedParams: { provider: "open_meteo", key: "", api_host: "" },
     directFetch: true,
     enabled: false,
     builtIn: true,
@@ -707,6 +776,19 @@ function mergeBuiltinRestTool(existing: RestToolConfig | undefined, builtin: Res
         createdAt: existing.createdAt ?? builtin.createdAt,
         updatedAt: existing.updatedAt ?? builtin.updatedAt,
     };
+    if (builtin.id === "builtin_weather") {
+        const fixedParams = { ...(builtin.fixedParams || {}), ...(existing.fixedParams || {}) };
+        const provider = normalizeWeatherProvider(existing.fixedParams?.provider, String(existing.fixedParams?.key || ""));
+        const apiHost = String(fixedParams.api_host || "").trim();
+        return {
+            ...merged,
+            description: builtin.description,
+            endpoint: weatherEndpoint(provider, apiHost),
+            method: "GET",
+            fixedParams: { ...fixedParams, provider },
+        };
+    }
+
     if (builtin.id !== "builtin_search") return merged;
 
     const fixedParams = { ...(builtin.fixedParams || {}), ...(existing.fixedParams || {}) };
