@@ -22,6 +22,12 @@ export type BistroIngredientSnapshot = {
   hasRing: boolean;
   moonCount: number;
   edgeMotif: string;
+  hasAurora?: boolean;
+  hasComet?: boolean;
+  craterCount?: number;
+  bandCount?: number;
+  iridescent?: boolean;
+  moonHasRing?: boolean;
 };
 
 export type BistroCreation = {

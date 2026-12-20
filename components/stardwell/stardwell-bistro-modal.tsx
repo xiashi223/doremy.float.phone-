@@ -34,7 +34,7 @@ import {
   craftBistroCreation,
   formatBistroShareText,
 } from "@/lib/stardwell-bistro";
-import { generateBistroAiSprite } from "@/lib/stardwell-bistro-sprite";
+import { generateBistroAiSprite, renderBistroPixelSprite } from "@/lib/stardwell-bistro-sprite";
 import {
   STARDWELL_BISTRO_UPDATED_EVENT,
   addBistroCreation,
@@ -203,6 +203,63 @@ export function StardwellBistroModal({
       pairingHint: pairingInfo ? `${pairingInfo.reason}，配「${pairingInfo.partner.name}」` : undefined,
     });
   }, [detailItem, characters, selectedChar, pairingInfo]);
+
+  const previewIngredients = useMemo(() => {
+    if (!open) return [];
+    return selectedCharIds
+      .map(id => characters.find(c => c.id === id))
+      .filter((c): c is Character => Boolean(c))
+      .slice(0, 3)
+      .map(char => {
+        const profile = getOrCreatePlanetProfile(stardwellState, char.id);
+        const genome = describePlanetGenome(profile.seed, { paletteSeed: profile.paletteSeed });
+        return buildIngredientSnapshot({
+          characterId: char.id,
+          characterName: char.name,
+          planetName: profile.alias || `${char.name} · 星`,
+          genome,
+          mode,
+        });
+      });
+  }, [open, selectedCharIds, characters, stardwellState, mode]);
+
+  const previewPalette = useMemo(() => {
+    const pA = previewIngredients[0]?.paletteHexes ?? ["#2b3a54", "#5f88b8", "#a2c4df", "#f2e6d6", "#e4a88e"];
+    const pB = previewIngredients[1]?.paletteHexes;
+    const pC = previewIngredients[2]?.paletteHexes;
+    if (pC) return [pA[0], pB?.[1] ?? pA[1], pC[2] ?? pA[2], pA[3], pC[4] ?? pB?.[4] ?? pA[4]];
+    if (pB) return [pA[0], pA[1], pB[2] ?? pA[2], pA[3], pB[4] ?? pA[4]];
+    return pA;
+  }, [previewIngredients]);
+
+  const previewSpriteUrl = useMemo(() => {
+    if (!open || previewIngredients.length === 0) return "";
+    return renderBistroPixelSprite({
+      mode,
+      palette: previewPalette,
+      weather: weather.condition,
+      hasRing: previewIngredients.some(i => i.hasRing),
+      moonCount: Math.max(...previewIngredients.map(i => i.moonCount), 0),
+      edgeMotif: previewIngredients.find(i => i.edgeMotif && i.edgeMotif !== "none")?.edgeMotif ?? "none",
+      isHiddenReaction: previewIngredients.length >= 2 && new Set(previewIngredients.map(i => i.archetype)).size >= 2 && (techId === "starlight" || techId === "pipe"),
+      seed: previewIngredients[0].seed,
+      ingredients: previewIngredients,
+    });
+  }, [open, previewIngredients, previewPalette, mode, weather.condition, techId]);
+
+  const previewSymbols = useMemo(() => {
+    if (previewIngredients.length === 0) return [];
+    const tags: string[] = [];
+    const archNames = Array.from(new Set(previewIngredients.map(i => i.archetypeLabel)));
+    tags.push(...archNames);
+    if (previewIngredients.some(i => i.hasRing)) tags.push("星环");
+    const maxM = Math.max(...previewIngredients.map(i => i.moonCount), 0);
+    if (maxM > 0) tags.push(`卫星×${maxM}`);
+    if (previewIngredients.some(i => i.hasAurora)) tags.push("极光");
+    if (previewIngredients.some(i => i.iridescent)) tags.push("虹彩");
+    if (previewIngredients.some(i => i.hasComet)) tags.push("彗星");
+    return tags.slice(0, 6);
+  }, [previewIngredients]);
 
   if (!open) return null;
 
@@ -379,6 +436,40 @@ export function StardwellBistroModal({
 
           {view === "craft" && (
             <>
+              <div className={`sdb-bar-scene is-${weather.condition || "clear"}`}>
+                <div className="sdb-bar-window" />
+                <div className="sdb-bar-lamps" aria-hidden="true">
+                  <span className="sdb-bar-lamp" />
+                  <span className="sdb-bar-lamp" />
+                  <span className="sdb-bar-lamp" />
+                  <span className="sdb-bar-lamp" />
+                </div>
+                <div className="sdb-bar-shelves" aria-hidden="true">
+                  <span className="sdb-bar-bottle"><i /><i /><i /></span>
+                  <span className="sdb-bar-bottle"><i /><i /><i /></span>
+                </div>
+                <div className="sdb-bar-sprite-wrap">
+                  {previewSpriteUrl ? (
+                    <img src={previewSpriteUrl} alt="预览" className="sd-pixel" style={{ width: 96, height: 96, objectFit: "contain" }} />
+                  ) : (
+                    <div style={{ width: 96, height: 96 }} />
+                  )}
+                  <div className="sdb-bar-coaster" />
+                </div>
+                <div className="sdb-bar-caption">
+                  <div className="sdb-detail-sub" style={{ color: "rgba(244, 248, 255, 0.92)" }}>
+                    星环夜吧台 · {almanac.solarTerm.name} · {weather.label}
+                  </div>
+                  {previewSymbols.length > 0 && (
+                    <div className="sdb-bar-symbols">
+                      {previewSymbols.map(tag => (
+                        <span key={tag} className="sdb-bar-sym">{tag}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
               <div className="sdb-mode-switch">
                 <button type="button" className={`sdb-mode-btn${mode === "drink" ? " active" : ""}`} onClick={() => setMode("drink")}>
                   <Wine size={14} />
@@ -530,21 +621,47 @@ export function StardwellBistroModal({
                 </div>
               </div>
 
-              <div className="sdb-detail-stage">
-                <img src={detailItem.spriteDataUrl} alt={detailItem.name} className="sd-pixel" style={{ width: 108, height: 108, objectFit: "contain" }} />
-                <div className="sdb-detail-title">{detailItem.name}</div>
-                <div className="sdb-detail-sub">
-                  {detailItem.rarityLabel} · {detailItem.solarTerm} · {detailItem.weatherLabel} · {detailItem.techniqueLabel}
+              <div className={`sdb-bar-scene is-${detailItem.weatherCondition || "clear"}`}>
+                <div className="sdb-bar-window" />
+                <div className="sdb-bar-lamps" aria-hidden="true">
+                  <span className="sdb-bar-lamp" />
+                  <span className="sdb-bar-lamp" />
+                  <span className="sdb-bar-lamp" />
+                  <span className="sdb-bar-lamp" />
                 </div>
-                <div className="sd-swatches" style={{ marginTop: 2 }}>
-                  {detailItem.palette.map((hex, i) => (
-                    <span key={`${hex}-${i}`} className="sd-swatch" style={{ background: hex }} />
-                  ))}
+                <div className="sdb-bar-shelves" aria-hidden="true">
+                  <span className="sdb-bar-bottle"><i /><i /><i /></span>
+                  <span className="sdb-bar-bottle"><i /><i /><i /></span>
                 </div>
-                <button type="button" className="sdb-ai-btn" disabled={spriteLoading} onClick={() => void handleGenerateAiSprite()}>
-                  <Sparkles size={12} />
-                  <span>{spriteLoading ? "精绘中…" : detailItem.spriteIsAi ? "重绘像素图" : "生图精绘像素画"}</span>
-                </button>
+                <div className="sdb-bar-sprite-wrap">
+                  <img src={detailItem.spriteDataUrl} alt={detailItem.name} className="sd-pixel" style={{ width: 112, height: 112, objectFit: "contain" }} />
+                  <div className="sdb-bar-coaster" />
+                </div>
+                <div className="sdb-bar-caption">
+                  <div className="sdb-detail-title">{detailItem.name}</div>
+                  <div className="sdb-detail-sub">
+                    {detailItem.rarityLabel} · {detailItem.solarTerm} · {detailItem.weatherLabel} · {detailItem.techniqueLabel}
+                  </div>
+                  <div className="sdb-bar-symbols">
+                    {Array.from(new Set(detailItem.ingredients.map(i => i.archetypeLabel))).map(label => (
+                      <span key={label} className="sdb-bar-sym">{label}</span>
+                    ))}
+                    {detailItem.ingredients.some(i => i.hasRing) && <span className="sdb-bar-sym">星环</span>}
+                    {detailItem.ingredients.some(i => i.moonCount > 0) && <span className="sdb-bar-sym">卫星×{Math.max(...detailItem.ingredients.map(i => i.moonCount))}</span>}
+                    {detailItem.ingredients.some(i => i.hasAurora) && <span className="sdb-bar-sym">极光</span>}
+                    {detailItem.ingredients.some(i => i.iridescent) && <span className="sdb-bar-sym">虹彩</span>}
+                    {detailItem.ingredients.some(i => i.hasComet) && <span className="sdb-bar-sym">彗星</span>}
+                  </div>
+                  <div className="sd-swatches" style={{ marginTop: 4 }}>
+                    {detailItem.palette.map((hex, i) => (
+                      <span key={`${hex}-${i}`} className="sd-swatch" style={{ background: hex }} />
+                    ))}
+                  </div>
+                  <button type="button" className="sdb-ai-btn" style={{ marginTop: 4 }} disabled={spriteLoading} onClick={() => void handleGenerateAiSprite()}>
+                    <Sparkles size={12} />
+                    <span>{spriteLoading ? "精绘中…" : detailItem.spriteIsAi ? "重绘像素图" : "生图精绘像素画"}</span>
+                  </button>
+                </div>
               </div>
 
               <div className="sdb-block">
