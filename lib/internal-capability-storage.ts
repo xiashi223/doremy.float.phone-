@@ -97,6 +97,7 @@ export const RESERVED_INTERNAL_TOOL_NAMES: string[] = [
     "查看全部手机数据",
     "现实桥联动",
     "查看联动规则",
+    "查看联动能力",
     "创建联动规则",
     "修改联动规则",
     "设置联动规则启用",
@@ -1862,7 +1863,7 @@ const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
     {
         id: REALITY_BRIDGE_RULE_CAPABILITY_ID,
         name: "现实桥联动",
-        description: "你可以自己给{{user}}创建现实桥联动：充电/电量/网络/回到手机/应用用太久/深夜/久未聊天等事件发生时，主动提醒、在聊天里回应，或按约定锁住用太久的应用。用户不需要手写参数，用自然语言告诉你想要什么，你负责查看、创建和调整规则。",
+        description: "你可以像用户手动配置一样完整管理现实桥联动（信号触发/定时触发/关键词过滤/冷却/延迟/加工模式/离线回复，以及聊天、记忆、时间线、日历、卡片、通知、快捷动作、设备动作、工具/MCP、回传 iPhone、广播等全部动作）。涉及设备动作/外部工具/快捷动作/回传的规则默认先存为停用草稿，由用户在「现实桥 → 联动」拍板启用。",
         enabled: true,
         mode: "auto",
         createdAt: 0,
@@ -2871,35 +2872,166 @@ const PERCEPTION_READ_USAGE_GUIDE = [
     "这是只读动作，不会改变 TA 手机上的任何东西。如果某项读不到，说明缺少对应权限或壳版本过低，不要编造。",
 ].join("\n");
 
-/* ---------- 现实桥联动规则：让角色自己创建，而不是让用户手写参数 ---------- */
+/* ---------- 现实桥联动规则：开放完整规则配置能力，由用户最终拍板启用 ---------- */
 
-const BRIDGE_RULE_ACTION_VALUES = ["chat", "notify", "lockApp"] as const;
+const BRIDGE_RULE_ACTION_VALUES = [
+    "chat",
+    "notify",
+    "lockApp",
+    "memory",
+    "timeline",
+    "calendar",
+    "card",
+    "shortcut",
+    "outbox",
+    "broadcast",
+    "deviceAction",
+    "tool",
+] as const;
 const BRIDGE_RULE_ACTION_DESCRIPTION =
-    "chat=让角色在聊天里回应（会调用模型）；notify=只发系统通知；lockApp=锁住触发应用（只支持「应用用太久」「长时间使用」）";
+    "快捷单动作：chat/notify/lockApp/memory/timeline/calendar/card/shortcut/outbox/broadcast/deviceAction/tool。若要配置多动作或完整参数（如 tool.name/args、deviceAction.action/args、shortcut.actionId），请直接传 actions 对象。";
 const BRIDGE_RULE_SIGNAL_DESCRIPTION =
-    "触发信号。应用类信号可配 appName 限定应用；lockApp 只能用应用类信号。";
+    "触发信号（仅非定时规则使用）。支持内置信号名、\"*\"（任意信号），或自定义快捷指令信号名；若传了 schedule，则忽略 signal。";
+const BRIDGE_RULE_SCHEDULE_SCHEMA = {
+    type: "object",
+    description: "定时触发配置（传了 schedule 则不按 signal 匹配）。修改时传 null 可切回信号触发。",
+    properties: {
+        kind: { type: "string", enum: ["daily", "weekly", "interval"], description: "daily=每天，weekly=每周，interval=每隔 N 分钟" },
+        time: { type: "string", description: "daily/weekly 用：24 小时制 HH:MM，如 08:00、23:30" },
+        weekday: { type: "number", description: "weekly 用：0=周日，1=周一 … 6=周六" },
+        minutes: { type: "number", description: "interval 用：间隔分钟数（1-10080）" },
+    },
+    required: ["kind"],
+};
+const BRIDGE_RULE_PROCESS_SCHEMA = {
+    type: "object",
+    description: "信号加工方式：raw=原样使用，template=套句式（支持 {signal}/{payload}/{type}），ai=AI 先加工（prompt）",
+    properties: {
+        mode: { type: "string", enum: ["raw", "template", "ai"] },
+        template: { type: "string", description: "template 模式的句式模板" },
+        prompt: { type: "string", description: "ai 模式的加工提示词" },
+    },
+    required: ["mode"],
+};
+const BRIDGE_RULE_ACTIONS_SCHEMA = {
+    type: "object",
+    description: "完整动作集合（可多选，按顺序执行）。推荐先调用「查看联动能力」获取可用的 deviceAction、工具/MCP 名称与参数、快捷动作 ID 及角色 ID。",
+    properties: {
+        chat: {
+            type: "object",
+            description: "写进角色聊天室（修改时传 null 移除）",
+            properties: {
+                characterId: { type: "string", description: "角色 ID；省略默认当前角色" },
+                role: { type: "string", enum: ["user", "assistant", "system"], description: "聊天室显示身份，默认 system" },
+                historyRole: { type: "string", enum: ["user", "assistant", "system"], description: "角色记忆里的身份，省略则跟随 role" },
+                requestReply: { type: "boolean", description: "是否让角色回话" },
+            },
+        },
+        memory: {
+            type: "object",
+            description: "写入角色记忆（修改时传 null 移除）",
+            properties: {
+                characterId: { type: "string", description: "角色 ID；省略默认当前角色" },
+                type: { type: "string", enum: ["long_term", "core"], description: "long_term=普通记忆，core=核心记忆" },
+            },
+        },
+        timeline: {
+            type: "object",
+            description: "写入角色时间线/短期记忆（修改时传 null 移除）",
+            properties: {
+                characterId: { type: "string", description: "角色 ID；省略默认当前角色" },
+            },
+        },
+        notify: { type: "boolean", description: "发送系统通知" },
+        calendar: {
+            type: "object",
+            description: "写入用户今天的小手机日历（修改时传 null 移除）",
+            properties: {
+                direction: { type: "string", enum: ["past", "future"], description: "past=刚过去，future=接下来" },
+                durationMinutes: { type: "number", description: "持续分钟数（5-720）" },
+                startTime: { type: "string", description: "旧版固定开始时间 HH:MM" },
+                endTime: { type: "string", description: "旧版固定结束时间 HH:MM" },
+            },
+        },
+        card: {
+            type: "object",
+            description: "以卡片形式发进聊天室（修改时传 null 移除）",
+            properties: {
+                characterId: { type: "string", description: "角色 ID；省略默认当前角色" },
+            },
+        },
+        shortcut: {
+            type: "object",
+            description: "执行已配置的 iPhone 推送类快捷动作（修改时传 null 移除）",
+            properties: {
+                actionId: { type: "string", description: "快捷动作 ID（可从「查看联动能力」获取）" },
+                name: { type: "string", description: "快捷动作名称（未传 actionId 时按名匹配）" },
+            },
+        },
+        outbox: {
+            type: "object",
+            description: "回传 iPhone 发件箱（修改时传 null 移除）",
+            properties: {
+                type: { type: "string", description: "回传类型名" },
+            },
+            required: ["type"],
+        },
+        broadcast: { type: "boolean", description: "广播 bridge.data 事件给已订阅的自定义 APP" },
+        deviceAction: {
+            type: "object",
+            description: "直接操作本机设备（需用户在「设置 → 操作设备」开启对应开关；修改时传 null 移除）",
+            properties: {
+                action: { type: "string", enum: ["torch", "volume", "brightness", "dnd", "openApp", "alarm", "timer", "media", "openUrl"], description: "动作名" },
+                args: { type: "object", description: "动作参数（字符串值支持 {payload}/{type}），如 openApp 用 {\"app\":\"微信\"}、torch 用 {\"on\":true}" },
+            },
+            required: ["action"],
+        },
+        tool: {
+            type: "object",
+            description: "调用任意已启用的工具/MCP/REST/组合/自定义 APP 工具（如 Home Assistant 场景、空调控制、锁应用；修改时传 null 移除）",
+            properties: {
+                name: { type: "string", description: "叶子工具准确名称（从「查看联动能力」获取）" },
+                args: { type: "object", description: "传给工具的参数对象（字符串值支持 {payload}/{type}）" },
+                characterId: { type: "string", description: "需要角色上下文的工具使用的角色 ID；省略默认当前角色" },
+            },
+            required: ["name"],
+        },
+    },
+};
 const BRIDGE_RULE_CREATE_SCHEMA = JSON.stringify({
     type: "object",
     properties: {
         name: { type: "string", description: "规则名，可省略；省略时自动生成" },
-        signal: { type: "string", enum: [...REALITY_BRIDGE_SIGNALS], description: BRIDGE_RULE_SIGNAL_DESCRIPTION },
-        appName: { type: "string", description: "只对「应用用太久」「长时间使用」有效：只对这个应用触发（如抖音）；省略=任何应用" },
+        signal: { type: "string", description: BRIDGE_RULE_SIGNAL_DESCRIPTION },
+        matchType: { type: "string", description: "signal 的别名（与现实桥数据结构一致）" },
+        payloadFilter: { type: "string", description: "正文关键词过滤（空=不限；多个词用 | 或 , 分隔，如 抖音|快手 或 到家）" },
+        appName: { type: "string", description: "payloadFilter 的兼容别名（也用于 lockApp 默认应用名）" },
+        schedule: BRIDGE_RULE_SCHEDULE_SCHEMA,
+        process: BRIDGE_RULE_PROCESS_SCHEMA,
+        offlineReplies: { type: "array", items: { type: "string" }, description: "可选：断网离线备用回复文案（最多 80 条）" },
         action: { type: "string", enum: [...BRIDGE_RULE_ACTION_VALUES], description: BRIDGE_RULE_ACTION_DESCRIPTION },
-        cooldownMinutes: { type: "number", description: "冷却分钟，默认 60；0 表示每次都触发" },
+        actions: BRIDGE_RULE_ACTIONS_SCHEMA,
+        cooldownMinutes: { type: "number", description: "冷却分钟，默认 60（lockApp 默认 120）；0 表示每次都触发" },
         delayMinutes: { type: "number", description: "收到信号后延迟多少分钟执行，默认 0" },
-        durationMinutes: { type: "number", description: "lockApp 的锁定时长（分钟），默认 30，最多 360" },
-        enabled: { type: "boolean", description: "是否启用，默认 true" },
+        durationMinutes: { type: "number", description: "lockApp 快捷动作的锁定时长（分钟），默认 30，最多 360" },
+        enabled: { type: "boolean", description: "是否立即启用。涉及 deviceAction/tool/shortcut/outbox/calendar 时省略默认 false（作为草稿等用户拍板开启）；普通 chat/notify/lockApp 省略默认 true。" },
     },
-    required: ["signal", "action"],
 });
 const BRIDGE_RULE_UPDATE_SCHEMA = JSON.stringify({
     type: "object",
     properties: {
         id: { type: "string", description: "要修改的规则 id；先调用「查看联动规则」" },
         name: { type: "string" },
-        signal: { type: "string", enum: [...REALITY_BRIDGE_SIGNALS] },
-        appName: { type: "string", description: "改为空字符串表示不限定应用" },
+        signal: { type: "string", description: BRIDGE_RULE_SIGNAL_DESCRIPTION },
+        matchType: { type: "string", description: "signal 的别名" },
+        payloadFilter: { type: "string", description: "改为空字符串表示不限制关键词" },
+        appName: { type: "string", description: "payloadFilter 的兼容别名；改为空字符串表示不限定" },
+        schedule: { ...BRIDGE_RULE_SCHEDULE_SCHEMA, description: "定时触发配置；传 null 清除定时并切回信号触发" },
+        process: BRIDGE_RULE_PROCESS_SCHEMA,
+        offlineReplies: { type: "array", items: { type: "string" } },
         action: { type: "string", enum: [...BRIDGE_RULE_ACTION_VALUES] },
+        actions: BRIDGE_RULE_ACTIONS_SCHEMA,
+        replaceActions: { type: "boolean", description: "true=用 actions 整体替换旧动作；false/省略=按字段合并（传 null 可移除单个动作）" },
         cooldownMinutes: { type: "number" },
         delayMinutes: { type: "number" },
         durationMinutes: { type: "number" },
@@ -2924,17 +3056,28 @@ const BRIDGE_RULE_ENABLE_SCHEMA = JSON.stringify({
 const REALITY_BRIDGE_RULE_SUBTOOLS: InternalToolDefinition[] = [
     {
         name: "查看联动规则",
-        description: "查看用户现有的现实桥联动规则（含 id、信号、动作、冷却、是否启用）。修改/删除/启停前先调用它拿 id，不要凭记忆猜。",
+        description: "查看用户现有的现实桥联动规则（含 id、信号/定时、关键词、加工方式、全部动作、冷却、延迟、是否启用）。修改/删除/启停前先调用它拿 id，不要凭记忆猜。",
         parameterSchema: "{}",
     },
     {
+        name: "查看联动能力",
+        description: "列出创建联动时可用的全部真实目标：内置信号、本机设备动作（含开关状态）、已启用的叶子工具/MCP/REST/组合/自定义 APP 工具（含参数名）、iPhone 快捷动作 ID 与角色 ID。创建带 tool/deviceAction/shortcut 的联动前先调用它，不要凭空编造名称。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                scope: { type: "string", enum: ["all", "signals", "deviceActions", "tools", "shortcuts", "characters"], description: "只查某一类，默认 all" },
+                query: { type: "string", description: "可选：按关键词筛选工具名或描述（如 ha、空调、scene、灯）" },
+            },
+        }),
+    },
+    {
         name: "创建联动规则",
-        description: "当用户想让你根据手机现实事件主动关心、提醒或锁应用时调用。直接用自然语言理解用户意图后填 signal/action；不要让用户手写参数。创建后立即生效，安卓壳会自动同步可原生执行的规则。",
+        description: "完整创建现实桥联动规则（与用户手动创建同权：支持信号触发、定时触发、关键词过滤、加工方式、离线回复及全部动作 chat/memory/timeline/notify/calendar/card/shortcut/outbox/broadcast/deviceAction/tool/lockApp）。涉及设备动作、外部工具/MCP、快捷动作、回传、日历时默认先建为停用草稿（enabled=false），等用户在「现实桥 → 联动」检查拍板后再开启。",
         parameterSchema: BRIDGE_RULE_CREATE_SCHEMA,
     },
     {
         name: "修改联动规则",
-        description: "修改已有规则。先「查看联动规则」拿 id，只传要改的字段。",
+        description: "修改已有规则的全部字段。先「查看联动规则」拿 id，只传要改的字段；未传的动作与配置会被保留。",
         parameterSchema: BRIDGE_RULE_UPDATE_SCHEMA,
     },
     {
@@ -2955,48 +3098,45 @@ function buildRealityBridgeRuleUsageGuide(): string {
         "",
         "【工具】",
         "- 查看联动规则：先看用户已经有哪些规则，修改/删除前用它拿 id。",
-        "- 创建联动规则：signal、action 必填；其余可选。",
-        "- 修改联动规则：id + 要改的字段；先查看拿 id。",
+        "- 查看联动能力：查真实的信号名、设备动作、已启用工具/MCP（如 Home Assistant 场景/空调）、快捷动作 ID 和角色 ID。",
+        "- 创建联动规则：可传 signal/payloadFilter 或 schedule，搭配 action（快捷单动作）或 actions（完整多动作集合）。",
+        "- 修改联动规则：id + 要改的字段；先查看拿 id，未传字段会保留。",
         "- 设置联动规则启用：id + enabled。",
         "- 删除联动规则：id；先确认用户确实不要了。",
         "示例：",
+        '[执行动作:查看联动能力({"scope":"tools","query":"scene"})]',
         '[执行动作:创建联动规则({"signal":"充电开始","action":"notify"})]',
-        '[执行动作:创建联动规则({"signal":"应用用太久","appName":"抖音","action":"lockApp","cooldownMinutes":120})]',
-        '[执行动作:创建联动规则({"signal":"回到手机","action":"chat","cooldownMinutes":15})]',
+        '[执行动作:创建联动规则({"signal":"应用用太久","payloadFilter":"抖音","action":"lockApp","cooldownMinutes":120})]',
+        '[执行动作:创建联动规则({"name":"睡前调暗屏幕","schedule":{"kind":"daily","time":"23:00"},"actions":{"deviceAction":{"action":"brightness","args":{"level":25}}}})]',
+        '[执行动作:创建联动规则({"name":"到家开空调","signal":"连接到 WiFi","actions":{"tool":{"name":"HA工具实际名称","args":{"entity_id":"climate.living_room_ac"}},"notify":true}})]',
         "",
         "【什么时候用】",
-        "- 用户说“充电开始时告诉我”“电量低提醒我”“连上 Wi-Fi 告诉我”“网络切到移动网络提醒我”。",
-        "- 用户说“抖音用太久就提醒我/锁掉”“某个应用用超过一小时锁上”。",
-        "- 用户说“我回到小手机时理我一下”“深夜还醒着关心我”“很久没聊天主动找我”。",
-        "- 用户想调整已有规则（改冷却、改应用、关掉/删除）时。",
+        "- 用户说“充电开始/电量低/连上 Wi-Fi/到达新位置/回到手机/深夜/睡醒/久坐时做某件事”。",
+        "- 用户说“每天几点/每周几/每隔多久自动提醒我、调亮度、打开某个应用、或调用某个场景/MCP 工具”。",
+        "- 用户说“抖音用太久就提醒我/锁掉”，或把多种动作组合在一起（如同时调用工具 + 通知 + 写记忆）。",
+        "- 用户想查看、调整、停用或删除已有规则时。",
         "",
-        "【信号】",
-        `- 可用：${REALITY_BRIDGE_SIGNALS.join("、")}。`,
-        "- 「应用用太久」是当天累计；「长时间使用」是连续停留；两者都可以用 appName 限定应用。",
-        "- 「电量偏低」「电量变化」「充电开始」「充电结束」「连接到 WiFi」「网络切换到移动网络」来自手机原生感知。",
+        "【信号与定时】",
+        `- 内置信号：${REALITY_BRIDGE_SIGNALS.join("、")}。也支持 "*" 或自定义快捷指令信号名。`,
+        "- 「应用用太久」是当天累计；「长时间使用」是连续停留；payloadFilter 可用于任意信号的正文关键词过滤（多个词用 | 分隔）。",
         "- 「到达新位置」「久坐不动」「睡醒了」需要用户授予定位/活动识别/健康权限，否则不会触发。",
+        "- schedule 支持 daily（time HH:MM）、weekly（weekday 0-6 + time HH:MM）、interval（minutes）；传了 schedule 就不看 signal。",
         "",
-        "【动作】",
-        "- chat：把信号写成一条系统旁白，再让角色回复。会调用模型，适合真正想互动的时刻。",
-        "- notify：只发系统通知，不写聊天、不调模型，适合充电/网络这类纯告知。",
-        "- lockApp：锁住触发应用，只有「应用用太久」「长时间使用」可用；appName 省略=锁当前触发的应用。",
+        "【动作（支持多选组合）】",
+        "- chat：写入角色聊天（characterId、role=user|assistant|system、historyRole、requestReply）。",
+        "- memory / timeline / card / calendar：写入长期或核心记忆、时间线、聊天卡片、用户今日日历。",
+        "- notify：发送系统通知；broadcast：广播 bridge.data 给自定义 APP；outbox：回传 iPhone 发件箱。",
+        "- shortcut：触发已登记的 iPhone 快捷动作（先用「查看联动能力」拿 actionId）。",
+        "- deviceAction：操作安卓本机设备（torch/volume/brightness/dnd/openApp/alarm/timer/media/openUrl；需用户在「设置 → 操作设备」开启对应开关）。",
+        "- tool：调用任意已启用的叶子工具（内置能力、REST、组合工具、MCP 如 Home Assistant、自定义 APP 工具；值支持 {payload}/{type}）。",
+        "- lockApp（快捷动作）：等价于 tool.name=锁应用，仅用于「应用用太久」「长时间使用」。",
         "",
-        "【字段】",
-        "- signal/action 必填；name、cooldownMinutes（默认 60）、delayMinutes（默认 0）、durationMinutes（lockApp 默认 30）、enabled（默认 true）可选。",
-        "- appName 只对应用类信号有效；写用户说的应用名（如“抖音”），不写包名。",
-        "",
-        "【自然语言映射示例】",
-        "- “充电开始时告诉我” → signal=充电开始，action=notify（或 chat，如果用户想让你说话）。",
-        "- “抖音用超过一小时就锁掉” → signal=应用用太久，appName=抖音，action=lockApp，cooldownMinutes=120。",
-        "- “连上 Wi-Fi 时跟我说一声” → signal=连接到 WiFi，action=chat。",
-        "- “我回来的时候理我一下” → signal=回到手机，action=chat，cooldownMinutes=15。",
-        "",
-        "【规则】",
-        "- 修改/删除/启停前先「查看联动规则」拿 id；不要猜 id。",
-        "- 创建前先用「查看联动规则」检查是否已有同信号同应用的规则；有就修改，不要重复创建。",
-        "- 一次只说一条规则；用户要多条时逐条创建。",
-        "- 创建成功后用一句自然的话告诉用户已生效，并说明触发条件；不要念参数名。",
-        "- 锁应用的密码/好感度在「专注 → 角色小手段」里由用户设置；不要承诺用户没设置过的东西。",
+        "【安全与拍板规则】",
+        "- 创建带 tool / deviceAction / shortcut / outbox / calendar 的规则前，先调用「查看联动能力」核对真实名称和参数，不要编造工具名或动作名。",
+        "- 这几类动作在省略 enabled 时默认存为停用草稿（enabled=false），方便用户到「现实桥 → 联动」里检查、试跑后亲自拨开开关拍板；只有用户明确说“现在就直接启用”时才传 enabled=true。",
+        "- 修改/删除/启停前先「查看联动规则」拿 id；创建前检查是否已有重复规则，有就修改。",
+        "- 创建草稿成功后，用自然语言告诉用户规则已放进「现实桥 → 联动」并说明当前是「待启用草稿」还是「已启用」，提醒如有需要可到页面试跑拍板；不要念 JSON 字段名。",
+        "- 说明运行边界：界面完全关闭时，仅部分原生动作（如锁应用、定时纯通知、环境光手电筒）会后台直连；MCP/REST 工具和 openApp/openUrl 等需小手机运行中执行。",
         "- 现实桥规则是长期设置，不要因为一次聊天情绪就批量创建；用户明确要求时再改。",
     ].join("\n");
 }

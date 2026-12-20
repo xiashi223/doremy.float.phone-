@@ -677,7 +677,7 @@ function ruleIcon(rule: BridgeRule) {
   if (a.memory || a.timeline) return RB_ICON_BOOK;
   if (a.calendar) return RB_ICON_CALENDAR;
   if (a.notify) return RB_ICON_BELL;
-  if (a.deviceAction) return RB_ICON_GEAR;
+  if (a.deviceAction || a.tool) return RB_ICON_GEAR;
   if (a.outbox) return RB_ICON_PHONE;
   if (a.broadcast) return RB_ICON_BROADCAST;
   return RB_ICON_INBOX;
@@ -1151,6 +1151,7 @@ export function RealityBridgeApp({ onClose, onNotice, onOpenSettings }: {
       const label = DEVICE_ACTION_LABEL[a.deviceAction.action as keyof typeof DEVICE_ACTION_LABEL];
       parts.push(label ? `直接操作手机（${label}）` : "直接操作手机");
     }
+    if (a.tool?.name) parts.push(`调用「${a.tool.name}」`);
     if (a.outbox) parts.push("回传到 iPhone");
     if (a.broadcast) parts.push("转发给其他 APP");
     const summary = parts.length ? parts.join("、") : (schedule ? "什么都不做" : "只是收下来看看");
