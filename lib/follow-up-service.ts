@@ -55,6 +55,15 @@ import {
     type TimedWakeSchedule,
 } from "./timed-wake-storage";
 import {
+    appendAutonomousWakeLog,
+    buildAutonomousWakePrompt,
+    getAutonomousWakeDailyUsed,
+    isInAutonomousQuietHours,
+    loadAutonomousWakeConfig,
+    recordAutonomousWakeRunStart,
+} from "./autonomous-wake-bridge";
+import { AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID, getInternalCapability, isCharacterAllowedForCapability } from "./internal-capability-storage";
+import {
     getMenstrualPeriodCareEvent,
     hasMenstrualPeriodCareTriggered,
     loadMenstrualConfig,
@@ -269,7 +278,7 @@ export function scheduleFollowUp(sessionId: string, count: number, stateValues?:
 
 export async function requestBackgroundChatReply(
     sessionId: string,
-    options?: { ephemeralSystemNote?: string; channel?: ChatChannel; appId?: string; appTags?: string[]; skipFollowUp?: boolean; allowSleeping?: boolean },
+    options?: { ephemeralSystemNote?: string; channel?: ChatChannel; appId?: string; appTags?: string[]; skipFollowUp?: boolean; allowSleeping?: boolean; forceEnableTools?: boolean },
 ): Promise<{ ok: boolean; skipped?: string }> {
     if (backgroundReplyFiringSet.has(sessionId)) return { ok: false, skipped: "already_running" };
     const session = loadChatSessions().find(s => s.id === sessionId);
@@ -290,6 +299,7 @@ export async function requestBackgroundChatReply(
                 appId: options?.appId,
                 appTags: options?.appTags ?? (session.isGroup ? undefined : ["chat", "text"]),
                 signal: backgroundController.signal,
+                forceEnableTools: options?.forceEnableTools,
                 // 定时查岗等事件可带一句「该怎么回应」，只作用于这一轮
                 ephemeralSystemNote: options?.ephemeralSystemNote,
             },
@@ -454,6 +464,7 @@ function pollSchedules() {
         pollTimedWakeSchedules(now);
         pollMenstrualPeriodCare(now);
         pollIdleReconnect(now);
+        pollAutonomousWakeBridge(now);
     } catch (e) {
         console.error("[FollowUp] pollSchedules error:", e);
     }
@@ -645,6 +656,142 @@ const IDLE_RECONNECT_POLL_INTERVAL_MS = 60_000;
  * 只产生一次生成。没有服务端订阅时不会等（见调用处）。
  */
 const ACTIVE_MESSAGE_SERVER_GRACE_MS = 100_000;
+const AUTONOMOUS_WAKE_POLL_INTERVAL_MS = 60_000;
+let lastAutonomousWakePollAt = 0;
+let autonomousWakeRunning = false;
+
+function pickAutonomousWakeSession(preferredCharacterId: string) {
+    const singles = loadChatSessions()
+        .filter(s => !s.isGroup && Boolean(resolveSessionCharacterId(s)))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    if (preferredCharacterId) {
+        const matched = singles.find(s => resolveSessionCharacterId(s) === preferredCharacterId);
+        if (matched) return matched;
+    }
+    const cap = getInternalCapability(AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID);
+    return singles.find(s => {
+        const cid = resolveSessionCharacterId(s);
+        return cid && (!cap || isCharacterAllowedForCapability(cap, cid));
+    }) ?? null;
+}
+
+export async function triggerAutonomousWakeNow(options?: {
+    source?: "schedule" | "manual";
+    characterId?: string;
+}): Promise<{ ok: boolean; message: string }> {
+    const source = options?.source ?? "manual";
+    if (autonomousWakeRunning) return { ok: false, message: "自主唤醒正在执行中，请稍候。" };
+    const cfg = loadAutonomousWakeConfig();
+    const cap = getInternalCapability(AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID);
+    if (source === "schedule" && (!cfg.enabled || !cap?.enabled || cap.mode === "off")) {
+        return { ok: false, message: "自主唤醒桥未开启。" };
+    }
+    const session = pickAutonomousWakeSession(options?.characterId || cfg.characterId);
+    if (!session) {
+        return { ok: false, message: "没有找到可用的角色私聊会话（请先和角色开启一段私聊）。" };
+    }
+    const characterId = resolveSessionCharacterId(session);
+    if (!characterId) return { ok: false, message: "会话缺少角色信息。" };
+    const character = loadCharacters().find(c => c.id === characterId);
+    const charName = character?.name || "角色";
+    if (cap && !isCharacterAllowedForCapability(cap, characterId)) {
+        appendAutonomousWakeLog({
+            source, characterId, characterName: charName, status: "skipped",
+            summary: "该角色未在工具箱「自主唤醒桥」授权名单中",
+        });
+        return { ok: false, message: `「${charName}」未获得自主唤醒桥授权。` };
+    }
+    if (source === "schedule" && isLifeCharacterSleeping(session.id)) {
+        appendAutonomousWakeLog({
+            source, characterId, characterName: charName, status: "skipped",
+            summary: "角色当前处于睡眠状态，跳过本轮",
+        });
+        return { ok: false, message: "角色睡眠中，已跳过。" };
+    }
+    const turn = beginTurn({ kind: "timed_wake", characterId, sessionId: session.id });
+    if (!turn) {
+        return { ok: false, message: "该角色当前正忙，稍后再试。" };
+    }
+    autonomousWakeRunning = true;
+    const updatedCfg = recordAutonomousWakeRunStart();
+    const dailyUsed = getAutonomousWakeDailyUsed(updatedCfg);
+    try {
+        const latestMessages = loadChatMessages(session.id);
+        backgroundGeneratingSessions.add(session.id);
+        window.dispatchEvent(new CustomEvent("followup-started", { detail: { sessionId: session.id } }));
+        const rounds = await generateBackgroundCompletionRounds(
+            session,
+            latestMessages,
+            {
+                appId: "chat",
+                appTags: ["chat", "text", "autonomous_wake"],
+                forceEnableTools: true,
+                ephemeralSystemNote: buildAutonomousWakePrompt({
+                    characterName: charName,
+                    config: updatedCfg,
+                    source,
+                    dailyUsed,
+                }),
+                signal: turn.signal,
+            },
+        );
+        if (turn.signal.aborted || !turn.isCurrent()) {
+            appendAutonomousWakeLog({ source, characterId, characterName: charName, status: "skipped", summary: "本轮已被新消息打断" });
+            return { ok: false, message: "已被新消息打断。" };
+        }
+        let hasVisible = false;
+        if (updatedCfg.permissions.send_message) {
+            const saved = await saveBackgroundCompletionRounds(
+                rounds,
+                session.id,
+                0,
+                undefined,
+                latestMessages,
+                { silent: !updatedCfg.requireNotice },
+            );
+            hasVisible = saved.hasVisible;
+        }
+        const preview = rounds.map(r => r.text.trim()).filter(Boolean).join(" ").slice(0, 60);
+        appendAutonomousWakeLog({
+            source,
+            characterId,
+            characterName: charName,
+            status: "ok",
+            summary: preview ? `完成：${preview}` : "完成本轮自主工具活动（静默）",
+        });
+        window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId: session.id } }));
+        return {
+            ok: true,
+            message: hasVisible
+                ? `「${charName}」已完成自主唤醒并发送了消息（见聊天室与日志）。`
+                : `「${charName}」已完成本轮自主唤醒活动（见日志）。`,
+        };
+    } catch (err) {
+        const msg = errorMessage(err);
+        appendAutonomousWakeLog({ source, characterId, characterName: charName, status: "error", summary: `执行失败：${msg.slice(0, 80)}` });
+        window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId: session.id } }));
+        return { ok: false, message: `自主唤醒失败：${msg}` };
+    } finally {
+        turn.end();
+        backgroundGeneratingSessions.delete(session.id);
+        autonomousWakeRunning = false;
+    }
+}
+
+function pollAutonomousWakeBridge(now: number) {
+    if (now - lastAutonomousWakePollAt < AUTONOMOUS_WAKE_POLL_INTERVAL_MS) return;
+    lastAutonomousWakePollAt = now;
+    if (autonomousWakeRunning) return;
+    const cfg = loadAutonomousWakeConfig();
+    if (!cfg.enabled) return;
+    const cap = getInternalCapability(AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID);
+    if (!cap?.enabled || cap.mode === "off") return;
+    if (isInAutonomousQuietHours(cfg, now)) return;
+    if (getAutonomousWakeDailyUsed(cfg, now) >= cfg.maxDailyRuns) return;
+    const dueAt = cfg.nextRunAt ?? (cfg.lastRunAt ? cfg.lastRunAt + cfg.intervalMinutes * 60_000 : now + cfg.intervalMinutes * 60_000);
+    if (now < dueAt) return;
+    void triggerAutonomousWakeNow({ source: "schedule" });
+}
 
 function pollIdleReconnect(now: number) {
     if (now - lastIdleReconnectPollAt < IDLE_RECONNECT_POLL_INTERVAL_MS) return;
@@ -865,13 +1012,25 @@ async function fireTimedWake(sched: TimedWakeSchedule) {
 
         // 用户创建的定时只提供沉默时长语境；角色工具约的保留"你当时想着"视角。
         const wakeTag = sched.source === "user" ? "user_timed_wake" : "timed_wake";
+        const wakeBridgeCap = getInternalCapability(AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID);
+        const wakeBridgeReady = Boolean(wakeBridgeCap?.enabled && wakeBridgeCap.mode !== "off" && isCharacterAllowedForCapability(wakeBridgeCap, sched.characterId));
+        const wakeCfg = wakeBridgeReady ? loadAutonomousWakeConfig() : null;
+        const wakeChar = wakeBridgeReady ? loadCharacters().find(c => c.id === sched.characterId) : undefined;
+        const wakeTags = wakeBridgeReady ? ["chat", "text", wakeTag, "autonomous_wake"] : ["chat", "text", wakeTag];
         const rounds = await generateBackgroundCompletionRounds(
             session,
             latestMessages,
             {
-                appTags: ["chat", "text", wakeTag],
+                appTags: wakeTags,
                 timedWakeElapsedMinutes: elapsedMinutes,
                 timedWakeIntent: sched.intent,
+                forceEnableTools: wakeBridgeReady || undefined,
+                ephemeralSystemNote: wakeCfg ? buildAutonomousWakePrompt({
+                    characterName: wakeChar?.name || "角色",
+                    config: wakeCfg,
+                    source: "self",
+                    dailyUsed: getAutonomousWakeDailyUsed(wakeCfg),
+                }) : undefined,
                 signal: turn.signal,
             },
         );

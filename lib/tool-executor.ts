@@ -31,6 +31,7 @@ import { executeCharacterMusicTool, isCharacterMusicToolName } from "./character
 import { executeLifeToolCall, isLifeToolName } from "./life/life-tools";
 import { appendLifeTimelineEntry, loadVirtualLifeState, saveVirtualLifeState } from "./life/life-storage";
 import { characterWorkspace, agentComputerRequest, isAgentComputerConfigured } from "./agent-computer";
+import { API_ACCOUNTANT_CAPABILITY_ID, AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID, BUTLER_MASCOT_BRIDGE_CAPABILITY_ID, CHARACTER_ECONOMY_CAPABILITY_ID, ANONYMOUS_QA_CAPABILITY_ID, CHARACTER_APP_LOCK_CAPABILITY_ID, DUAL_PET_CAPABILITY_ID, MEMO_CAPABILITY_ID, AGENT_COMPUTER_CAPABILITY_ID, CHECK_IN_REQUEST_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, DEVICE_ACTION_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, LOCAL_MUSIC_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PHOTO_WALL_CAPABILITY_ID, PERCEPTION_READ_CAPABILITY_ID, PHONE_WIDGET_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, REALITY_BRIDGE_RULE_CAPABILITY_ID, RESERVED_INTERNAL_TOOL_NAMES, SEND_FILE_CAPABILITY_ID, SYSTEM_CALENDAR_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability, getInternalCapabilitySubToolDefinitions, isCharacterAllowedForCapability, loadInternalCapabilities, saveInternalCapabilities } from "./internal-capability-storage";
 import { API_ACCOUNTANT_CAPABILITY_ID, AWAY_ASSISTANT_CAPABILITY_ID, BUTLER_MASCOT_BRIDGE_CAPABILITY_ID, CHARACTER_ECONOMY_CAPABILITY_ID, ANONYMOUS_QA_CAPABILITY_ID, CHARACTER_APP_LOCK_CAPABILITY_ID, DUAL_PET_CAPABILITY_ID, MEMO_CAPABILITY_ID, AGENT_COMPUTER_CAPABILITY_ID, CHECK_IN_REQUEST_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, DEVICE_ACTION_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, LOCAL_MUSIC_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PHOTO_WALL_CAPABILITY_ID, PERCEPTION_READ_CAPABILITY_ID, PHONE_WIDGET_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, REALITY_BRIDGE_RULE_CAPABILITY_ID, RESERVED_INTERNAL_TOOL_NAMES, SEND_FILE_CAPABILITY_ID, SYSTEM_CALENDAR_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability, getInternalCapabilitySubToolDefinitions, isCharacterAllowedForCapability, loadInternalCapabilities, saveInternalCapabilities } from "./internal-capability-storage";
 import { petUserName, requestPetToolAction, type PetToolAction } from "./dual-pet-chat-log";
 import { createPhotoWallId, loadPhotoWallState, savePhotoWallState, type PhotoWallDoodle, type PhotoWallCreationRecord, type PhotoWallPhoto } from "./photo-wall-storage";
@@ -120,7 +121,8 @@ import {
     readLocalDataRecord,
     searchLocalDataRecords,
 } from "./local-data-fs";
-import { makeTimedWakeId, saveTimedWakeSchedule } from "./timed-wake-storage";
+import { appendTimedWakeSchedule, makeTimedWakeId, saveTimedWakeSchedule } from "./timed-wake-storage";
+import { checkAutonomousWakeToolPermission, getAutonomousWakeDailyUsed, loadAutonomousWakeConfig, loadAutonomousWakeLogs, appendAutonomousWakeLog, updateAutonomousWakeConfig } from "./autonomous-wake-bridge";
 import { resolveUserIdentity } from "./settings-storage";
 import { attachAbortSignal, isAbortError, throwIfAborted } from "./abort-utils";
 import {
@@ -141,6 +143,7 @@ export type MemoryWriteRequest = {
 
 export type ToolExecutionContext = {
     appId?: string;
+    appTags?: string[];
     sessionId?: string;
     characterId?: string;
     sourceEngine?: "chat" | "group_chat" | "custom_app";
@@ -702,7 +705,11 @@ async function executeSingleToolCall(
             && toolNameMatches(t.name, call.name, nameMacroContext)
             && (!t.packageId || !restPackageIds.has(t.packageId) || enabledRestPackageIds.has(t.packageId))
         ));
-        if (restTool) return executeRestTool(restTool, call.args, context?.signal);
+        if (restTool) {
+            const perm = checkAutonomousWakeToolPermission("use_toolbox", context?.appTags);
+            if (!perm.allowed) return { name: call.name, success: false, error: perm.reason };
+            return executeRestTool(restTool, call.args, context?.signal);
+        }
         return null;
     };
 
@@ -711,6 +718,8 @@ async function executeSingleToolCall(
             if (!server.enabled || !server.discoveredTools) continue;
             if (hint.serverId && server.id !== hint.serverId) continue;
             if (server.discoveredTools.find(t => t.name === call.name)) {
+                const perm = checkAutonomousWakeToolPermission("play_mcp", context?.appTags);
+                if (!perm.allowed) return { name: call.name, success: false, error: perm.reason };
                 return executeMcpTool(server, call.name, call.args, context?.signal);
             }
         }
@@ -724,7 +733,11 @@ async function executeSingleToolCall(
             && toolNameMatches(t.name, call.name, nameMacroContext)
             && (!t.packageId || !compositePackageIds.has(t.packageId) || enabledCompositePackageIds.has(t.packageId))
         ));
-        if (compositeTool) return executeCompositeTool(compositeTool, call.args, context, hint.depth);
+        if (compositeTool) {
+            const perm = checkAutonomousWakeToolPermission("use_toolbox", context?.appTags);
+            if (!perm.allowed) return { name: call.name, success: false, error: perm.reason };
+            return executeCompositeTool(compositeTool, call.args, context, hint.depth);
+        }
         return null;
     };
     const tryCustomApp = () => executeCustomAppToolCall(call, context, nameMacroContext);
@@ -1009,9 +1022,14 @@ async function executeInternalTool(call: ToolCall, context?: ToolExecutionContex
     if (isMusicControlToolName(call.name)) return executeMusicControlTool(call, context);
     if (isCalendarToolName(call.name)) return executeCalendarTool(call, context);
     if (isLocalDataToolName(call.name)) return executeLocalDataTool(call);
-    if (isToolboxManagementToolName(call.name)) return executeToolboxManagementTool(call);
+    if (isToolboxManagementToolName(call.name)) {
+        const perm = checkAutonomousWakeToolPermission("create_tools", context?.appTags);
+        if (!perm.allowed) return { name: call.name, success: false, error: perm.reason };
+        return executeToolboxManagementTool(call);
+    }
     if (isButlerMascotToolName(call.name)) return executeButlerMascotTool(call, context);
     if (isApiAccountantToolName(call.name)) return executeApiAccountantTool(call, context);
+    if (isAutonomousWakeToolName(call.name)) return executeAutonomousWakeTool(call, context);
     if (isAwayAssistantToolName(call.name)) return executeAwayAssistantTool(call, context);
     const aiCapability = loadInternalCapabilities().find(item => item.createdBy === "ai" && item.name === call.name);
     if (aiCapability) return executeAiInternalCapabilityTool(aiCapability, call, context);
@@ -1177,6 +1195,8 @@ async function executeCheckInRequestTool(call: ToolCall, context?: ToolExecution
  * 落款用角色名，头像沿用上一次的（生图很慢，不在这个动作里做）。
  */
 async function executePhoneWidgetTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
+    const pushPerm = checkAutonomousWakeToolPermission("real_phone_push", context?.appTags);
+    if (!pushPerm.allowed) return { name: call.name, success: false, error: pushPerm.reason };
     const capability = getInternalCapability(PHONE_WIDGET_CAPABILITY_ID);
     if (!capability || !capability.enabled || capability.mode === "off") {
         return {
@@ -2524,6 +2544,167 @@ function isApiAccountantToolName(name: string): boolean {
     return name === "列出API配置" || name === "查看API余额" || name === "统计模型消耗" || name === "建议模型切换";
 }
 
+function isAutonomousWakeToolName(name: string): boolean {
+    return name === "查看自主唤醒状态"
+        || name === "列出可用MCP与工具"
+        || name === "发现MCP工具"
+        || name === "发送真实手机留言推送"
+        || name === "预约下次自主唤醒";
+}
+
+async function executeAutonomousWakeTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
+    const capability = getInternalCapability(AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID);
+    if (!capability || !capability.enabled || capability.mode === "off") {
+        return { name: call.name, success: false, error: "「自主唤醒桥」能力未启用（工具箱 → Internal Capabilities）", userNotice: "自主唤醒桥未启用" };
+    }
+    if (!isCharacterAllowedForCapability(capability, context?.characterId)) {
+        return { name: call.name, success: false, error: "当前角色未被授权调用「自主唤醒桥」", userNotice: "当前角色未获自主唤醒授权" };
+    }
+    const cfg = loadAutonomousWakeConfig();
+    try {
+        if (call.name === "查看自主唤醒状态") {
+            const logs = loadAutonomousWakeLogs().slice(0, 5);
+            const used = getAutonomousWakeDailyUsed(cfg);
+            const enabledPerms = Object.entries(cfg.permissions).filter(([, v]) => v).map(([k]) => k).join("、") || "无";
+            const nextLabel = cfg.nextRunAt ? new Date(cfg.nextRunAt).toLocaleString("zh-CN", { hour12: false }) : "未排期";
+            const logLines = logs.length
+                ? logs.map(l => `- [${l.status}] ${new Date(l.createdAt).toLocaleTimeString("zh-CN", { hour12: false })} ${l.summary}`).join("\n")
+                : "- 暂无记录";
+            return {
+                name: call.name,
+                success: true,
+                data: `总开关：${cfg.enabled ? "开启" : "关闭"}｜间隔：${cfg.intervalMinutes} 分钟｜今日：${used}/${cfg.maxDailyRuns} 次｜下次：${nextLabel}\n已授权：${enabledPerms}\n最近日志：\n${logLines}`,
+                userNotice: "查看了自主唤醒状态",
+            };
+        }
+        if (call.name === "列出可用MCP与工具") {
+            const mcpList = loadMcpServers().filter(s => s.enabled);
+            const restList = loadRestTools().filter(t => t.enabled);
+            const compList = loadCompositeTools().filter(t => t.enabled);
+            const aiCaps = loadInternalCapabilities().filter(c => c.createdBy === "ai" && c.enabled && c.mode !== "off");
+            const lines: string[] = [];
+            lines.push(`【MCP 服务器（${mcpList.length}）】` + (mcpList.length ? "\n" + mcpList.map(s => `- ${s.name}：${s.discoveredTools?.length || 0} 个工具${s.discoveredTools?.length ? "（" + s.discoveredTools.slice(0, 8).map(t => t.name).join("、") + "）" : "（可先调 发现MCP工具）"}`).join("\n") : " 暂无已启用"));
+            lines.push(`【REST 工具（${restList.length}）】` + (restList.length ? " " + restList.map(t => t.name).slice(0, 12).join("、") : " 暂无"));
+            lines.push(`【组合工具（${compList.length}）】` + (compList.length ? " " + compList.map(t => t.name).slice(0, 12).join("、") : " 暂无"));
+            lines.push(`【AI 自建独立能力（${aiCaps.length}）】` + (aiCaps.length ? " " + aiCaps.map(t => t.name).slice(0, 12).join("、") : " 暂无"));
+            return { name: call.name, success: true, data: truncate(lines.join("\n")), userNotice: "盘点了可用 MCP 与工具" };
+        }
+        if (call.name === "发现MCP工具") {
+            const perm = checkAutonomousWakeToolPermission("play_mcp", context?.appTags);
+            if (!perm.allowed) return { name: call.name, success: false, error: perm.reason };
+            const query = optionalStringArg(call.args, "serverName")?.trim().toLowerCase();
+            const all = loadMcpServers();
+            const targets = all.filter(s => s.enabled && (!query || s.id.toLowerCase() === query || s.name.toLowerCase().includes(query)));
+            if (targets.length === 0) return { name: call.name, success: false, error: "没有找到已启用的匹配 MCP 服务器" };
+            const reports: string[] = [];
+            let updated = false;
+            const nextAll = all.map(s => ({ ...s }));
+            for (const server of targets) {
+                try {
+                    const discovered = await discoverMcpTools(server.url, server);
+                    const idx = nextAll.findIndex(item => item.id === server.id);
+                    if (idx >= 0) {
+                        nextAll[idx] = { ...nextAll[idx], discoveredTools: discovered, updatedAt: Date.now() };
+                        updated = true;
+                    }
+                    reports.push(`- ${server.name}：发现 ${discovered.length} 个工具（${discovered.slice(0, 10).map(t => t.name).join("、") || "无"}）`);
+                } catch (err) {
+                    reports.push(`- ${server.name}：失败（${err instanceof Error ? err.message : String(err)}）`);
+                }
+            }
+            if (updated) saveMcpServers(nextAll);
+            return { name: call.name, success: true, data: truncate(reports.join("\n")), userNotice: "刷新了 MCP 工具目录" };
+        }
+        if (call.name === "发送真实手机留言推送") {
+            const perm = checkAutonomousWakeToolPermission("real_phone_push", context?.appTags);
+            if (!perm.allowed) return { name: call.name, success: false, error: perm.reason };
+            const body = cleanToolString(call.args?.body ?? call.args?.message ?? call.args?.text, 200);
+            if (!body) return { name: call.name, success: false, error: "缺少 body（推送正文）" };
+            const character = context?.characterId ? loadCharacters().find(c => c.id === context.characterId) : undefined;
+            const title = cleanToolString(call.args?.title, 40) || character?.name || "角色留言";
+            const widgetText = cleanToolString(call.args?.widgetText, 60);
+            const widgetStatus = cleanToolString(call.args?.widgetStatus, 16);
+            const [{ dispatchChatMessageNotice }, { sendBrowserNotification }, { sendShellNotification }] = await Promise.all([
+                import("./chat-notification-events"),
+                import("./browser-notification"),
+                import("./shell-notify"),
+            ]);
+            const sessionId = context?.sessionId || "autonomous_wake";
+            dispatchChatMessageNotice({
+                sessionId,
+                senderName: title,
+                body,
+                avatar: character?.avatar ?? null,
+                isTest: true,
+            });
+            sendShellNotification(title, body, character?.avatar ?? null, sessionId);
+            sendBrowserNotification(title, { body, icon: character?.avatar || undefined });
+            let widgetSynced = false;
+            if (widgetText && context?.characterId) {
+                const wCfg = loadWidgetConfig();
+                if (wCfg.enabled) {
+                    const userName = resolveUserIdentity(context.characterId, context.appId)?.name || "用户";
+                    const prev = loadWidgetData();
+                    const wData: WidgetData = {
+                        characterId: context.characterId,
+                        text: widgetText,
+                        status: widgetStatus,
+                        avatar: prev?.avatar ?? "",
+                        updatedAt: new Date().toISOString(),
+                        source: "tool",
+                    };
+                    saveWidgetData(wData);
+                    try {
+                        widgetSynced = syncWidgetToNative(renderWidgetHtml(wCfg.customTemplate, wData, character?.name ?? title, userName));
+                    } catch { /* ignore */ }
+                }
+            }
+            appendAutonomousWakeLog({
+                source: context?.appTags?.includes("autonomous_wake") ? "schedule" : "manual",
+                characterId: context?.characterId || "",
+                characterName: character?.name || title,
+                status: "ok",
+                summary: `留言推送：「${body.slice(0, 48)}」${widgetSynced ? "（已同步桌面小组件）" : ""}`,
+            });
+            return {
+                name: call.name,
+                success: true,
+                data: `已向用户真实手机发送留言推送：「${body}」${widgetSynced ? "；已同步更新桌面小组件" : ""}。`,
+                userNotice: "给你的真实手机留了条言",
+            };
+        }
+        // 预约下次自主唤醒
+        const perm = checkAutonomousWakeToolPermission("self_reschedule", context?.appTags);
+        if (!perm.allowed) return { name: call.name, success: false, error: perm.reason };
+        if (!context?.sessionId || !context?.characterId) {
+            return { name: call.name, success: false, error: "需要在角色私聊会话中预约" };
+        }
+        const intent = cleanToolString(call.args?.intent, 300);
+        if (!intent) return { name: call.name, success: false, error: "缺少 intent（下次醒来想做什么）" };
+        const delayMinutes = numberArg(call.args?.delayMinutes ?? call.args?.delay_minutes, 5, 1440, 60);
+        const now = Date.now();
+        const fireAt = now + delayMinutes * 60_000;
+        const schedule = {
+            id: makeTimedWakeId(context.sessionId),
+            sessionId: context.sessionId,
+            characterId: context.characterId,
+            createdAt: now,
+            fireAt,
+            delayMinutes,
+            intent,
+            source: "tool" as const,
+        };
+        appendTimedWakeSchedule(schedule);
+        updateAutonomousWakeConfig({ nextRunAt: fireAt });
+        return {
+            name: call.name,
+            success: true,
+            data: `已预约约 ${delayMinutes} 分钟后自主唤醒（不覆盖其他定时提醒）。意图：${intent}`,
+            userNotice: `已预约 ${delayMinutes} 分钟后自主醒来`,
+        };
+    } catch (err) {
+        return { name: call.name, success: false, error: err instanceof Error ? err.message : String(err), userNotice: "自主唤醒工具执行失败" };
+    }
 function isAwayAssistantToolName(name: string): boolean {
     return name === "配置离线小助手"
         || name === "设置离线勿扰状态"
@@ -2618,6 +2799,8 @@ async function executeButlerMascotTool(call: ToolCall, context?: ToolExecutionCo
     if (!isCharacterAllowedForCapability(capability, context?.characterId)) {
         return { name: call.name, success: false, error: "当前角色未被授权调用「整机管家授权」，请让用户在工具箱卡片里勾选授权该角色。", userNotice: "当前角色未获整机管家授权" };
     }
+    const beautifyPerm = checkAutonomousWakeToolPermission("phone_beautify", context?.appTags);
+    if (!beautifyPerm.allowed) return { name: call.name, success: false, error: beautifyPerm.reason };
     try {
         if (call.name === "读取小卷权能目录") {
             const { MASCOT_TOOL_PACKAGES } = await import("./mascot-tools");
@@ -2803,6 +2986,8 @@ async function executeAiInternalCapabilityTool(
     if (!isCharacterAllowedForCapability(capability, context?.characterId)) {
         return { name: call.name, success: false, error: `当前角色未被授权调用「${capability.name}」` };
     }
+    const toolboxPerm = checkAutonomousWakeToolPermission("use_toolbox", context?.appTags);
+    if (!toolboxPerm.allowed) return { name: call.name, success: false, error: toolboxPerm.reason };
     const kind = capability.handlerKind || "script";
     const cfg = capability.handlerConfig || {};
     if (kind === "rest") {

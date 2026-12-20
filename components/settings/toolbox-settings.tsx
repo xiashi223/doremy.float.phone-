@@ -25,6 +25,7 @@ import type { CustomAppToolDefinition } from "@/lib/custom-app-types";
 import { downloadFile } from "@/lib/download-utils";
 import {
     API_ACCOUNTANT_CAPABILITY_ID,
+    AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID,
     AWAY_ASSISTANT_CAPABILITY_ID,
     BUTLER_MASCOT_BRIDGE_CAPABILITY_ID,
     CALENDAR_MANAGEMENT_CAPABILITY_ID,
@@ -276,6 +277,7 @@ export function ToolboxSettings() {
     }
 
     function defaultInternalMode(id: string): InternalCapabilityConfig["mode"] {
+        return id === NOTE_WALL_CAPABILITY_ID || id === MUSIC_CONTROL_CAPABILITY_ID || id === LOCAL_MUSIC_CAPABILITY_ID || id === CALENDAR_MANAGEMENT_CAPABILITY_ID || id === LOCAL_DATA_LIBRARY_CAPABILITY_ID || id === TOOLBOX_MANAGEMENT_CAPABILITY_ID || id === API_ACCOUNTANT_CAPABILITY_ID || id === AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID ? "auto" : "confirm";
         return id === NOTE_WALL_CAPABILITY_ID || id === MUSIC_CONTROL_CAPABILITY_ID || id === LOCAL_MUSIC_CAPABILITY_ID || id === CALENDAR_MANAGEMENT_CAPABILITY_ID || id === LOCAL_DATA_LIBRARY_CAPABILITY_ID || id === TOOLBOX_MANAGEMENT_CAPABILITY_ID || id === API_ACCOUNTANT_CAPABILITY_ID || id === AWAY_ASSISTANT_CAPABILITY_ID ? "auto" : "confirm";
     }
 
@@ -1875,7 +1877,7 @@ export function ToolboxSettings() {
                                     <option value="auto">自动执行</option>
                                 </Select>
                             </div>
-                            {(capability.id === BUTLER_MASCOT_BRIDGE_CAPABILITY_ID || capability.id === API_ACCOUNTANT_CAPABILITY_ID || capability.createdBy === "ai") && (() => {
+                            {(capability.id === BUTLER_MASCOT_BRIDGE_CAPABILITY_ID || capability.id === API_ACCOUNTANT_CAPABILITY_ID || capability.id === AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID || capability.createdBy === "ai") && (() => {
                                 const allChars = loadCharacters();
                                 const selectedIds = capability.allowedCharacterIds || [];
                                 return (
@@ -1966,6 +1968,8 @@ export function ToolboxSettings() {
                                             ? "建议只勾选你信任的本命角色，并保持「执行前确认」，可随时撤销。"
                                             : capability.id === API_ACCOUNTANT_CAPABILITY_ID
                                                 ? "已复用「设置 → API 设置」的余额查询引擎与调用日志，绝不会把 API Key 暴露给角色。"
+                                                : capability.id === AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID
+                                                    ? "请在「设置 → 自主唤醒桥」设置间隔、安静时段、每日上限、分项权限与试跑按钮。"
                                                 : "默认使用“执行前确认”。这样角色可以提出工具请求，但真正落库前仍由你决定。"}
                                 </span>
                             </div>

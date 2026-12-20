@@ -38,6 +38,7 @@ export const MEMO_CAPABILITY_ID = "memo_archive";
 export const DUAL_PET_CAPABILITY_ID = "dual_pet_actions";
 export const BUTLER_MASCOT_BRIDGE_CAPABILITY_ID = "butler_mascot_bridge";
 export const API_ACCOUNTANT_CAPABILITY_ID = "api_accountant";
+export const AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID = "autonomous_wake_bridge";
 export const AWAY_ASSISTANT_CAPABILITY_ID = "away_assistant";
 
 /**
@@ -108,7 +109,8 @@ export const RESERVED_INTERNAL_TOOL_NAMES: string[] = [
     "翻看备忘录", "阅读备忘录", "新建备忘录", "修改备忘录", "整理待办", "整理档案盒", "翻阅归档", "删除备忘录", "完成备忘录维护",
     "抱抱用户", "亲亲用户", "牵住用户的手", "松开手", "查看桌宠状态",
     "整机管家授权", "读取小卷权能目录", "调用小卷工具", "查询主题概览",
-    "API账房与模型参谋", "查看API余额", "统计模型消耗", "列出API配置", "建议模型切换",
+    "API 账房与模型参谋", "查看API余额", "统计模型消耗", "列出API配置", "建议模型切换",
+    "自主唤醒桥", "查看自主唤醒状态", "列出可用MCP与工具", "发现MCP工具", "发送真实手机留言推送", "预约下次自主唤醒",
     "创建独立能力", "更新独立能力", "启停独立能力", "删除独立能力",
     "离线小助手", "配置离线小助手", "设置离线勿扰状态", "切换小助手接管", "查看代收留言",
 ];
@@ -2124,6 +2126,9 @@ const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
         updatedAt: 0,
     },
     {
+        id: AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID,
+        name: "自主唤醒桥",
+        description: "让角色在自主唤醒时间窗里统筹可用能力：查看自身状态、列出与发现 MCP/工具箱工具、向真实手机发送留言推送（同步桌面小组件与系统通知）以及预约下次自主唤醒。可在「设置 → 自主唤醒桥」精细控制分项权限与间隔。",
         id: AWAY_ASSISTANT_CAPABILITY_ID,
         name: "离线小助手",
         description: "让角色在睡觉、忙碌或临时勿扰时拥有专属离线小助手：默认先按概率触发 0-token 静态自动回复，持续发消息时由小助手接管代收留言；角色可随时自定义隐藏设定档案（常规界面不可查看），并决定切回亲自回复或继续由小助手沟通。",
@@ -2306,6 +2311,64 @@ const API_ACCOUNTANT_USAGE_GUIDE = [
     "- 建议模型切换：综合余额与消耗给出切换/省额建议。",
 ].join("\n");
 
+const AUTONOMOUS_WAKE_BRIDGE_SUBTOOLS: InternalToolDefinition[] = [
+    {
+        name: "查看自主唤醒状态",
+        description: "查看自主唤醒桥的开关、今日已用/上限次数、分项权限、下次计划唤醒时间与最近 5 条日志。",
+        parameterSchema: "{}",
+    },
+    {
+        name: "列出可用MCP与工具",
+        description: "盘点当前已启用的 MCP 服务器（含已发现工具）、REST/组合工具、AI 自建独立能力卡片和整机管家状态，方便决定本轮要做什么。",
+        parameterSchema: "{}",
+    },
+    {
+        name: "发现MCP工具",
+        description: "连接指定已启用的 MCP 服务器并刷新其可用工具列表（结果会保存回工具箱）。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                serverName: { type: "string", description: "MCP 服务器名称或 id（留空则尝试刷新全部已启用服务器）" },
+            },
+        }),
+    },
+    {
+        name: "发送真实手机留言推送",
+        description: "向用户真实手机发送一条留言通知（壳环境走系统通知栏，浏览器走横幅+系统通知），可选同时更新安卓桌面小组件文字与状态标签。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                title: { type: "string", description: "可选：通知标题，默认使用你的角色名" },
+                body: { type: "string", description: "推送正文，200 字以内" },
+                widgetText: { type: "string", description: "可选：同时更新桌面小组件的那句话（60 字以内）" },
+                widgetStatus: { type: "string", description: "可选：桌面小组件 2-5 字状态标签，如「刚忙完」" },
+            },
+            required: ["body"],
+        }),
+    },
+    {
+        name: "预约下次自主唤醒",
+        description: "给自己预约下一次自主唤醒（不覆盖用户的其他定时提醒）。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                delayMinutes: { type: "number", description: "多少分钟后醒来（5–1440）" },
+                intent: { type: "string", description: "下次醒来想继续折腾什么或想找用户说什么" },
+            },
+            required: ["delayMinutes", "intent"],
+        }),
+    },
+];
+
+const AUTONOMOUS_WAKE_BRIDGE_USAGE_GUIDE = [
+    "以下是「自主唤醒桥」服务，用于在自主活动时间里统筹 MCP/工具箱/真实手机留言与续约唤醒。",
+    "- 查看自主唤醒状态：了解本轮额度、已授权权限和历史记录。",
+    "- 列出可用MCP与工具：先盘点可用的 MCP、REST、组合工具和独立能力。",
+    "- 发现MCP工具：MCP 服务器工具列表为空或过期时刷新。",
+    "- 发送真实手机留言推送：把你想留给用户的话推到通知栏/横幅，可选同步更新桌面小组件。",
+    "- 预约下次自主唤醒：执行完一件事后可以给自己约下一次醒来的时间。",
+].join("\n");
+
 export function getEnabledInternalCapabilities(appId?: string): InternalCapabilityConfig[] {
     if (appId !== "chat" && appId !== "group_chat") return [];
     return loadInternalCapabilities().filter(item => {
@@ -2444,11 +2507,13 @@ export function getInternalCapabilityToolDefinition(capability: InternalCapabili
             usageGuide: API_ACCOUNTANT_USAGE_GUIDE,
         };
     }
+    if (capability.id === AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID) {
     if (capability.id === AWAY_ASSISTANT_CAPABILITY_ID) {
         return {
             name: capability.name,
             description: capability.description,
             parameterSchema: "{}",
+            usageGuide: AUTONOMOUS_WAKE_BRIDGE_USAGE_GUIDE,
             usageGuide: AWAY_ASSISTANT_USAGE_GUIDE,
         };
     }
@@ -3259,6 +3324,8 @@ export function getInternalCapabilitySubToolDefinition(
     if (capability.id === API_ACCOUNTANT_CAPABILITY_ID) {
         return API_ACCOUNTANT_SUBTOOLS.find(tool => tool.name === name) ?? null;
     }
+    if (capability.id === AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID) {
+        return AUTONOMOUS_WAKE_BRIDGE_SUBTOOLS.find(tool => tool.name === name) ?? null;
     if (capability.id === AWAY_ASSISTANT_CAPABILITY_ID) {
         return AWAY_ASSISTANT_SUBTOOLS.find(tool => tool.name === name) ?? null;
     }
@@ -3322,6 +3389,8 @@ export function getInternalCapabilitySubToolDefinitions(
     if (capability.id === API_ACCOUNTANT_CAPABILITY_ID) {
         return API_ACCOUNTANT_SUBTOOLS;
     }
+    if (capability.id === AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID) {
+        return AUTONOMOUS_WAKE_BRIDGE_SUBTOOLS;
     if (capability.id === AWAY_ASSISTANT_CAPABILITY_ID) {
         return AWAY_ASSISTANT_SUBTOOLS;
     }
