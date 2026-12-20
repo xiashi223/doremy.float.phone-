@@ -40,6 +40,7 @@ export const BUTLER_MASCOT_BRIDGE_CAPABILITY_ID = "butler_mascot_bridge";
 export const API_ACCOUNTANT_CAPABILITY_ID = "api_accountant";
 export const AUTONOMOUS_WAKE_BRIDGE_CAPABILITY_ID = "autonomous_wake_bridge";
 export const AWAY_ASSISTANT_CAPABILITY_ID = "away_assistant";
+export const STARDWELL_SHAPING_CAPABILITY_ID = "stardwell_shaping";
 
 /**
  * 内置工具的保留名：用户给现实桥的快捷动作/数据项起名时必须避开。
@@ -113,6 +114,7 @@ export const RESERVED_INTERNAL_TOOL_NAMES: string[] = [
     "自主唤醒桥", "查看自主唤醒状态", "列出可用MCP与工具", "发现MCP工具", "发送真实手机留言推送", "预约下次自主唤醒",
     "创建独立能力", "更新独立能力", "启停独立能力", "删除独立能力",
     "离线小助手", "配置离线小助手", "设置离线勿扰状态", "切换小助手接管", "查看代收留言",
+    "栖星塑形", "塑造栖星", "还原栖星",
 ];
 
 export type InternalToolDefinition = {
@@ -2145,6 +2147,16 @@ const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
         createdAt: 0,
         updatedAt: 0,
     },
+    {
+        id: STARDWELL_SHAPING_CAPABILITY_ID,
+        name: "栖星塑形",
+        description: "允许角色在「栖星」里自主决定展现默认像素星球，还是调用你已配置的生图 API 将自己喜欢的物品（例如小提琴、饮品、甜点等）绘成精致像素画并绕上云团/星环。未配置生图 API 时自动保持原有星球外观，不内置固定形状。",
+        enabled: false,
+        mode: "auto",
+        createdBy: "builtin",
+        createdAt: 0,
+        updatedAt: 0,
+    },
 ];
 
 export function loadInternalCapabilities(): InternalCapabilityConfig[] {
@@ -2367,6 +2379,46 @@ const AUTONOMOUS_WAKE_BRIDGE_SUBTOOLS: InternalToolDefinition[] = [
     },
 ];
 
+const STARDWELL_SHAPING_SUBTOOLS: InternalToolDefinition[] = [
+    {
+        name: "塑造栖星",
+        description: "由你自己决定栖星的主视觉：保持正常像素星球（mode=planet），或用生图 API 将你喜欢的任意物品（例如小提琴、怀表、热可可、草莓蛋糕等）绘制成精致像素画（mode=object）。未配置生图 API 时自动保持原有星球外观。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                mode: { type: "string", enum: ["planet", "object"], description: "planet=保持像素星球；object=生成你喜欢的精致像素物品" },
+                itemName: { type: "string", description: "mode=object 时必填：物品短名（16字内），如 小提琴 / 蓝莓塔" },
+                description: { type: "string", description: "物品的材质、造型与细节描述（越具体像素成图越精致）" },
+                colorHint: { type: "string", description: "可选：柔和主色调倾向，如 琥珀木色与奶白" },
+                reason: { type: "string", description: "可选：用第一人称留一句为什么选它的简短理由" },
+                alias: { type: "string", description: "可选：顺便给栖星起的名字（24字内）" },
+                wrapClouds: { type: "boolean", description: "是否在物品四周绕一层动态像素云团（默认 true）" },
+                wrapRing: { type: "boolean", description: "是否叠一层细星环（默认 false）" },
+                wrapMoons: { type: "boolean", description: "是否带一颗伴星（默认 false）" },
+            },
+            required: ["mode"],
+        }),
+    },
+    {
+        name: "还原栖星",
+        description: "将栖星主视觉从自定义像素物品还原为默认像素星球形态。",
+        parameterSchema: JSON.stringify({
+            type: "object",
+            properties: {
+                alias: { type: "string", description: "可选：同时更新栖星名称" },
+            },
+        }),
+    },
+];
+
+const STARDWELL_SHAPING_USAGE_GUIDE = [
+    "以下是「栖星塑形」能力。你在「栖星」里拥有一颗专属天体，可以自主决定它继续是一颗星球，还是变成你真正喜欢的某种精致像素物品。",
+    "- 没有任何预设形状限制：乐器、器物、植物、甜点、饮品都可以，按你自己的审美与当下的心情决定。",
+    "- 若你选择了 mode=object，系统会调用用户已配置的生图 API 生成像素插画，并自动去背、居中、像素化后套上动态云团/星环。",
+    "- 若用户尚未配置生图 API，系统会如实告知并安全保留原有像素星球外观；不要假装物品已经画好了。",
+    "- 想换回星球时调用「还原栖星」。不必频繁改动，在有灵感或聊到心爱之物时再用即可。",
+].join("\n");
+
 const AUTONOMOUS_WAKE_BRIDGE_USAGE_GUIDE = [
     "以下是「自主唤醒桥」服务，用于在自主活动时间里统筹 MCP/工具箱/美化/现实桥规则草稿/真实手机留言与续约唤醒。",
     "- 查看自主唤醒状态：了解本轮额度、已授权权限和历史记录。",
@@ -2529,6 +2581,14 @@ export function getInternalCapabilityToolDefinition(capability: InternalCapabili
             description: capability.description,
             parameterSchema: "{}",
             usageGuide: AWAY_ASSISTANT_USAGE_GUIDE,
+        };
+    }
+    if (capability.id === STARDWELL_SHAPING_CAPABILITY_ID) {
+        return {
+            name: capability.name,
+            description: capability.description,
+            parameterSchema: "{}",
+            usageGuide: STARDWELL_SHAPING_USAGE_GUIDE,
         };
     }
     if (capability.createdBy === "ai") {
@@ -3344,6 +3404,9 @@ export function getInternalCapabilitySubToolDefinition(
     if (capability.id === AWAY_ASSISTANT_CAPABILITY_ID) {
         return AWAY_ASSISTANT_SUBTOOLS.find(tool => tool.name === name) ?? null;
     }
+    if (capability.id === STARDWELL_SHAPING_CAPABILITY_ID) {
+        return STARDWELL_SHAPING_SUBTOOLS.find(tool => tool.name === name) ?? null;
+    }
     if (capability.id === REALITY_BRIDGE_RULE_CAPABILITY_ID) {
         return REALITY_BRIDGE_RULE_SUBTOOLS.find(tool => tool.name === name) ?? null;
     }
@@ -3409,6 +3472,9 @@ export function getInternalCapabilitySubToolDefinitions(
     }
     if (capability.id === AWAY_ASSISTANT_CAPABILITY_ID) {
         return AWAY_ASSISTANT_SUBTOOLS;
+    }
+    if (capability.id === STARDWELL_SHAPING_CAPABILITY_ID) {
+        return STARDWELL_SHAPING_SUBTOOLS;
     }
     if (capability.id === REALITY_BRIDGE_RULE_CAPABILITY_ID) {
         return REALITY_BRIDGE_RULE_SUBTOOLS;

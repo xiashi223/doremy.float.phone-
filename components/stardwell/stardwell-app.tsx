@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BarChart2,
+  BookOpen,
   Bookmark,
   ChevronDown,
   ChevronLeft,
@@ -25,6 +26,7 @@ import type { Character } from "@/lib/character-types";
 import { hydrateChatStorage, isChatStorageHydrated } from "@/lib/chat-storage";
 import { estimateTokens } from "@/lib/token-counter";
 import {
+  CITY_DISTRICTS,
   PRESET_CITIES,
   STAGE_EVOLUTION_STORIES,
   buildPlanetChronicles,
@@ -34,7 +36,16 @@ import {
   getFallbackWeather,
   searchCityCoords,
   toIsoDate,
+  type CityDistrictId,
 } from "@/lib/stardwell-almanac";
+import {
+  buildChoiceResolutionLog,
+  buildRequestFulfilledLog,
+  generateDistrictObservation,
+  generateOfflineBriefing,
+  type NarrativeCtx,
+} from "@/lib/stardwell-events";
+import { extractWorldBookFlavor, listAvailableWorldBooks, pickFlavorItems } from "@/lib/stardwell-worldbook";
 import {
   buildCharacterChatIndex,
   filterFloors,
@@ -47,6 +58,7 @@ import {
 import {
   describePlanetGenome,
   getPlanetCodexMeta,
+  renderAmbientOverlayDataUrl,
   renderPixelPlanetDataUrl,
   type PlanetRenderOptions,
 } from "@/lib/stardwell-planet";
@@ -55,19 +67,30 @@ import {
   FOCUS_MINUTES_PER_POINT,
   STARDWELL_STAGES,
   STARDWELL_UPDATED_EVENT,
+  advanceStoryChainProgress,
+  appendChronicleLog,
   computePlanetGrowth,
+  computeSurplusNourishment,
   exportFavoritesAsJson,
   exportFavoritesAsMarkdown,
+  fulfillResidentRequest,
   getOrCreatePlanetProfile,
   loadStardwellState,
+  markStardwellBriefed,
   removeFavorite,
   renameCharacterPlanet,
   rerollCharacterPlanet,
+  resolvePendingChoice,
+  setCharacterCustomSprite,
+  setCharacterWorldBooks,
   toggleFavoriteMessage,
   touchStardwellOpenedAt,
   updateFavorite,
   updateWeatherCache,
   updateWeatherPrefs,
+  upsertPendingChoice,
+  upsertResidentRequest,
+  type StardwellCustomSprite,
   type StardwellFavorite,
   type StardwellState,
 } from "@/lib/stardwell-storage";
@@ -118,19 +141,22 @@ function PixelPlanetThumb({
   stage,
   size = 28,
   renderOptions,
+  customSprite,
 }: {
   seed: number;
   stage: number;
   size?: number;
   renderOptions?: PlanetRenderOptions;
+  customSprite?: StardwellCustomSprite;
 }) {
   const px = size >= 140 ? 96 : size >= 48 ? 64 : 28;
   const wKey = renderOptions?.weather ?? "clear";
   const fKey = renderOptions?.festivalTint ? renderOptions.festivalTint.join(",") : "";
+  const pKey = renderOptions?.paletteSeed !== undefined ? String(renderOptions.paletteSeed >>> 0) : "";
   const src = useMemo(
-    () => renderPixelPlanetDataUrl(seed, stage, px, renderOptions),
+    () => (customSprite?.dataUrl ? customSprite.dataUrl : renderPixelPlanetDataUrl(seed, stage, px, renderOptions)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [seed, stage, px, wKey, fKey],
+    [customSprite?.dataUrl, seed, stage, px, wKey, fKey, pKey],
   );
   if (!src) {
     return <span style={{ width: size, height: size, display: "inline-block" }} />;
@@ -138,12 +164,73 @@ function PixelPlanetThumb({
   return (
     <img
       src={src}
-      alt=""
+      alt={customSprite?.label || ""}
       width={size}
       height={size}
       className="sd-pixel"
-      style={{ width: size, height: size }}
+      style={{ width: size, height: size, objectFit: customSprite?.dataUrl ? "contain" : undefined }}
     />
+  );
+}
+
+function LayeredHeroPlanet({
+  seed,
+  stage,
+  size = 208,
+  renderOptions,
+  customSprite,
+}: {
+  seed: number;
+  stage: number;
+  size?: number;
+  renderOptions?: PlanetRenderOptions;
+  customSprite?: StardwellCustomSprite;
+}) {
+  const px = 96;
+  const wKey = renderOptions?.weather ?? "clear";
+  const fKey = renderOptions?.festivalTint ? renderOptions.festivalTint.join(",") : "";
+  const pKey = renderOptions?.paletteSeed !== undefined ? String(renderOptions.paletteSeed >>> 0) : "";
+  const isObject = Boolean(customSprite?.dataUrl);
+
+  const layers = useMemo(() => {
+    if (isObject && customSprite) {
+      const ovOpts = {
+        paletteSeed: renderOptions?.paletteSeed,
+        wrapClouds: customSprite.wrapClouds !== false,
+        wrapRing: customSprite.wrapRing === true,
+        wrapMoons: customSprite.wrapMoons === true,
+        weather: renderOptions?.weather,
+        festivalTint: renderOptions?.festivalTint,
+      };
+      return {
+        back: renderAmbientOverlayDataUrl(seed, stage, px, { ...ovOpts, layer: "back" }),
+        front: renderAmbientOverlayDataUrl(seed, stage, px, { ...ovOpts, layer: "front" }),
+        moons: customSprite.wrapMoons ? renderAmbientOverlayDataUrl(seed, stage, px, { ...ovOpts, layer: "moons" }) : "",
+        body: customSprite.dataUrl,
+      };
+    }
+    return {
+      back: renderPixelPlanetDataUrl(seed, stage, px, { ...renderOptions, layer: "back" }),
+      body: renderPixelPlanetDataUrl(seed, stage, px, { ...renderOptions, layer: "body" }),
+      front: renderPixelPlanetDataUrl(seed, stage, px, { ...renderOptions, layer: "front" }),
+      moons: renderPixelPlanetDataUrl(seed, stage, px, { ...renderOptions, layer: "moons" }),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seed, stage, px, wKey, fKey, pKey, isObject, customSprite?.dataUrl, customSprite?.wrapClouds, customSprite?.wrapRing, customSprite?.wrapMoons]);
+
+  return (
+    <div className="sd-hero-layers" style={{ width: size, height: size }}>
+      {layers.back && <img src={layers.back} alt="" className="sd-pixel sd-layer sd-layer-back" />}
+      {isObject ? (
+        <div className="sd-layer sd-layer-sprite">
+          <img src={layers.body} alt={customSprite?.label || ""} className="sd-pixel" />
+        </div>
+      ) : (
+        layers.body && <img src={layers.body} alt="" className="sd-pixel sd-layer sd-layer-body" />
+      )}
+      {layers.front && <img src={layers.front} alt="" className="sd-pixel sd-layer sd-layer-front" />}
+      {layers.moons && <img src={layers.moons} alt="" className="sd-pixel sd-layer sd-layer-moons" />}
+    </div>
   );
 }
 
@@ -185,6 +272,13 @@ export function StardwellApp({
   const [previewStage, setPreviewStage] = useState<number | null>(null);
   const [charSwitchOpen, setCharSwitchOpen] = useState(false);
   const [chronicleOpen, setChronicleOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<"brief" | "city" | "evo">("brief");
+  const [worldBookOpen, setWorldBookOpen] = useState(false);
+  const [weatherPanelOpen, setWeatherPanelOpen] = useState(false);
+  const [expandedChronicleId, setExpandedChronicleId] = useState<string | null>(null);
+  const [storyExpanded, setStoryExpanded] = useState(false);
+  const [spriteInfoOpen, setSpriteInfoOpen] = useState(false);
+  const [briefedInSession, setBriefedInSession] = useState(false);
   const [offlineHours, setOfflineHours] = useState(0);
   const [cityInput, setCityInput] = useState("");
   const [weatherLoading, setWeatherLoading] = useState(false);
@@ -262,7 +356,7 @@ export function StardwellApp({
   );
 
   const selectedGenome = useMemo(
-    () => (selectedPlanet ? describePlanetGenome(selectedPlanet.seed) : null),
+    () => (selectedPlanet ? describePlanetGenome(selectedPlanet.seed, { paletteSeed: selectedPlanet.paletteSeed }) : null),
     [selectedPlanet],
   );
 
@@ -290,7 +384,8 @@ export function StardwellApp({
   const planetRenderOptions = useMemo<PlanetRenderOptions>(() => ({
     weather: effectiveWeather.condition,
     festivalTint: almanac.festivalTint ?? (almanac.solarTerm.isExactDay ? almanac.solarTerm.particleTint : null),
-  }), [effectiveWeather.condition, almanac.festivalTint, almanac.solarTerm.isExactDay, almanac.solarTerm.particleTint]);
+    paletteSeed: selectedPlanet?.paletteSeed,
+  }), [effectiveWeather.condition, almanac.festivalTint, almanac.solarTerm.isExactDay, almanac.solarTerm.particleTint, selectedPlanet?.paletteSeed]);
 
   const displayStage = previewStage ?? selectedGrowth?.stage ?? 0;
 
@@ -306,11 +401,63 @@ export function StardwellApp({
       lastMessageAt: selectedSummary?.lastMessageAt ?? null,
       planetCreatedAt: selectedPlanet.createdAt,
       weather: effectiveWeather,
+      metricMods: selectedPlanet.metricMods,
     });
   }, [selectedPlanet, selectedGrowth, selectedSummary, effectiveWeather]);
 
+  const worldBookOptions = useMemo(() => (chronicleOpen ? listAvailableWorldBooks() : []), [chronicleOpen]);
+  const activeWorldBookFlavor = useMemo(
+    () => extractWorldBookFlavor(selectedPlanet?.worldBookIds),
+    [selectedPlanet?.worldBookIds],
+  );
+
+  const surplusNourishment = useMemo(() => {
+    if (!selectedGrowth) return 0;
+    return computeSurplusNourishment({
+      totalPoints: selectedGrowth.totalPoints,
+      activeDays: selectedSummary?.activeDays ?? 0,
+      spentNourishment: selectedPlanet?.spentNourishment,
+    });
+  }, [selectedGrowth, selectedSummary?.activeDays, selectedPlanet?.spentNourishment]);
+
+  const savedChroniclesForChar = useMemo(() => {
+    if (!selectedChar) return [];
+    return (state.chronicles ?? []).filter(item => item.characterId === selectedChar.id);
+  }, [state.chronicles, selectedChar]);
+
+  const pendingChoicesForChar = useMemo(() => {
+    if (!selectedChar) return [];
+    return (state.pendingChoices ?? []).filter(item => item.characterId === selectedChar.id);
+  }, [state.pendingChoices, selectedChar]);
+
+  const residentRequestsForChar = useMemo(() => {
+    if (!selectedChar) return [];
+    return (state.residentRequests ?? []).filter(item => item.characterId === selectedChar.id);
+  }, [state.residentRequests, selectedChar]);
+
+  const hasUnreadDot = Boolean(
+    state.hasUnreadEvents || pendingChoicesForChar.length > 0 || residentRequestsForChar.length > 0,
+  );
+
+  const narrativeCtx = useMemo<NarrativeCtx | null>(() => {
+    if (!selectedChar || !selectedPlanet || !selectedGrowth || !cityMetrics) return null;
+    return {
+      characterId: selectedChar.id,
+      planetName: selectedPlanet.alias || `${selectedChar.name} · 星`,
+      stage: selectedGrowth.stage,
+      metrics: cityMetrics,
+      almanac,
+      weather: effectiveWeather,
+      recentFavCount: favoriteCountByChar.get(selectedChar.id) ?? 0,
+      customSpriteLabel: selectedPlanet.customSprite?.label,
+      worldBookIds: selectedPlanet.worldBookIds,
+      seed: selectedPlanet.seed,
+    };
+  }, [selectedChar, selectedPlanet, selectedGrowth, cityMetrics, almanac, effectiveWeather, favoriteCountByChar]);
+
   const chronicles = useMemo(() => {
     if (!selectedChar || !selectedPlanet || !selectedGenome || !selectedGrowth || !cityMetrics) return [];
+    const pickedWb = pickFlavorItems(activeWorldBookFlavor, selectedPlanet.seed);
     return buildPlanetChronicles({
       planetName: selectedPlanet.alias || `${selectedChar.name} · 星`,
       archetype: selectedGenome.archetype,
@@ -320,8 +467,12 @@ export function StardwellApp({
       weather: effectiveWeather,
       offlineHours,
       recentFavCount: favoriteCountByChar.get(selectedChar.id) ?? 0,
+      customSpriteLabel: selectedPlanet.customSprite?.label,
+      worldBookLabel: pickedWb.bookLabel || undefined,
+      worldBookTerm: pickedWb.primaryTerm || undefined,
+      worldBookSnippet: pickedWb.snippet || undefined,
     });
-  }, [selectedChar, selectedPlanet, selectedGenome, selectedGrowth, cityMetrics, almanac, effectiveWeather, offlineHours, favoriteCountByChar]);
+  }, [selectedChar, selectedPlanet, selectedGenome, selectedGrowth, cityMetrics, almanac, effectiveWeather, offlineHours, favoriteCountByChar, activeWorldBookFlavor]);
 
   const refreshLiveWeather = useCallback(async (lat: number, lon: number, cityName?: string, silent = false) => {
     setWeatherLoading(true);
@@ -524,6 +675,73 @@ export function StardwellApp({
     notify("已切换新的随机星球外观");
   };
 
+  const openChronicleDrawer = (targetTab: "brief" | "city" | "evo" = "brief") => {
+    setDrawerTab(targetTab);
+    setChronicleOpen(true);
+    // 只在用户主动点击打开演化记录/世界大事件记时，才统一生成一次离线简报，不在主界面自动弹窗。
+    if (narrativeCtx && !briefedInSession && offlineHours >= 2) {
+      const rec = generateOfflineBriefing(narrativeCtx, offlineHours);
+      appendChronicleLog(rec);
+      setBriefedInSession(true);
+      setExpandedChronicleId(rec.id);
+    }
+    if (state.hasUnreadEvents) {
+      setState(markStardwellBriefed(false));
+    } else if (!briefedInSession && offlineHours >= 2) {
+      setState(markStardwellBriefed(false));
+    }
+  };
+
+  const handleToggleWorldBook = (bookId: string) => {
+    if (!selectedChar || !selectedPlanet) return;
+    const cur = selectedPlanet.worldBookIds ?? [];
+    const next = cur.includes(bookId) ? cur.filter(id => id !== bookId) : [...cur, bookId];
+    setCharacterWorldBooks(selectedChar.id, next);
+    setState(loadStardwellState());
+  };
+
+  const handleObserveDistrict = (districtId: CityDistrictId) => {
+    if (!selectedChar || !selectedPlanet || !narrativeCtx) return;
+    const result = generateDistrictObservation(narrativeCtx, districtId, selectedPlanet.storyProgress ?? {});
+    appendChronicleLog(result.record);
+    if (result.chainAdvanced) {
+      advanceStoryChainProgress(selectedChar.id, result.chainAdvanced.chainId);
+    }
+    if (result.maybeChoice) upsertPendingChoice(result.maybeChoice);
+    if (result.maybeRequest) upsertResidentRequest(result.maybeRequest);
+    setState(loadStardwellState());
+    setExpandedChronicleId(result.record.id);
+    notify(`已观测「${CITY_DISTRICTS.find(d => d.id === districtId)?.name ?? "城区"}」`);
+  };
+
+  const handleResolveChoice = (choiceId: string, pickOption: "a" | "b") => {
+    if (!narrativeCtx) return;
+    const { state: next, chosen } = resolvePendingChoice(choiceId, pickOption, (choice, c) =>
+      buildChoiceResolutionLog(narrativeCtx, choice, c),
+    );
+    setState(next);
+    if (chosen) notify(`已拍板「${chosen.label}」· 星尘 +${chosen.dust}`);
+  };
+
+  const handleFulfillRequest = (reqId: string) => {
+    if (!narrativeCtx) return;
+    const res = fulfillResidentRequest(reqId, surplusNourishment, req => buildRequestFulfilledLog(narrativeCtx, req));
+    if (!res.ok) {
+      notify(res.reason || "余料不足");
+      return;
+    }
+    setState(res.state);
+    notify("已拨付闲置余料（未扣减真实成长值）");
+  };
+
+  const handleRestorePlanetFromSprite = () => {
+    if (!selectedChar) return;
+    setCharacterCustomSprite(selectedChar.id, null);
+    setState(loadStardwellState());
+    setSpriteInfoOpen(false);
+    notify("已恢复为默认像素星球");
+  };
+
   const openRenameModal = () => {
     if (!selectedChar || !selectedPlanet) return;
     setRenameDraft(selectedPlanet.alias || `${selectedChar.name} · 星`);
@@ -617,7 +835,7 @@ export function StardwellApp({
               onClick={() => setCharSwitchOpen(true)}
               aria-label="切换角色"
             >
-              <PixelPlanetThumb seed={selectedPlanet.seed} stage={selectedGrowth.stage} size={20} />
+              <PixelPlanetThumb seed={selectedPlanet.seed} stage={selectedGrowth.stage} size={20} renderOptions={planetRenderOptions} customSprite={selectedPlanet.customSprite} />
               <span className="sd-char-trigger-name">{selectedChar.name}</span>
               <ChevronDown size={13} />
             </button>
@@ -676,7 +894,7 @@ export function StardwellApp({
                   <button
                     type="button"
                     className="sd-stage-tag-tl"
-                    onClick={() => setChronicleOpen(true)}
+                    onClick={() => openChronicleDrawer("brief")}
                     aria-label="查看天气与节气"
                   >
                     <CloudRain size={12} />
@@ -690,10 +908,13 @@ export function StardwellApp({
                   <button
                     type="button"
                     className="sd-hud-btn"
-                    onClick={() => setChronicleOpen(true)}
+                    onClick={() => openChronicleDrawer("brief")}
                     aria-label="打开世界大事件记"
                   >
-                    <span className="sd-hud-top">相伴 D+{cityMetrics.companionDays}</span>
+                    <span className="sd-hud-top">
+                      {hasUnreadDot && <span className="sd-unread-dot" aria-hidden="true" />}
+                      <span>相伴 D+{cityMetrics.companionDays}</span>
+                    </span>
                     <span className="sd-hud-metrics">
                       人口 {cityMetrics.populationLabel} · 生态 {cityMetrics.ecology}%
                     </span>
@@ -710,11 +931,12 @@ export function StardwellApp({
                       className="sd-planet-halo"
                       style={{ background: `radial-gradient(circle, ${selectedGenome.palette.css.accent} 0%, transparent 72%)` }}
                     />
-                    <PixelPlanetThumb
+                    <LayeredHeroPlanet
                       seed={selectedPlanet.seed}
                       stage={displayStage}
                       size={208}
                       renderOptions={planetRenderOptions}
+                      customSprite={selectedPlanet.customSprite}
                     />
                   </div>
 
@@ -725,6 +947,17 @@ export function StardwellApp({
                         <PenLine size={13} />
                       </button>
                     </div>
+                    {selectedPlanet.customSprite && (
+                      <div>
+                        <button
+                          type="button"
+                          className="sd-sprite-chip"
+                          onClick={() => setSpriteInfoOpen(true)}
+                        >
+                          <span>角色自定 · {selectedPlanet.customSprite.label}</span>
+                        </button>
+                      </div>
+                    )}
 
                     <div className="sd-stage-subtabs" role="tablist">
                       {([["overview", "总览"], ["story", "故事"], ["log", "记录"]] as const).map(([id, label]) => (
@@ -789,8 +1022,11 @@ export function StardwellApp({
                       </div>
 
                       <div className="sd-hero-actions">
-                        <button type="button" className="sd-btn" onClick={() => setChronicleOpen(true)}>
-                          <span>世界大事件记</span>
+                        <button type="button" className="sd-btn" onClick={() => openChronicleDrawer("brief")}>
+                          <span className="sd-dot-wrap">
+                            {hasUnreadDot && <span className="sd-unread-dot" aria-hidden="true" />}
+                            <span>世界大事件记</span>
+                          </span>
                         </button>
                         <button type="button" className="sd-btn" onClick={handleRerollPlanet}>
                           <Shuffle size={14} />
@@ -846,24 +1082,38 @@ export function StardwellApp({
                             key={st.stage}
                             type="button"
                             className={`sd-evo-node${active ? " active" : ""}${locked ? " locked" : ""}`}
-                            onClick={() => setPreviewStage(st.stage)}
+                            onClick={() => {
+                              setPreviewStage(st.stage);
+                              setStoryExpanded(true);
+                            }}
                           >
-                            <PixelPlanetThumb seed={selectedPlanet.seed} stage={st.stage} size={32} />
+                            <PixelPlanetThumb seed={selectedPlanet.seed} stage={st.stage} size={32} renderOptions={planetRenderOptions} />
                             <span>{st.label}</span>
                           </button>
                         );
                       })}
                     </div>
                     <div className="sd-chronicle-item" style={{ marginTop: 10 }}>
-                      <div className="sd-chronicle-head">
-                        <span>阶段 {displayStage} · {STAGE_EVOLUTION_STORIES[displayStage]?.title}</span>
-                        <span className="sd-section-note">
-                          {displayStage > selectedGrowth.stage ? "未抵达预览" : "已演化"}
-                        </span>
-                      </div>
-                      <div className="sd-chronicle-body">
-                        {STAGE_EVOLUTION_STORIES[displayStage]?.line}
-                      </div>
+                      <button
+                        type="button"
+                        className="sd-chronicle-toggle"
+                        onClick={() => setStoryExpanded(v => !v)}
+                      >
+                        <div className="sd-chronicle-head" style={{ width: "100%" }}>
+                          <span>阶段 {displayStage} · {STAGE_EVOLUTION_STORIES[displayStage]?.title}</span>
+                          <span className="sd-section-note">
+                            {displayStage > selectedGrowth.stage ? "未抵达预览" : "已演化"} · {storyExpanded ? "收起" : "展开全文"}
+                          </span>
+                        </div>
+                        <div className="sd-chronicle-body">
+                          {STAGE_EVOLUTION_STORIES[displayStage]?.line}
+                        </div>
+                      </button>
+                      {storyExpanded && (
+                        <div className="sd-chronicle-detail">
+                          {STAGE_EVOLUTION_STORIES[displayStage]?.expanded}
+                        </div>
+                      )}
                     </div>
                   </section>
                 )}
@@ -872,18 +1122,27 @@ export function StardwellApp({
                   <section className="sd-card">
                     <div className="sd-section-head">
                       <span className="sd-section-title">演化与节气记录</span>
-                      <button type="button" className="sd-section-note" onClick={() => setChronicleOpen(true)}>
-                        展开全部
+                      <button type="button" className="sd-section-note" onClick={() => openChronicleDrawer("brief")}>
+                        <span className="sd-dot-wrap">
+                          {hasUnreadDot && <span className="sd-unread-dot" aria-hidden="true" />}
+                          <span>展开全部</span>
+                        </span>
                       </button>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                       {chronicles.slice(0, 4).map(item => (
                         <div key={item.id} className="sd-chronicle-item">
-                          <div className="sd-chronicle-head">
-                            <span>{item.title}</span>
-                            <span className="sd-tag">{item.badge}</span>
-                          </div>
-                          <div className="sd-chronicle-body">{item.detail}</div>
+                          <button
+                            type="button"
+                            className="sd-chronicle-toggle"
+                            onClick={() => openChronicleDrawer("brief")}
+                          >
+                            <div className="sd-chronicle-head" style={{ width: "100%" }}>
+                              <span>{item.title}</span>
+                              <span className="sd-tag">{item.badge}</span>
+                            </div>
+                            <div className="sd-chronicle-body">{item.detail}</div>
+                          </button>
                         </div>
                       ))}
                     </div>
@@ -1453,7 +1712,7 @@ export function StardwellApp({
                   favoriteCount: favoriteCountByChar.get(char.id) ?? 0,
                   focusMinutes: state.focusActiveMinutes,
                 });
-                const genome = describePlanetGenome(profile.seed);
+                const genome = describePlanetGenome(profile.seed, { paletteSeed: profile.paletteSeed });
                 const active = selectedChar?.id === char.id;
                 return (
                   <button
@@ -1467,13 +1726,16 @@ export function StardwellApp({
                       setFloorLimit(FLOOR_PAGE_SIZE);
                       setFloorMedia("all");
                       setCharSwitchOpen(false);
+                      setBriefedInSession(false);
+                      setExpandedChronicleId(null);
+                      setStoryExpanded(false);
                     }}
                   >
-                    <PixelPlanetThumb seed={profile.seed} stage={g.stage} size={36} />
+                    <PixelPlanetThumb seed={profile.seed} stage={g.stage} size={36} renderOptions={{ paletteSeed: profile.paletteSeed }} customSprite={profile.customSprite} />
                     <div className="sd-char-option-meta">
                       <div className="sd-char-option-name">{profile.alias || char.name}</div>
                       <div className="sd-char-option-sub">
-                        {char.name} · 阶段 {g.stage} {g.stageLabel} · {genome.archetypeLabel}
+                        {char.name} · 阶段 {g.stage} {g.stageLabel} · {profile.customSprite ? profile.customSprite.label : genome.archetypeLabel}
                       </div>
                     </div>
                   </button>
@@ -1489,100 +1751,367 @@ export function StardwellApp({
           <div className="sd-modal sd-modal-tall" onClick={e => e.stopPropagation()}>
             <div className="sd-modal-head">
               <h3>世界大事件记</h3>
-              <button type="button" className="sd-icon-btn" onClick={() => setChronicleOpen(false)} aria-label="关闭">
+              <div className="sd-modal-head-actions">
+                <button
+                  type="button"
+                  className={`sd-wb-toggle-btn${worldBookOpen || (selectedPlanet.worldBookIds?.length ?? 0) > 0 ? " active" : ""}`}
+                  onClick={() => setWorldBookOpen(v => !v)}
+                >
+                  <BookOpen size={12} />
+                  <span>
+                    世界书{(selectedPlanet.worldBookIds?.length ?? 0) > 0 ? ` ${selectedPlanet.worldBookIds?.length}` : ""}
+                  </span>
+                </button>
+                <button type="button" className="sd-icon-btn" onClick={() => setChronicleOpen(false)} aria-label="关闭">
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+            <div className="sd-modal-body sd-modal-scroll">
+              {worldBookOpen && (
+                <div className="sd-wb-panel">
+                  <div className="sd-wb-hint">
+                    勾选要装配的世界书（0 Token 本地提取风味词条，仅用于叙事添头，不改原世界书与聊天记录）
+                  </div>
+                  {worldBookOptions.length === 0 ? (
+                    <div className="sd-wb-hint">当前还没有创建世界书。</div>
+                  ) : (
+                    <div className="sd-wb-list">
+                      {worldBookOptions.map(book => {
+                        const checked = (selectedPlanet.worldBookIds ?? []).includes(book.id);
+                        return (
+                          <label key={book.id} className="sd-wb-item">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => handleToggleWorldBook(book.id)}
+                            />
+                            <span className="sd-wb-item-name">{book.name}</span>
+                            <span className="sd-wb-item-count">{book.entryCount} 条</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="sd-compact-metrics">
+                <div className="sd-compact-metrics-top">
+                  <span>相伴 D+{cityMetrics.companionDays} · {cityMetrics.activityLabel}</span>
+                  <span>人口 {cityMetrics.populationLabel}</span>
+                </div>
+                <div className="sd-compact-metrics-sub">
+                  <span>生态 {cityMetrics.ecology}% · 能源 {cityMetrics.energy}% · 幸福 {cityMetrics.happiness}%</span>
+                  <span>余料 {surplusNourishment} · 星尘 {selectedPlanet.stardust ?? 0}</span>
+                </div>
+              </div>
+
+              <div className="sd-drawer-tabs" role="tablist">
+                {([
+                  ["brief", "简报"],
+                  ["city", `城邦${pendingChoicesForChar.length + residentRequestsForChar.length > 0 ? ` (${pendingChoicesForChar.length + residentRequestsForChar.length})` : ""}`],
+                  ["evo", "演化"],
+                ] as const).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`sd-drawer-tab${drawerTab === id ? " active" : ""}`}
+                    onClick={() => setDrawerTab(id)}
+                  >
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+
+              {drawerTab === "brief" && (
+                <>
+                  <div className="sd-weather-bar">
+                    <button
+                      type="button"
+                      className="sd-weather-line"
+                      onClick={() => setWeatherPanelOpen(v => !v)}
+                    >
+                      <span>
+                        节气：{almanac.solarTerm.name} · 天气：{effectiveWeather.cityName ? `${effectiveWeather.cityName} ` : ""}{effectiveWeather.label}{effectiveWeather.tempC !== undefined ? ` ${effectiveWeather.tempC}°C` : ""}
+                      </span>
+                      <span className="sd-section-note">
+                        {weatherPanelOpen ? "收起 ▴" : state.weatherPrefs?.enabled ? "已同步 ▾" : "同步 ▾"}
+                      </span>
+                    </button>
+                    {weatherPanelOpen && (
+                      <>
+                        <div className="sd-weather-row">
+                          <span className="sd-wb-hint">Open-Meteo 免 Key 实时天气</span>
+                          <button
+                            type="button"
+                            className={`sd-pill${state.weatherPrefs?.enabled ? " active" : ""}`}
+                            onClick={handleToggleWeatherSync}
+                            disabled={weatherLoading}
+                          >
+                            {weatherLoading ? "同步中…" : state.weatherPrefs?.enabled ? "已开启" : "未开启"}
+                          </button>
+                        </div>
+                        {state.weatherPrefs?.enabled && (
+                          <>
+                            <div className="sd-weather-row">
+                              <input
+                                className="sd-city-input"
+                                value={cityInput}
+                                onChange={e => setCityInput(e.target.value)}
+                                placeholder={state.weatherPrefs.cityName ? `当前：${state.weatherPrefs.cityName}` : "输入城市名"}
+                              />
+                              <button type="button" className="sd-pill" onClick={() => void handleApplyCityQuery()} disabled={weatherLoading}>
+                                切换
+                              </button>
+                              <button type="button" className="sd-pill" onClick={handleGeoWeather} disabled={weatherLoading}>
+                                定位
+                              </button>
+                            </div>
+                            <div className="sd-chip-row">
+                              {PRESET_CITIES.map(city => (
+                                <button
+                                  key={city.name}
+                                  type="button"
+                                  className={`sd-pill${state.weatherPrefs?.cityName === city.name ? " active" : ""}`}
+                                  onClick={() => {
+                                    setState(updateWeatherPrefs({ enabled: true, cityName: city.name, lat: city.lat, lon: city.lon }));
+                                    void refreshLiveWeather(city.lat, city.lon, city.name, false);
+                                  }}
+                                >
+                                  {city.name}
+                                </button>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                      </>
+                    )}
+                  </div>
+
+                  {savedChroniclesForChar.slice(0, 6).map(rec => {
+                    const expanded = expandedChronicleId === rec.id;
+                    return (
+                      <div key={rec.id} className="sd-chronicle-item">
+                        <button
+                          type="button"
+                          className="sd-chronicle-toggle"
+                          onClick={() => setExpandedChronicleId(expanded ? null : rec.id)}
+                        >
+                          <div className="sd-chronicle-head" style={{ width: "100%" }}>
+                            <span>{rec.title}</span>
+                            <span className="sd-tag">{rec.badge}</span>
+                          </div>
+                          <div className="sd-chronicle-body">{rec.summary}</div>
+                          <div className="sd-chronicle-foot">
+                            <span>{formatDateTime(rec.createdAt)}</span>
+                            <span>{expanded ? "收起 ▴" : "展开全文（300+字） ▾"}</span>
+                          </div>
+                        </button>
+                        {expanded && <div className="sd-chronicle-detail">{rec.expandedDetail}</div>}
+                      </div>
+                    );
+                  })}
+
+                  {chronicles.filter(c => c.kind !== "stage").map(item => {
+                    const expanded = expandedChronicleId === item.id;
+                    return (
+                      <div key={item.id} className="sd-chronicle-item">
+                        <button
+                          type="button"
+                          className="sd-chronicle-toggle"
+                          onClick={() => setExpandedChronicleId(expanded ? null : item.id)}
+                        >
+                          <div className="sd-chronicle-head" style={{ width: "100%" }}>
+                            <span>{item.title}</span>
+                            <span className="sd-tag">{item.badge}</span>
+                          </div>
+                          <div className="sd-chronicle-body">{item.detail}</div>
+                          <div className="sd-chronicle-foot">
+                            <span>点击阅读完整叙事</span>
+                            <span>{expanded ? "收起 ▴" : "展开全文（300+字） ▾"}</span>
+                          </div>
+                        </button>
+                        {expanded && <div className="sd-chronicle-detail">{item.expandedDetail}</div>}
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+
+              {drawerTab === "city" && (
+                <>
+                  <div className="sd-wb-hint">
+                    城邦小互动只是添头：居民需求消耗的是独立「闲置余料」（当前 {surplusNourishment}），绝不扣减真实聊天数、收藏数或成长阶段。
+                  </div>
+
+                  <div className="sd-district-grid">
+                    {CITY_DISTRICTS.map(dist => (
+                      <button
+                        key={dist.id}
+                        type="button"
+                        className="sd-district-btn"
+                        onClick={() => handleObserveDistrict(dist.id)}
+                      >
+                        {dist.name}
+                      </button>
+                    ))}
+                  </div>
+
+                  {residentRequestsForChar.map(req => (
+                    <div key={req.id} className="sd-req-card">
+                      <div className="sd-req-head">
+                        <span>居民需求 · {req.title}</span>
+                        <span className="sd-tag">{req.district}</span>
+                      </div>
+                      <div className="sd-req-quote">「{req.quote}」—— {req.speaker}</div>
+                      <div className="sd-req-foot">
+                        <span className="sd-req-meta">需余料 {req.cost} · 回赠星尘 +{req.rewardDust}</span>
+                        <button
+                          type="button"
+                          className="sd-btn sd-btn-compact sd-btn-primary"
+                          onClick={() => handleFulfillRequest(req.id)}
+                          disabled={surplusNourishment < req.cost}
+                        >
+                          拨付
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+
+                  {pendingChoicesForChar.map(choice => (
+                    <div key={choice.id} className="sd-choice-card">
+                      <div className="sd-req-head">
+                        <span>小抉择 · {choice.title}</span>
+                        <span className="sd-tag">待拍板</span>
+                      </div>
+                      <div className="sd-req-quote">{choice.prompt}</div>
+                      <div className="sd-choice-actions">
+                        <button type="button" className="sd-choice-btn" onClick={() => handleResolveChoice(choice.id, "a")}>
+                          <strong>{choice.optionA.label}</strong>
+                          <span>{choice.optionA.effect}</span>
+                        </button>
+                        <button type="button" className="sd-choice-btn" onClick={() => handleResolveChoice(choice.id, "b")}>
+                          <strong>{choice.optionB.label}</strong>
+                          <span>{choice.optionB.effect}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+
+                  {savedChroniclesForChar.filter(r => r.kind === "city" || r.kind === "chain" || r.kind === "choice" || r.kind === "request").length === 0 ? (
+                    <div className="sd-empty" style={{ padding: "16px 10px" }}>
+                      点上方任意城区，即可 0 Token 观测一则 300+ 字奇闻，并可能触发连载、小抉择或居民需求。
+                    </div>
+                  ) : (
+                    savedChroniclesForChar
+                      .filter(r => r.kind === "city" || r.kind === "chain" || r.kind === "choice" || r.kind === "request")
+                      .slice(0, 12)
+                      .map(rec => {
+                        const expanded = expandedChronicleId === rec.id;
+                        return (
+                          <div key={rec.id} className="sd-chronicle-item">
+                            <button
+                              type="button"
+                              className="sd-chronicle-toggle"
+                              onClick={() => setExpandedChronicleId(expanded ? null : rec.id)}
+                            >
+                              <div className="sd-chronicle-head" style={{ width: "100%" }}>
+                                <span>{rec.title}</span>
+                                <span className="sd-tag">{rec.badge}</span>
+                              </div>
+                              <div className="sd-chronicle-body">{rec.summary}</div>
+                              <div className="sd-chronicle-foot">
+                                <span>{formatDateTime(rec.createdAt)}</span>
+                                <span>{expanded ? "收起 ▴" : "展开全文（300+字） ▾"}</span>
+                              </div>
+                            </button>
+                            {expanded && <div className="sd-chronicle-detail">{rec.expandedDetail}</div>}
+                          </div>
+                        );
+                      })
+                  )}
+                </>
+              )}
+
+              {drawerTab === "evo" && (
+                chronicles.filter(c => c.kind === "stage").map(item => {
+                  const expanded = expandedChronicleId === item.id;
+                  return (
+                    <div key={item.id} className="sd-chronicle-item">
+                      <button
+                        type="button"
+                        className="sd-chronicle-toggle"
+                        onClick={() => setExpandedChronicleId(expanded ? null : item.id)}
+                      >
+                        <div className="sd-chronicle-head" style={{ width: "100%" }}>
+                          <span>{item.title}</span>
+                          <span className="sd-tag">{item.badge}</span>
+                        </div>
+                        <div className="sd-chronicle-body">{item.detail}</div>
+                        <div className="sd-chronicle-foot">
+                          <span>点击展开阶段演化故事</span>
+                          <span>{expanded ? "收起 ▴" : "展开全文（300+字） ▾"}</span>
+                        </div>
+                      </button>
+                      {expanded && <div className="sd-chronicle-detail">{item.expandedDetail}</div>}
+                      {item.stageHint !== undefined && (
+                        <button
+                          type="button"
+                          className="sd-section-note"
+                          style={{ alignSelf: "flex-start", marginTop: 4 }}
+                          onClick={() => {
+                            setPreviewStage(item.stageHint ?? null);
+                            setPlanetSubTab("story");
+                            setStoryExpanded(true);
+                            setChronicleOpen(false);
+                          }}
+                        >
+                          在主画布回放阶段 {item.stageHint}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {spriteInfoOpen && selectedChar && selectedPlanet && selectedPlanet.customSprite && (
+        <div className="sd-overlay" onClick={() => setSpriteInfoOpen(false)}>
+          <div className="sd-modal" onClick={e => e.stopPropagation()}>
+            <div className="sd-modal-head">
+              <h3>角色自定 · {selectedPlanet.customSprite.label}</h3>
+              <button type="button" className="sd-icon-btn" onClick={() => setSpriteInfoOpen(false)} aria-label="关闭">
                 <X size={16} />
               </button>
             </div>
-            <div className="sd-modal-body sd-modal-scroll">
-              <div className="sd-grid-2">
-                <div className="sd-stat-tile">
-                  <div className="sd-stat-value" style={{ fontSize: "calc(14px * var(--app-text-scale, 1))" }}>
-                    相伴第 {cityMetrics.companionDays} 天
-                  </div>
-                  <div className="sd-stat-label">{cityMetrics.activityLabel}</div>
-                </div>
-                <div className="sd-stat-tile">
-                  <div className="sd-stat-value" style={{ fontSize: "calc(14px * var(--app-text-scale, 1))" }}>
-                    {cityMetrics.populationLabel} 人
-                  </div>
-                  <div className="sd-stat-label">
-                    生态 {cityMetrics.ecology}% · 能源 {cityMetrics.energy}% · 幸福 {cityMetrics.happiness}%
-                  </div>
-                </div>
+            <div className="sd-modal-body">
+              <div style={{ display: "flex", justifyContent: "center", padding: "6px 0" }}>
+                <img
+                  src={selectedPlanet.customSprite.dataUrl}
+                  alt={selectedPlanet.customSprite.label}
+                  className="sd-pixel"
+                  style={{ width: 96, height: 96, objectFit: "contain" }}
+                />
               </div>
-
-              <div className="sd-weather-bar">
-                <div className="sd-weather-row">
-                  <span className="sd-section-title" style={{ fontSize: "calc(12px * var(--app-text-scale, 1))" }}>
-                    现实天气挂钩（Open-Meteo 免 Key）
-                  </span>
-                  <button
-                    type="button"
-                    className={`sd-pill${state.weatherPrefs?.enabled ? " active" : ""}`}
-                    onClick={handleToggleWeatherSync}
-                    disabled={weatherLoading}
-                  >
-                    {weatherLoading ? "同步中…" : state.weatherPrefs?.enabled ? "已开启" : "未开启"}
-                  </button>
-                </div>
-                {state.weatherPrefs?.enabled && (
-                  <>
-                    <div className="sd-weather-row">
-                      <input
-                        className="sd-city-input"
-                        value={cityInput}
-                        onChange={e => setCityInput(e.target.value)}
-                        placeholder={state.weatherPrefs.cityName ? `当前：${state.weatherPrefs.cityName}` : "输入城市名"}
-                      />
-                      <button type="button" className="sd-pill" onClick={() => void handleApplyCityQuery()} disabled={weatherLoading}>
-                        切换城市
-                      </button>
-                      <button type="button" className="sd-pill" onClick={handleGeoWeather} disabled={weatherLoading}>
-                        定位
-                      </button>
-                    </div>
-                    <div className="sd-chip-row">
-                      {PRESET_CITIES.map(city => (
-                        <button
-                          key={city.name}
-                          type="button"
-                          className={`sd-pill${state.weatherPrefs?.cityName === city.name ? " active" : ""}`}
-                          onClick={() => {
-                            setState(updateWeatherPrefs({ enabled: true, cityName: city.name, lat: city.lat, lon: city.lon }));
-                            void refreshLiveWeather(city.lat, city.lon, city.name, false);
-                          }}
-                        >
-                          {city.name}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </div>
-
-              {chronicles.map(item => (
-                <div key={item.id} className="sd-chronicle-item">
+              {selectedPlanet.customSprite.reason && (
+                <div className="sd-chronicle-item">
                   <div className="sd-chronicle-head">
-                    <span>{item.title}</span>
-                    <span className="sd-tag">{item.badge}</span>
+                    <span>{selectedChar.name} 留下的理由</span>
                   </div>
-                  <div className="sd-chronicle-body">{item.detail}</div>
-                  {item.stageHint !== undefined && (
-                    <button
-                      type="button"
-                      className="sd-section-note"
-                      style={{ alignSelf: "flex-start" }}
-                      onClick={() => {
-                        setPreviewStage(item.stageHint ?? null);
-                        setPlanetSubTab("story");
-                        setChronicleOpen(false);
-                      }}
-                    >
-                      在主画布回放阶段 {item.stageHint}
-                    </button>
-                  )}
+                  <div className="sd-chronicle-body">{selectedPlanet.customSprite.reason}</div>
                 </div>
-              ))}
+              )}
+              {selectedPlanet.customSprite.description && (
+                <div className="sd-wb-hint">造型描述：{selectedPlanet.customSprite.description}</div>
+              )}
+            </div>
+            <div className="sd-modal-foot">
+              <button type="button" className="sd-btn sd-btn-compact" onClick={() => setSpriteInfoOpen(false)}>关闭</button>
+              <button type="button" className="sd-btn sd-btn-compact" onClick={handleRestorePlanetFromSprite}>还原为星球</button>
             </div>
           </div>
         </div>

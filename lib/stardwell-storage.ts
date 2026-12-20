@@ -5,11 +5,86 @@ export const STARDWELL_UPDATED_EVENT = "stardwell-updated";
 
 registerKvMigration(STARDWELL_STORAGE_KEY);
 
+export type StardwellCustomSprite = {
+  mode: "object";
+  /** 物品短名，如「小提琴」「热可可」 */
+  label: string;
+  /** 视觉描述摘要 */
+  description?: string;
+  /** 角色亲口留下的选择理由 */
+  reason?: string;
+  /** 像素化后的透明底 PNG data URL */
+  dataUrl: string;
+  wrapClouds?: boolean;
+  wrapRing?: boolean;
+  wrapMoons?: boolean;
+  createdAt: string;
+};
+
+export type StardwellMetricMods = {
+  eco: number;
+  eng: number;
+  hap: number;
+};
+
+export type StardwellChronicleRecord = {
+  id: string;
+  characterId: string;
+  badge: string;
+  title: string;
+  summary: string;
+  expandedDetail: string;
+  kind: "offline" | "city" | "choice" | "request" | "weather" | "milestone" | "chain";
+  district?: string;
+  createdAt: string;
+};
+
+export type StardwellChoiceOption = {
+  label: string;
+  effect: string;
+  outcome: string;
+  delta: StardwellMetricMods;
+  dust: number;
+};
+
+export type StardwellPendingChoice = {
+  id: string;
+  characterId: string;
+  choiceKey: string;
+  title: string;
+  prompt: string;
+  optionA: StardwellChoiceOption;
+  optionB: StardwellChoiceOption;
+  createdAt: string;
+};
+
+export type StardwellResidentRequest = {
+  id: string;
+  characterId: string;
+  requestKey: string;
+  district: string;
+  title: string;
+  speaker: string;
+  quote: string;
+  cost: number;
+  rewardDust: number;
+  delta: StardwellMetricMods;
+  fulfilledText: string;
+  createdAt: string;
+};
+
 export type StardwellPlanetProfile = {
   characterId: string;
   seed: number;
   rerollCount: number;
+  paletteSeed?: number;
   alias?: string;
+  customSprite?: StardwellCustomSprite;
+  worldBookIds?: string[];
+  stardust?: number;
+  spentNourishment?: number;
+  metricMods?: StardwellMetricMods;
+  storyProgress?: Record<string, number>;
   createdAt: string;
   updatedAt: string;
 };
@@ -56,8 +131,13 @@ export type StardwellState = {
   focusTodayDate: string;
   focusTodayMinutes: number;
   lastOpenedAt?: string;
+  lastBriefedAt?: string;
+  hasUnreadEvents?: boolean;
   weatherPrefs?: StardwellWeatherPrefs;
   weatherCache?: StardwellWeatherCache;
+  chronicles?: StardwellChronicleRecord[];
+  pendingChoices?: StardwellPendingChoice[];
+  residentRequests?: StardwellResidentRequest[];
 };
 
 export type StardwellStageInfo = {
@@ -177,11 +257,49 @@ export function loadStardwellState(): StardwellState {
         const p = value as Partial<StardwellPlanetProfile>;
         const charId = typeof p.characterId === "string" && p.characterId ? p.characterId : key;
         const seed = typeof p.seed === "number" && Number.isFinite(p.seed) ? ((Math.floor(p.seed) >>> 0) || 1) : hashStringToSeed(charId);
+        const rawSprite = p.customSprite && typeof p.customSprite === "object" ? p.customSprite : null;
+        const customSprite: StardwellCustomSprite | undefined =
+          rawSprite && rawSprite.mode === "object" && typeof rawSprite.dataUrl === "string" && rawSprite.dataUrl.startsWith("data:image/") && rawSprite.dataUrl.length <= 220_000
+            ? {
+                mode: "object",
+                label: typeof rawSprite.label === "string" && rawSprite.label.trim() ? rawSprite.label.trim().slice(0, 16) : "心爱之物",
+                ...(typeof rawSprite.description === "string" && rawSprite.description.trim() ? { description: rawSprite.description.trim().slice(0, 200) } : {}),
+                ...(typeof rawSprite.reason === "string" && rawSprite.reason.trim() ? { reason: rawSprite.reason.trim().slice(0, 180) } : {}),
+                dataUrl: rawSprite.dataUrl,
+                wrapClouds: rawSprite.wrapClouds !== false,
+                wrapRing: rawSprite.wrapRing === true,
+                wrapMoons: rawSprite.wrapMoons === true,
+                createdAt: typeof rawSprite.createdAt === "string" ? rawSprite.createdAt : new Date().toISOString(),
+              }
+            : undefined;
+        const rawMods = p.metricMods && typeof p.metricMods === "object" ? p.metricMods : null;
+        const clampMod = (v: unknown) => typeof v === "number" && Number.isFinite(v) ? Math.max(-25, Math.min(25, Math.round(v))) : 0;
+        const metricMods: StardwellMetricMods | undefined = rawMods
+          ? { eco: clampMod(rawMods.eco), eng: clampMod(rawMods.eng), hap: clampMod(rawMods.hap) }
+          : undefined;
+        const storyProgress: Record<string, number> = {};
+        if (p.storyProgress && typeof p.storyProgress === "object") {
+          for (const [sk, sv] of Object.entries(p.storyProgress)) {
+            if (typeof sv === "number" && Number.isFinite(sv)) {
+              storyProgress[sk] = Math.max(0, Math.min(10, Math.floor(sv)));
+            }
+          }
+        }
+        const worldBookIds = Array.isArray(p.worldBookIds)
+          ? Array.from(new Set(p.worldBookIds.filter((id): id is string => typeof id === "string" && Boolean(id.trim())))).slice(0, 24)
+          : undefined;
         planets[charId] = {
           characterId: charId,
           seed,
           rerollCount: typeof p.rerollCount === "number" && Number.isFinite(p.rerollCount) ? Math.max(0, Math.floor(p.rerollCount)) : 0,
+          ...(typeof p.paletteSeed === "number" && Number.isFinite(p.paletteSeed) ? { paletteSeed: (Math.floor(p.paletteSeed) >>> 0) || 1 } : {}),
           ...(typeof p.alias === "string" && p.alias.trim() ? { alias: p.alias.trim().slice(0, 24) } : {}),
+          ...(customSprite ? { customSprite } : {}),
+          ...(worldBookIds && worldBookIds.length > 0 ? { worldBookIds } : {}),
+          ...(typeof p.stardust === "number" && Number.isFinite(p.stardust) ? { stardust: Math.max(0, Math.floor(p.stardust)) } : {}),
+          ...(typeof p.spentNourishment === "number" && Number.isFinite(p.spentNourishment) ? { spentNourishment: Math.max(0, Math.floor(p.spentNourishment)) } : {}),
+          ...(metricMods ? { metricMods } : {}),
+          ...(Object.keys(storyProgress).length > 0 ? { storyProgress } : {}),
           createdAt: typeof p.createdAt === "string" ? p.createdAt : new Date().toISOString(),
           updatedAt: typeof p.updatedAt === "string" ? p.updatedAt : new Date().toISOString(),
         };
@@ -234,6 +352,22 @@ export function loadStardwellState(): StardwellState {
         }
       : undefined;
 
+    const chronicles = Array.isArray(parsed.chronicles)
+      ? parsed.chronicles
+          .filter((c): c is StardwellChronicleRecord => Boolean(c && typeof c === "object" && typeof c.id === "string" && typeof c.characterId === "string" && typeof c.title === "string"))
+          .slice(0, 120)
+      : [];
+    const pendingChoices = Array.isArray(parsed.pendingChoices)
+      ? parsed.pendingChoices
+          .filter((c): c is StardwellPendingChoice => Boolean(c && typeof c === "object" && typeof c.id === "string" && typeof c.characterId === "string" && typeof c.title === "string"))
+          .slice(0, 12)
+      : [];
+    const residentRequests = Array.isArray(parsed.residentRequests)
+      ? parsed.residentRequests
+          .filter((r): r is StardwellResidentRequest => Boolean(r && typeof r === "object" && typeof r.id === "string" && typeof r.characterId === "string" && typeof r.title === "string"))
+          .slice(0, 12)
+      : [];
+
     return {
       version: 1,
       planets,
@@ -242,8 +376,13 @@ export function loadStardwellState(): StardwellState {
       focusTodayDate: today,
       focusTodayMinutes: savedDate === today ? rawToday : 0,
       ...(typeof parsed.lastOpenedAt === "string" ? { lastOpenedAt: parsed.lastOpenedAt } : {}),
+      ...(typeof parsed.lastBriefedAt === "string" ? { lastBriefedAt: parsed.lastBriefedAt } : {}),
+      ...(parsed.hasUnreadEvents === true ? { hasUnreadEvents: true } : {}),
       ...(weatherPrefs ? { weatherPrefs } : {}),
       ...(weatherCache ? { weatherCache } : {}),
+      ...(chronicles.length > 0 ? { chronicles } : {}),
+      ...(pendingChoices.length > 0 ? { pendingChoices } : {}),
+      ...(residentRequests.length > 0 ? { residentRequests } : {}),
     };
   } catch {
     return createDefaultStardwellState();
@@ -285,6 +424,191 @@ export function rerollCharacterPlanet(characterId: string): StardwellPlanetProfi
     planets: { ...state.planets, [characterId]: nextProfile },
   });
   return nextProfile;
+}
+
+export function rerollCharacterPlanetPalette(characterId: string): StardwellPlanetProfile {
+  const state = loadStardwellState();
+  const prev = getOrCreatePlanetProfile(state, characterId);
+  const entropy = `pal:${characterId}:${Date.now()}:${Math.random()}`;
+  const nextPal = hashStringToSeed(entropy);
+  const nextProfile: StardwellPlanetProfile = {
+    ...prev,
+    paletteSeed: nextPal === prev.paletteSeed ? ((nextPal + 1597334677) >>> 0) || 1 : nextPal,
+    updatedAt: new Date().toISOString(),
+  };
+  saveStardwellState({
+    ...state,
+    planets: { ...state.planets, [characterId]: nextProfile },
+  });
+  return nextProfile;
+}
+
+export function setCharacterCustomSprite(characterId: string, sprite: StardwellCustomSprite | null): StardwellPlanetProfile {
+  const state = loadStardwellState();
+  const prev = getOrCreatePlanetProfile(state, characterId);
+  const nextProfile: StardwellPlanetProfile = {
+    ...prev,
+    updatedAt: new Date().toISOString(),
+  };
+  if (sprite) nextProfile.customSprite = sprite;
+  else delete nextProfile.customSprite;
+  saveStardwellState({
+    ...state,
+    planets: { ...state.planets, [characterId]: nextProfile },
+  });
+  return nextProfile;
+}
+
+export function setCharacterWorldBooks(characterId: string, worldBookIds: string[]): StardwellPlanetProfile {
+  const state = loadStardwellState();
+  const prev = getOrCreatePlanetProfile(state, characterId);
+  const cleaned = Array.from(new Set(worldBookIds.filter(id => id.trim()))).slice(0, 24);
+  const nextProfile: StardwellPlanetProfile = {
+    ...prev,
+    updatedAt: new Date().toISOString(),
+  };
+  if (cleaned.length > 0) nextProfile.worldBookIds = cleaned;
+  else delete nextProfile.worldBookIds;
+  saveStardwellState({
+    ...state,
+    planets: { ...state.planets, [characterId]: nextProfile },
+  });
+  return nextProfile;
+}
+
+export function appendChronicleLog(record: StardwellChronicleRecord): StardwellState {
+  const state = loadStardwellState();
+  const existing = state.chronicles ?? [];
+  const nextList = [record, ...existing.filter(item => item.id !== record.id)].slice(0, 120);
+  const nextState: StardwellState = { ...state, chronicles: nextList };
+  saveStardwellState(nextState);
+  return nextState;
+}
+
+export function upsertPendingChoice(choice: StardwellPendingChoice): StardwellState {
+  const state = loadStardwellState();
+  const list = state.pendingChoices ?? [];
+  if (list.some(item => item.characterId === choice.characterId && item.choiceKey === choice.choiceKey)) return state;
+  const nextState: StardwellState = { ...state, pendingChoices: [choice, ...list].slice(0, 12) };
+  saveStardwellState(nextState);
+  return nextState;
+}
+
+export function resolvePendingChoice(
+  choiceId: string,
+  pick: "a" | "b",
+  buildLog: (choice: StardwellPendingChoice, chosen: StardwellChoiceOption) => StardwellChronicleRecord,
+): { state: StardwellState; chosen: StardwellChoiceOption | null } {
+  const state = loadStardwellState();
+  const target = (state.pendingChoices ?? []).find(c => c.id === choiceId);
+  if (!target) return { state, chosen: null };
+  const chosen = pick === "a" ? target.optionA : target.optionB;
+  const prev = getOrCreatePlanetProfile(state, target.characterId);
+  const prevMods = prev.metricMods ?? { eco: 0, eng: 0, hap: 0 };
+  const clampM = (n: number) => Math.max(-25, Math.min(25, Math.round(n)));
+  const nextProfile: StardwellPlanetProfile = {
+    ...prev,
+    stardust: (prev.stardust ?? 0) + Math.max(0, chosen.dust),
+    metricMods: {
+      eco: clampM(prevMods.eco + chosen.delta.eco),
+      eng: clampM(prevMods.eng + chosen.delta.eng),
+      hap: clampM(prevMods.hap + chosen.delta.hap),
+    },
+    updatedAt: new Date().toISOString(),
+  };
+  const log = buildLog(target, chosen);
+  const nextState: StardwellState = {
+    ...state,
+    planets: { ...state.planets, [target.characterId]: nextProfile },
+    pendingChoices: (state.pendingChoices ?? []).filter(c => c.id !== choiceId),
+    chronicles: [log, ...(state.chronicles ?? [])].slice(0, 120),
+  };
+  saveStardwellState(nextState);
+  return { state: nextState, chosen };
+}
+
+export function upsertResidentRequest(req: StardwellResidentRequest): StardwellState {
+  const state = loadStardwellState();
+  const list = state.residentRequests ?? [];
+  if (list.some(item => item.characterId === req.characterId && item.requestKey === req.requestKey)) return state;
+  const nextState: StardwellState = { ...state, residentRequests: [req, ...list].slice(0, 12) };
+  saveStardwellState(nextState);
+  return nextState;
+}
+
+export function computeSurplusNourishment(input: {
+  totalPoints: number;
+  activeDays: number;
+  spentNourishment?: number;
+}): number {
+  // 独立玩法余额：绝不扣减真实聊天条数、收藏数、成长值与星球阶段。
+  const earned = 45 + Math.floor(Math.max(0, input.totalPoints) / 14) + Math.max(0, input.activeDays) * 2;
+  return Math.max(0, earned - Math.max(0, input.spentNourishment ?? 0));
+}
+
+export function fulfillResidentRequest(
+  reqId: string,
+  availableNourishment: number,
+  buildLog: (req: StardwellResidentRequest) => StardwellChronicleRecord,
+): { ok: boolean; state: StardwellState; reason?: string } {
+  const state = loadStardwellState();
+  const target = (state.residentRequests ?? []).find(r => r.id === reqId);
+  if (!target) return { ok: false, state, reason: "需求已处理" };
+  if (availableNourishment < target.cost) {
+    return { ok: false, state, reason: `余料不足（需要 ${target.cost}，当前 ${availableNourishment}）` };
+  }
+  const prev = getOrCreatePlanetProfile(state, target.characterId);
+  const prevMods = prev.metricMods ?? { eco: 0, eng: 0, hap: 0 };
+  const clampM = (n: number) => Math.max(-25, Math.min(25, Math.round(n)));
+  const nextProfile: StardwellPlanetProfile = {
+    ...prev,
+    spentNourishment: (prev.spentNourishment ?? 0) + target.cost,
+    stardust: (prev.stardust ?? 0) + target.rewardDust,
+    metricMods: {
+      eco: clampM(prevMods.eco + target.delta.eco),
+      eng: clampM(prevMods.eng + target.delta.eng),
+      hap: clampM(prevMods.hap + target.delta.hap),
+    },
+    updatedAt: new Date().toISOString(),
+  };
+  const log = buildLog(target);
+  const nextState: StardwellState = {
+    ...state,
+    planets: { ...state.planets, [target.characterId]: nextProfile },
+    residentRequests: (state.residentRequests ?? []).filter(r => r.id !== reqId),
+    chronicles: [log, ...(state.chronicles ?? [])].slice(0, 120),
+  };
+  saveStardwellState(nextState);
+  return { ok: true, state: nextState };
+}
+
+export function advanceStoryChainProgress(characterId: string, chainId: string): number {
+  const state = loadStardwellState();
+  const prev = getOrCreatePlanetProfile(state, characterId);
+  const nextStep = Math.min(10, (prev.storyProgress?.[chainId] ?? 0) + 1);
+  saveStardwellState({
+    ...state,
+    planets: {
+      ...state.planets,
+      [characterId]: {
+        ...prev,
+        storyProgress: { ...(prev.storyProgress ?? {}), [chainId]: nextStep },
+        updatedAt: new Date().toISOString(),
+      },
+    },
+  });
+  return nextStep;
+}
+
+export function markStardwellBriefed(hasUnread = false): StardwellState {
+  const state = loadStardwellState();
+  const nextState: StardwellState = {
+    ...state,
+    lastBriefedAt: new Date().toISOString(),
+    hasUnreadEvents: hasUnread,
+  };
+  saveStardwellState(nextState);
+  return nextState;
 }
 
 export function renameCharacterPlanet(characterId: string, alias: string): StardwellPlanetProfile {
@@ -494,9 +818,14 @@ export function updateWeatherCache(cache: StardwellWeatherCache): StardwellState
 export function touchStardwellOpenedAt(): number {
   const state = loadStardwellState();
   const nowMs = Date.now();
-  const prevMs = state.lastOpenedAt ? new Date(state.lastOpenedAt).getTime() : NaN;
+  const anchorIso = state.lastBriefedAt || state.lastOpenedAt;
+  const prevMs = anchorIso ? new Date(anchorIso).getTime() : NaN;
   const offlineHours = Number.isNaN(prevMs) ? 0 : Math.max(0, (nowMs - prevMs) / 3_600_000);
-  saveStardwellState({ ...state, lastOpenedAt: new Date(nowMs).toISOString() });
+  saveStardwellState({
+    ...state,
+    lastOpenedAt: new Date(nowMs).toISOString(),
+    ...(offlineHours >= 2 ? { hasUnreadEvents: true } : {}),
+  });
   return offlineHours;
 }
 
