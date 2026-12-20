@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import {
   BarChart2,
   BookOpen,
@@ -62,6 +62,7 @@ import {
   getPlanetCodexMeta,
   renderAmbientOverlayDataUrl,
   renderPixelPlanetDataUrl,
+  renderPlanetMoonSprites,
   type PlanetRenderOptions,
 } from "@/lib/stardwell-planet";
 import {
@@ -187,6 +188,10 @@ function PixelPlanetThumb({
   );
 }
 
+const HERO_CONTENT_PX = 96;
+const HERO_CANVAS_PX = 144;
+const HERO_CONTENT_SCALE = HERO_CONTENT_PX / HERO_CANVAS_PX;
+
 function LayeredHeroPlanet({
   seed,
   stage,
@@ -200,11 +205,14 @@ function LayeredHeroPlanet({
   renderOptions?: PlanetRenderOptions;
   customSprite?: StardwellCustomSprite;
 }) {
-  const px = 96;
+  // 扩大画布至 144px（留白容纳完整星环与彗尾），同时按比例放大显示容器，保持球体像素大小完全不变
+  const displaySize = Math.round((size * HERO_CANVAS_PX) / HERO_CONTENT_PX);
+  const px = HERO_CANVAS_PX;
   const wKey = renderOptions?.weather ?? "clear";
   const fKey = renderOptions?.festivalTint ? renderOptions.festivalTint.join(",") : "";
   const pKey = renderOptions?.paletteSeed !== undefined ? String(renderOptions.paletteSeed >>> 0) : "";
   const isObject = Boolean(customSprite?.dataUrl);
+  const displayScaleRatio = displaySize / px;
 
   const layers = useMemo(() => {
     if (isObject && customSprite) {
@@ -215,35 +223,77 @@ function LayeredHeroPlanet({
         wrapMoons: customSprite.wrapMoons === true,
         weather: renderOptions?.weather,
         festivalTint: renderOptions?.festivalTint,
+        contentScale: HERO_CONTENT_SCALE,
       };
       return {
         back: renderAmbientOverlayDataUrl(seed, stage, px, { ...ovOpts, layer: "back" }),
         front: renderAmbientOverlayDataUrl(seed, stage, px, { ...ovOpts, layer: "front" }),
-        moons: customSprite.wrapMoons ? renderAmbientOverlayDataUrl(seed, stage, px, { ...ovOpts, layer: "moons" }) : "",
         body: customSprite.dataUrl,
+        moonSprites: customSprite.wrapMoons
+          ? renderPlanetMoonSprites(seed, stage, px, {
+              paletteSeed: renderOptions?.paletteSeed,
+              contentScale: HERO_CONTENT_SCALE,
+              customObjectMode: true,
+            })
+          : [],
       };
     }
     return {
-      back: renderPixelPlanetDataUrl(seed, stage, px, { ...renderOptions, layer: "back" }),
-      body: renderPixelPlanetDataUrl(seed, stage, px, { ...renderOptions, layer: "body" }),
-      front: renderPixelPlanetDataUrl(seed, stage, px, { ...renderOptions, layer: "front" }),
-      moons: renderPixelPlanetDataUrl(seed, stage, px, { ...renderOptions, layer: "moons" }),
+      back: renderPixelPlanetDataUrl(seed, stage, px, { ...renderOptions, layer: "back", contentScale: HERO_CONTENT_SCALE }),
+      body: renderPixelPlanetDataUrl(seed, stage, px, { ...renderOptions, layer: "body", contentScale: HERO_CONTENT_SCALE }),
+      front: renderPixelPlanetDataUrl(seed, stage, px, { ...renderOptions, layer: "front", contentScale: HERO_CONTENT_SCALE }),
+      moonSprites: renderPlanetMoonSprites(seed, stage, px, {
+        paletteSeed: renderOptions?.paletteSeed,
+        contentScale: HERO_CONTENT_SCALE,
+      }),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed, stage, px, wKey, fKey, pKey, isObject, customSprite?.dataUrl, customSprite?.wrapClouds, customSprite?.wrapRing, customSprite?.wrapMoons]);
 
   return (
-    <div className="sd-hero-layers" style={{ width: size, height: size }}>
+    <div className="sd-hero-layers" style={{ width: displaySize, height: displaySize }}>
       {layers.back && <img src={layers.back} alt="" className="sd-pixel sd-layer sd-layer-back" />}
       {isObject ? (
-        <div className="sd-layer sd-layer-sprite">
+        <div className="sd-layer sd-layer-sprite" style={{ inset: "auto", width: size, height: size, left: "50%", top: "50%", marginLeft: -size / 2, marginTop: -size / 2 }}>
           <img src={layers.body} alt={customSprite?.label || ""} className="sd-pixel" />
         </div>
       ) : (
         layers.body && <img src={layers.body} alt="" className="sd-pixel sd-layer sd-layer-body" />
       )}
       {layers.front && <img src={layers.front} alt="" className="sd-pixel sd-layer sd-layer-front" />}
-      {layers.moons && <img src={layers.moons} alt="" className="sd-pixel sd-layer sd-layer-moons" />}
+      {layers.moonSprites.map((moon, idx) => {
+        const moonDisplayPx = moon.spritePx * displayScaleRatio;
+        const rx = moon.orbitRatio * displaySize;
+        const ry = moon.verticalRatio * displaySize;
+        const cosT = Math.cos(moon.axialTilt).toFixed(4);
+        const sinT = Math.sin(moon.axialTilt).toFixed(4);
+        const delaySec = -(moon.phaseRatio * moon.periodSec).toFixed(2);
+        return (
+          <div
+            key={idx}
+            className="sd-moon-node"
+            style={{
+              width: moonDisplayPx,
+              height: moonDisplayPx,
+              marginLeft: -moonDisplayPx / 2,
+              marginTop: -moonDisplayPx / 2,
+              animationDuration: `${moon.periodSec}s`,
+              animationDelay: `${delaySec}s`,
+              "--m-rx": `${rx.toFixed(1)}px`,
+              "--m-ry": `${ry.toFixed(1)}px`,
+              "--m-cos": cosT,
+              "--m-sin": sinT,
+            } as CSSProperties}
+          >
+            <img
+              src={moon.dataUrl}
+              alt=""
+              className="sd-pixel"
+              style={{ width: "100%", height: "100%" }}
+            />
+          </div>
+        );
+      })}
     </div>
   );
 }
