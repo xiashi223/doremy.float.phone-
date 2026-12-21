@@ -651,6 +651,45 @@
   color: var(--c-text);
 }
 
+.sd-stat-tile-interactive {
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 0;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.sd-stat-tile-interactive:active {
+  background: var(--c-input);
+}
+
+.sd-stat-label-row {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: calc(11px * var(--app-text-scale, 1));
+  color: var(--c-text);
+}
+
+.sd-stat-inline-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--c-text);
+  flex: none;
+}
+
+.sd-stat-inline-edit:active {
+  background: var(--c-input);
+  color: var(--c-text-title);
+}
+
 .sd-planet-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1235,6 +1274,7 @@
   width: 312px;
   height: 312px;
   overflow: visible;
+  pointer-events: none;
 }
 .sd-layer {
   position: absolute;
@@ -1257,8 +1297,8 @@
   justify-content: center;
 }
 .sd-layer-sprite img {
-  max-width: 84%;
-  max-height: 84%;
+  max-width: 56%;
+  max-height: 56%;
   object-fit: contain;
 }
 .sd-layer-front {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import {
   BarChart2,
   BookOpen,
@@ -35,6 +35,7 @@ import {
   fetchOpenMeteoWeather,
   getAlmanacSnapshot,
   getFallbackWeather,
+  parseLocalDateKeyMs,
   searchCityCoords,
   toIsoDate,
   type CityDistrictId,
@@ -62,6 +63,7 @@ import {
   getPlanetCodexMeta,
   renderAmbientOverlayDataUrl,
   renderPixelPlanetDataUrl,
+  renderPlanetMoonSprites,
   type PlanetRenderOptions,
 } from "@/lib/stardwell-planet";
 import {
@@ -83,7 +85,9 @@ import {
   renameCharacterPlanet,
   rerollCharacterPlanet,
   resolvePendingChoice,
+  setCharacterCompanionDateMode,
   setCharacterCustomSprite,
+  setCharacterFirstMetAt,
   setCharacterWorldBooks,
   toggleFavoriteMessage,
   touchStardwellOpenedAt,
@@ -193,10 +197,14 @@ function PixelPlanetThumb({
   );
 }
 
+const HERO_CONTENT_PX = 96;
+const HERO_CANVAS_PX = 144;
+const HERO_CONTENT_SCALE = HERO_CONTENT_PX / HERO_CANVAS_PX;
+
 function LayeredHeroPlanet({
   seed,
   stage,
-  size = 208,
+  size = 312,
   renderOptions,
   customSprite,
 }: {
@@ -206,7 +214,7 @@ function LayeredHeroPlanet({
   renderOptions?: PlanetRenderOptions;
   customSprite?: StardwellCustomSprite;
 }) {
-  const px = 96;
+  const px = HERO_CANVAS_PX;
   const wKey = renderOptions?.weather ?? "clear";
   const fKey = renderOptions?.festivalTint ? renderOptions.festivalTint.join(",") : "";
   const pKey = renderOptions?.paletteSeed !== undefined ? String(renderOptions.paletteSeed >>> 0) : "";
@@ -221,19 +229,30 @@ function LayeredHeroPlanet({
         wrapMoons: customSprite.wrapMoons === true,
         weather: renderOptions?.weather,
         festivalTint: renderOptions?.festivalTint,
+        contentScale: HERO_CONTENT_SCALE,
       };
       return {
         back: renderAmbientOverlayDataUrl(seed, stage, px, { ...ovOpts, layer: "back" }),
         front: renderAmbientOverlayDataUrl(seed, stage, px, { ...ovOpts, layer: "front" }),
-        moons: customSprite.wrapMoons ? renderAmbientOverlayDataUrl(seed, stage, px, { ...ovOpts, layer: "moons" }) : "",
+        moons: customSprite.wrapMoons
+          ? renderPlanetMoonSprites(seed, stage, px, {
+              paletteSeed: renderOptions?.paletteSeed,
+              contentScale: HERO_CONTENT_SCALE,
+              customObjectMode: true,
+            })
+          : [],
         body: customSprite.dataUrl,
       };
     }
+    const opts = { ...renderOptions, contentScale: HERO_CONTENT_SCALE };
     return {
-      back: renderPixelPlanetDataUrl(seed, stage, px, { ...renderOptions, layer: "back" }),
-      body: renderPixelPlanetDataUrl(seed, stage, px, { ...renderOptions, layer: "body" }),
-      front: renderPixelPlanetDataUrl(seed, stage, px, { ...renderOptions, layer: "front" }),
-      moons: renderPixelPlanetDataUrl(seed, stage, px, { ...renderOptions, layer: "moons" }),
+      back: renderPixelPlanetDataUrl(seed, stage, px, { ...opts, layer: "back" }),
+      body: renderPixelPlanetDataUrl(seed, stage, px, { ...opts, layer: "body" }),
+      front: renderPixelPlanetDataUrl(seed, stage, px, { ...opts, layer: "front" }),
+      moons: renderPlanetMoonSprites(seed, stage, px, {
+        paletteSeed: renderOptions?.paletteSeed,
+        contentScale: HERO_CONTENT_SCALE,
+      }),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed, stage, px, wKey, fKey, pKey, isObject, customSprite?.dataUrl, customSprite?.wrapClouds, customSprite?.wrapRing, customSprite?.wrapMoons]);
@@ -249,7 +268,33 @@ function LayeredHeroPlanet({
         layers.body && <img src={layers.body} alt="" className="sd-pixel sd-layer sd-layer-body" />
       )}
       {layers.front && <img src={layers.front} alt="" className="sd-pixel sd-layer sd-layer-front" />}
-      {layers.moons && <img src={layers.moons} alt="" className="sd-pixel sd-layer sd-layer-moons" />}
+      {layers.moons.map((moon, idx) => {
+        const moonDisplayPx = (moon.spritePx / px) * size;
+        const rx = moon.orbitRatio * size;
+        const ry = moon.verticalRatio * size;
+        const delay = -(moon.phaseRatio * moon.periodSec);
+        const moonStyle = {
+          width: moonDisplayPx,
+          height: moonDisplayPx,
+          marginLeft: -moonDisplayPx / 2,
+          marginTop: -moonDisplayPx / 2,
+          "--m-rx": `${rx.toFixed(2)}px`,
+          "--m-ry": `${ry.toFixed(2)}px`,
+          "--m-cos": Math.cos(moon.axialTilt).toFixed(4),
+          "--m-sin": Math.sin(moon.axialTilt).toFixed(4),
+          animationDuration: `${moon.periodSec}s, ${moon.periodSec}s`,
+          animationDelay: `${delay.toFixed(2)}s, ${delay.toFixed(2)}s`,
+        } as CSSProperties;
+        return (
+          <img
+            key={`${seed}-${stage}-${idx}`}
+            src={moon.dataUrl}
+            alt=""
+            className="sd-pixel sd-moon-node"
+            style={moonStyle}
+          />
+        );
+      })}
     </div>
   );
 }
@@ -283,6 +328,8 @@ export function StardwellApp({
 
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
+  const [firstMetOpen, setFirstMetOpen] = useState(false);
+  const [firstMetDraft, setFirstMetDraft] = useState("");
 
   const [editingFav, setEditingFav] = useState<StardwellFavorite | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
@@ -427,6 +474,8 @@ export function StardwellApp({
       favoriteCount: selectedGrowth.favoriteCount,
       activeDays: selectedSummary?.activeDays ?? 0,
       firstMessageAt: selectedSummary?.firstMessageAt ?? null,
+      firstMetAt: selectedPlanet.firstMetAt ?? null,
+      companionDateMode: selectedPlanet.companionDateMode ?? "first_chat",
       lastMessageAt: selectedSummary?.lastMessageAt ?? null,
       planetCreatedAt: selectedPlanet.createdAt,
       weather: effectiveWeather,
@@ -846,6 +895,54 @@ export function StardwellApp({
     notify("已更新星球名称");
   };
 
+  const todayDateKey = toIsoDate(new Date());
+
+  const openFirstMetModal = () => {
+    if (!selectedChar || !selectedPlanet) return;
+    const fallback = selectedSummary?.firstMessageAt ? formatShortDate(selectedSummary.firstMessageAt) : todayDateKey;
+    setFirstMetDraft(selectedPlanet.firstMetAt || (fallback !== "--" ? fallback : todayDateKey));
+    setFirstMetOpen(true);
+  };
+
+  const handleToggleCompanionDateTile = () => {
+    if (!selectedChar || !selectedPlanet) return;
+    if (!selectedPlanet.firstMetAt) {
+      openFirstMetModal();
+      return;
+    }
+    const currentMode = selectedPlanet.companionDateMode === "first_met" ? "first_met" : "first_chat";
+    const nextMode = currentMode === "first_met" ? "first_chat" : "first_met";
+    setCharacterCompanionDateMode(selectedChar.id, nextMode);
+    setState(loadStardwellState());
+    notify(nextMode === "first_met" ? "已切换为「首次相遇」" : "已切换为「首次对话」");
+  };
+
+  const saveFirstMetModal = () => {
+    if (!selectedChar) return;
+    const trimmed = firstMetDraft.trim();
+    const ms = parseLocalDateKeyMs(trimmed);
+    if (Number.isNaN(ms)) {
+      notify("请选择有效的日期");
+      return;
+    }
+    if (trimmed > todayDateKey) {
+      notify("首次相遇日期不能晚于今天");
+      return;
+    }
+    setCharacterFirstMetAt(selectedChar.id, trimmed);
+    setState(loadStardwellState());
+    setFirstMetOpen(false);
+    notify("已保存「首次相遇」并切换统计基准");
+  };
+
+  const clearFirstMetDate = () => {
+    if (!selectedChar) return;
+    setCharacterFirstMetAt(selectedChar.id, null);
+    setState(loadStardwellState());
+    setFirstMetOpen(false);
+    notify("已清除「首次相遇」，恢复为「首次对话」");
+  };
+
   const handleToggleFloorFavorite = (floor: StardwellFloorItem) => {
     if (!selectedChar) return;
     const result = toggleFavoriteMessage({
@@ -1024,7 +1121,7 @@ export function StardwellApp({
                     <LayeredHeroPlanet
                       seed={selectedPlanet.seed}
                       stage={displayStage}
-                      size={208}
+                      size={312}
                       renderOptions={planetRenderOptions}
                       customSprite={selectedPlanet.customSprite}
                     />
@@ -1660,12 +1757,52 @@ export function StardwellApp({
                     </div>
                   </div>
                   <div className="sd-grid-3" style={{ marginTop: 8 }}>
-                    <div className="sd-stat-tile">
-                      <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>
-                        {formatShortDate(selectedSummary.firstMessageAt)}
-                      </div>
-                      <div className="sd-stat-label">首次对话</div>
-                    </div>
+                    {(() => {
+                      const hasFirstMet = Boolean(selectedPlanet.firstMetAt);
+                      const isFirstMetMode = hasFirstMet && selectedPlanet.companionDateMode === "first_met";
+                      const displayDate = isFirstMetMode
+                        ? (selectedPlanet.firstMetAt ?? "--")
+                        : formatShortDate(selectedSummary.firstMessageAt);
+                      return (
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          className="sd-stat-tile sd-stat-tile-interactive"
+                          style={isFirstMetMode ? { borderColor: "var(--c-text-title)" } : undefined}
+                          onClick={handleToggleCompanionDateTile}
+                          onKeyDown={e => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              handleToggleCompanionDateTile();
+                            }
+                          }}
+                          aria-label={hasFirstMet ? "点击切换首次对话与首次相遇" : "点击设置首次相遇日期"}
+                        >
+                          <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>
+                            {displayDate}
+                          </div>
+                          <div className="sd-stat-label-row">
+                            <span>{isFirstMetMode ? "首次相遇" : "首次对话"}</span>
+                            <button
+                              type="button"
+                              className="sd-stat-inline-edit"
+                              aria-label={hasFirstMet ? "修改首次相遇日期" : "设置首次相遇日期"}
+                              onClick={e => {
+                                e.stopPropagation();
+                                openFirstMetModal();
+                              }}
+                            >
+                              <PenLine size={11} />
+                            </button>
+                          </div>
+                          <div className="sd-stat-sub">
+                            {hasFirstMet
+                              ? (isFirstMetMode ? "点切首次对话" : "点切首次相遇")
+                              : "点设首次相遇"}
+                          </div>
+                        </div>
+                      );
+                    })()}
                     <div className="sd-stat-tile">
                       <div className="sd-stat-value" style={{ fontSize: "calc(13px * var(--app-text-scale, 1))" }}>
                         {formatShortDate(selectedSummary.lastMessageAt)}
@@ -1793,6 +1930,54 @@ export function StardwellApp({
           <span>统计</span>
         </button>
       </nav>
+
+      {firstMetOpen && selectedChar && selectedPlanet && (
+        <div className="sd-overlay" onClick={() => setFirstMetOpen(false)}>
+          <div className="sd-modal" onClick={e => e.stopPropagation()}>
+            <div className="sd-modal-head">
+              <h3>设置首次相遇日期</h3>
+              <button type="button" className="sd-icon-btn" onClick={() => setFirstMetOpen(false)} aria-label="关闭">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="sd-modal-body">
+              <div className="sd-field">
+                <label htmlFor="sd-first-met-date">
+                  在其他平台相遇的日期（设置后可在统计卡片点击切换「首次对话 / 首次相遇」）
+                </label>
+                <input
+                  id="sd-first-met-date"
+                  type="date"
+                  max={todayDateKey}
+                  value={firstMetDraft}
+                  onChange={e => setFirstMetDraft(e.target.value)}
+                />
+              </div>
+              {(() => {
+                const previewMs = parseLocalDateKeyMs(firstMetDraft);
+                if (Number.isNaN(previewMs) || firstMetDraft > todayDateKey) return null;
+                const previewDays = Math.max(1, Math.floor((Date.now() - previewMs) / 86_400_000) + 1);
+                return (
+                  <div className="sd-wb-hint">
+                    切换为「首次相遇」后，相伴天数将按此日期显示为：相伴第 {previewDays} 天（不改动聊天记录与星球成长值）。
+                  </div>
+                );
+              })()}
+            </div>
+            <div className="sd-modal-foot" style={{ justifyContent: selectedPlanet.firstMetAt ? "space-between" : "flex-end" }}>
+              {selectedPlanet.firstMetAt && (
+                <button type="button" className="sd-btn sd-btn-compact sd-btn-danger" onClick={clearFirstMetDate}>
+                  恢复默认
+                </button>
+              )}
+              <div style={{ display: "flex", gap: 8 }}>
+                <button type="button" className="sd-btn sd-btn-compact" onClick={() => setFirstMetOpen(false)}>取消</button>
+                <button type="button" className="sd-btn sd-btn-compact sd-btn-primary" onClick={saveFirstMetModal}>保存</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {renameOpen && selectedChar && (
         <div className="sd-overlay" onClick={() => setRenameOpen(false)}>
