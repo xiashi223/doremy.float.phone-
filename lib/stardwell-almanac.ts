@@ -340,6 +340,17 @@ function formatPop(n: number): string {
   return n.toLocaleString("zh-CN");
 }
 
+export function parseLocalDateKeyMs(dateKey: string): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey.trim());
+  if (!m) return NaN;
+  const y = Number(m[1]);
+  const mo = Number(m[2]) - 1;
+  const d = Number(m[3]);
+  const dt = new Date(y, mo, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo || dt.getDate() !== d) return NaN;
+  return dt.getTime();
+}
+
 export function computeCityMetrics(input: {
   seed: number;
   totalPoints: number;
@@ -347,14 +358,22 @@ export function computeCityMetrics(input: {
   favoriteCount: number;
   activeDays: number;
   firstMessageAt: string | null;
+  firstMetAt?: string | null;
+  companionDateMode?: "first_chat" | "first_met";
   lastMessageAt: string | null;
   planetCreatedAt: string;
   weather: StardwellWeatherCache;
   metricMods?: { eco: number; eng: number; hap: number };
 }): CityMetrics {
   const now = Date.now();
-  const anchorIso = input.firstMessageAt || input.planetCreatedAt;
-  const anchorMs = new Date(anchorIso).getTime();
+  let anchorMs = NaN;
+  if (input.companionDateMode === "first_met" && input.firstMetAt) {
+    anchorMs = parseLocalDateKeyMs(input.firstMetAt);
+  }
+  if (Number.isNaN(anchorMs)) {
+    const anchorIso = input.firstMessageAt || input.planetCreatedAt;
+    anchorMs = new Date(anchorIso).getTime();
+  }
   const companionDays = Number.isNaN(anchorMs)
     ? 1
     : Math.max(1, Math.floor((now - anchorMs) / 86_400_000) + 1);

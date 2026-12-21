@@ -73,6 +73,8 @@ export type StardwellResidentRequest = {
   createdAt: string;
 };
 
+export type StardwellCompanionDateMode = "first_chat" | "first_met";
+
 export type StardwellPlanetProfile = {
   characterId: string;
   seed: number;
@@ -85,6 +87,8 @@ export type StardwellPlanetProfile = {
   spentNourishment?: number;
   metricMods?: StardwellMetricMods;
   storyProgress?: Record<string, number>;
+  firstMetAt?: string;
+  companionDateMode?: StardwellCompanionDateMode;
   createdAt: string;
   updatedAt: string;
 };
@@ -204,6 +208,20 @@ export function createDefaultStardwellState(): StardwellState {
   };
 }
 
+function sanitizeDateKey(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!m) return undefined;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (!Number.isInteger(y) || !Number.isInteger(mo) || !Number.isInteger(d)) return undefined;
+  const dt = new Date(y, mo - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return undefined;
+  return trimmed;
+}
+
 function sanitizeStringArray(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   const out: string[] = [];
@@ -288,6 +306,13 @@ export function loadStardwellState(): StardwellState {
         const worldBookIds = Array.isArray(p.worldBookIds)
           ? Array.from(new Set(p.worldBookIds.filter((id): id is string => typeof id === "string" && Boolean(id.trim())))).slice(0, 24)
           : undefined;
+        const firstMetAt = sanitizeDateKey(p.firstMetAt);
+        const companionDateMode: StardwellCompanionDateMode | undefined =
+          p.companionDateMode === "first_met" && firstMetAt
+            ? "first_met"
+            : p.companionDateMode === "first_chat"
+            ? "first_chat"
+            : undefined;
         planets[charId] = {
           characterId: charId,
           seed,
@@ -300,6 +325,8 @@ export function loadStardwellState(): StardwellState {
           ...(typeof p.spentNourishment === "number" && Number.isFinite(p.spentNourishment) ? { spentNourishment: Math.max(0, Math.floor(p.spentNourishment)) } : {}),
           ...(metricMods ? { metricMods } : {}),
           ...(Object.keys(storyProgress).length > 0 ? { storyProgress } : {}),
+          ...(firstMetAt ? { firstMetAt } : {}),
+          ...(companionDateMode ? { companionDateMode } : {}),
           createdAt: typeof p.createdAt === "string" ? p.createdAt : new Date().toISOString(),
           updatedAt: typeof p.updatedAt === "string" ? p.updatedAt : new Date().toISOString(),
         };
@@ -621,6 +648,47 @@ export function renameCharacterPlanet(characterId: string, alias: string): Stard
   };
   if (cleaned) nextProfile.alias = cleaned;
   else delete nextProfile.alias;
+  saveStardwellState({
+    ...state,
+    planets: { ...state.planets, [characterId]: nextProfile },
+  });
+  return nextProfile;
+}
+
+export function setCharacterFirstMetAt(characterId: string, dateKey: string | null): StardwellPlanetProfile {
+  const state = loadStardwellState();
+  const prev = getOrCreatePlanetProfile(state, characterId);
+  const cleaned = dateKey ? sanitizeDateKey(dateKey) : undefined;
+  const nextProfile: StardwellPlanetProfile = {
+    ...prev,
+    updatedAt: new Date().toISOString(),
+  };
+  if (cleaned) {
+    nextProfile.firstMetAt = cleaned;
+    nextProfile.companionDateMode = "first_met";
+  } else {
+    delete nextProfile.firstMetAt;
+    nextProfile.companionDateMode = "first_chat";
+  }
+  saveStardwellState({
+    ...state,
+    planets: { ...state.planets, [characterId]: nextProfile },
+  });
+  return nextProfile;
+}
+
+export function setCharacterCompanionDateMode(
+  characterId: string,
+  mode: StardwellCompanionDateMode,
+): StardwellPlanetProfile {
+  const state = loadStardwellState();
+  const prev = getOrCreatePlanetProfile(state, characterId);
+  const nextMode: StardwellCompanionDateMode = mode === "first_met" && prev.firstMetAt ? "first_met" : "first_chat";
+  const nextProfile: StardwellPlanetProfile = {
+    ...prev,
+    companionDateMode: nextMode,
+    updatedAt: new Date().toISOString(),
+  };
   saveStardwellState({
     ...state,
     planets: { ...state.planets, [characterId]: nextProfile },
