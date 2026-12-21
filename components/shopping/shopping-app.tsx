@@ -1308,15 +1308,15 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
             top: "12px",
             right: "12px",
             zIndex: 2,
-            background: isSaved ? "#ff6b00" : "#fff",
-            border: "1px solid #eee",
+            background: isSaved ? "#1c1c1e" : "#fff",
+            border: isSaved ? "1px solid #1c1c1e" : "1px solid #e8e8eb",
             borderRadius: "50%",
             width: "30px",
             height: "30px",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            color: isSaved ? "#fff" : "#777",
+            color: isSaved ? "#fff" : "#71717a",
             boxShadow: "0 2px 8px rgba(0,0,0,0.05)",
           }}
         >
@@ -1330,9 +1330,9 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
         </strong>
         <div style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#888", marginBottom: item.etaLabel || item.deliveryFeeLabel ? "4px" : "8px" }}>{item.merchantLabel}</div>
         {(item.etaLabel || item.deliveryFeeLabel) && (
-          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", fontSize: "calc(10px*var(--app-text-scale,1))", color: "#c2410c", marginBottom: "8px" }}>
-            {item.etaLabel && <span style={{ background: "#fff7ed", padding: "1px 6px", borderRadius: "6px" }}>🛵 {item.etaLabel}</span>}
-            {item.deliveryFeeLabel && <span style={{ color: "#888" }}>{item.deliveryFeeLabel}</span>}
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", fontSize: "calc(10px*var(--app-text-scale,1))", color: "#3f3f46", marginBottom: "8px" }}>
+            {item.etaLabel && <span style={{ background: "#f2f2f4", padding: "1px 6px", borderRadius: "6px" }}>🛵 {item.etaLabel}</span>}
+            {item.deliveryFeeLabel && <span style={{ color: "#71717a" }}>{item.deliveryFeeLabel}</span>}
           </div>
         )}
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "auto" }}>
@@ -1345,7 +1345,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
               addToCart(item);
             }}
             style={{
-              background: recentlyAdded ? "#16a34a" : inCart ? "#222" : "#f46200",
+              background: recentlyAdded ? "#18181b" : inCart ? "#3f3f46" : "#1c1c1e",
               color: "#fff",
               width: "26px",
               height: "26px",
@@ -1370,7 +1370,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
   }
 
   return (
-    <div className="cp-shopping-module" style={{ background: "#f8f9fa", fontFamily: "sans-serif" }}>
+    <div className="cp-shopping-module" style={{ background: "#f4f5f6", fontFamily: "sans-serif" }}>
       <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", height: "var(--page-header-content-height, 42px)", marginTop: "var(--page-header-safe-top, 48px)", padding: "1px 24px" }}>
         {!selectedProduct && !activeOrder && selectedTab === "home" ? (
           <>
@@ -1464,8 +1464,8 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                         border: "none",
                         borderRadius: "14px",
                         height: "32px",
-                        background: activeMode === "mall" ? "#ff6b00" : "transparent",
-                        color: activeMode === "mall" ? "#fff" : "#666",
+                        background: activeMode === "mall" ? "#1c1c1e" : "transparent",
+                        color: activeMode === "mall" ? "#fff" : "#52525b",
                         fontSize: "calc(12px*var(--app-text-scale,1))",
                         fontWeight: 700,
                         display: "inline-flex",
@@ -1484,8 +1484,8 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                         border: "none",
                         borderRadius: "14px",
                         height: "32px",
-                        background: activeMode === "takeout" ? "#ff6b00" : "transparent",
-                        color: activeMode === "takeout" ? "#fff" : "#666",
+                        background: activeMode === "takeout" ? "#1c1c1e" : "transparent",
+                        color: activeMode === "takeout" ? "#fff" : "#52525b",
                         fontSize: "calc(12px*var(--app-text-scale,1))",
                         fontWeight: 700,
                         display: "inline-flex",
@@ -1516,7 +1516,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                       gap: "5px",
                     }}
                   >
-                    <Globe size={13} color="#ff6b00" />
+                    <Globe size={13} color="#18181b" />
                     <span>{activeRegion.flag} {activeRegion.shortLabel}</span>
                   </button>
                 </div>
@@ -1532,22 +1532,22 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                     gap: "8px",
                     padding: "8px 12px",
                     borderRadius: "14px",
-                    border: "1px solid #f0ece8",
+                    border: "1px solid #e8e8eb",
                     background: "#fff",
-                    color: "#444",
+                    color: "#3f3f46",
                     fontSize: "calc(11.5px*var(--app-text-scale,1))",
                     textAlign: "left",
                   }}
                 >
                   <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0, overflow: "hidden" }}>
-                    <MapPin size={14} color={selectedAddress?.ownerType === "character" ? "#9333ea" : "#ff6b00"} style={{ flexShrink: 0 }} />
+                    <MapPin size={14} color="#18181b" style={{ flexShrink: 0 }} />
                     <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {selectedAddress
                         ? `送至：${selectedAddress.ownerType === "character" ? "🎁 " : ""}${selectedAddress.recipientName} · ${selectedAddress.detail}`
                         : "点击设置收货地址（可添加角色地址发惊喜）"}
                     </span>
                   </span>
-                  <span style={{ flexShrink: 0, fontSize: "calc(11px*var(--app-text-scale,1))", color: "#ff6b00", fontWeight: 600 }}>切换</span>
+                  <span style={{ flexShrink: 0, fontSize: "calc(11px*var(--app-text-scale,1))", color: "#18181b", fontWeight: 600 }}>切换</span>
                 </button>
 
                 <form onSubmit={handleSearch} style={{ display: "flex", alignItems: "center", background: "#fff", borderRadius: "22px", padding: "0 8px 0 14px", minHeight: "40px", color: "#999", fontSize: "calc(13px*var(--app-text-scale,1))", gap: "8px", boxShadow: "0 3px 12px rgba(0,0,0,0.018)" }}>
@@ -1566,7 +1566,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                     disabled={loading || blackMarketTransition}
                     style={{ flex: 1, minWidth: 0, border: "none", outline: "none", background: "transparent", color: "#222", fontSize: "calc(13px*var(--app-text-scale,1))", height: "38px" }}
                   />
-                  <button type="submit" disabled={!searchInput.trim() || loading || blackMarketTransition} style={{ border: "none", background: searchInput.trim() && !loading && !blackMarketTransition ? "#ff6b00" : "#eee", color: searchInput.trim() && !loading && !blackMarketTransition ? "#fff" : "#aaa", borderRadius: "16px", height: "30px", padding: "0 12px", minWidth: "84px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 700, whiteSpace: "nowrap" }}>
+                  <button type="submit" disabled={!searchInput.trim() || loading || blackMarketTransition} style={{ border: "none", background: searchInput.trim() && !loading && !blackMarketTransition ? "#1c1c1e" : "#e4e4e7", color: searchInput.trim() && !loading && !blackMarketTransition ? "#fff" : "#71717a", borderRadius: "16px", height: "30px", padding: "0 12px", minWidth: "84px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 600, whiteSpace: "nowrap" }}>
                     {activeMode === "takeout" ? "搜外卖" : "搜索新物品"}
                   </button>
                 </form>
@@ -1598,10 +1598,10 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                         style={{
                           flex: "0 0 auto",
                           minHeight: "34px",
-                          border: active ? "none" : "1px solid #eee",
+                          border: active ? "1px solid #1c1c1e" : "1px solid #e8e8eb",
                           borderRadius: "17px",
-                          background: active ? "#ff6b00" : "#fff",
-                          color: active ? "#fff" : "#555",
+                          background: active ? "#1c1c1e" : "#fff",
+                          color: active ? "#fff" : "#3f3f46",
                           padding: "0 14px",
                           fontSize: "calc(12px*var(--app-text-scale,1))",
                           fontWeight: active ? 700 : 600,
@@ -1609,7 +1609,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                           maxWidth: category.id === "search" ? "136px" : undefined,
                           overflow: "hidden",
                           textOverflow: "ellipsis",
-                          boxShadow: active ? "0 8px 18px rgba(255,107,0,0.22)" : "0 3px 10px rgba(0,0,0,0.018)",
+                          boxShadow: active ? "0 8px 18px rgba(0,0,0,0.12)" : "0 3px 10px rgba(0,0,0,0.018)",
                           cursor: "pointer",
                         }}
                       >
@@ -1619,15 +1619,15 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                   })}
                 </div>
                 {selectedCategoryConfig && (
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", padding: "8px 12px", borderRadius: "14px", background: "#fff", border: "1px solid #f0ebe6" }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", padding: "8px 12px", borderRadius: "14px", background: "#fff", border: "1px solid #e8e8eb" }}>
                     <div style={{ minWidth: 0 }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                        <strong style={{ fontSize: "calc(12.5px*var(--app-text-scale,1))", color: "#222" }}>{selectedCategoryConfig.title}</strong>
+                        <strong style={{ fontSize: "calc(12.5px*var(--app-text-scale,1))", color: "#18181b" }}>{selectedCategoryConfig.title}</strong>
                         {selectedCategoryConfig.customPrompt?.trim() && (
-                          <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", background: "#fff7ed", color: "#ea580c", padding: "1px 6px", borderRadius: "8px", fontWeight: 700 }}>自定义提示词</span>
+                          <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", background: "#f2f2f4", color: "#27272a", padding: "1px 6px", borderRadius: "8px", fontWeight: 600 }}>自定义提示词</span>
                         )}
                       </div>
-                      <div style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#888", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      <div style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#71717a", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                         {selectedCategoryConfig.subtitle || "支持局部刷新本分类，不覆盖其他分类"}
                       </div>
                     </div>
@@ -1637,13 +1637,13 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                       onClick={() => void handleRefreshSingleCategory(selectedCategoryConfig)}
                       style={{
                         flexShrink: 0,
-                        border: "1px solid rgba(255,107,0,0.28)",
-                        background: "#fff7ed",
-                        color: "#c2410c",
+                        border: "1px solid #e4e4e7",
+                        background: "#f2f2f4",
+                        color: "#18181b",
                         borderRadius: "14px",
                         padding: "6px 10px",
                         fontSize: "calc(11.5px*var(--app-text-scale,1))",
-                        fontWeight: 700,
+                        fontWeight: 600,
                         display: "inline-flex",
                         alignItems: "center",
                         gap: "5px",
@@ -1696,7 +1696,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                           <h2 style={{ fontSize: "calc(19px*var(--app-text-scale,1))", fontWeight: "bold", color: "#222", margin: "0 0 4px 4px" }}>{category.title}</h2>
                           <p style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#999", margin: "0 0 0 4px", lineHeight: 1.35 }}>{category.subtitle}</p>
                         </div>
-                        <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#f46200", fontWeight: 500, whiteSpace: "nowrap", paddingTop: "3px" }}>{category.items.length}</span>
+                        <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#71717a", fontWeight: 500, whiteSpace: "nowrap", paddingTop: "3px" }}>{category.items.length}</span>
                       </div>
                       <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "16px" }}>
                         {category.items.map(item => <ProductCard key={item.id} item={item} />)}
@@ -1744,7 +1744,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                               <button type="button" aria-label="移出购物车" onClick={(event) => {
                                 event.stopPropagation();
                                 setConfirmCartDeleteItemId(item.id);
-                              }} style={{ border: "none", background: "transparent", color: "#ff6b00", padding: 0 }}>
+                              }} style={{ border: "none", background: "transparent", color: "#71717a", padding: 0 }}>
                                 <Trash2 size={16} />
                               </button>
                             </div>
@@ -1781,23 +1781,23 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                       <button
                         type="button"
                         onClick={() => setAddressBookOpen(true)}
-                        style={{ width: "100%", background: "#fff", borderRadius: "16px", padding: "14px 16px", border: selectedAddress?.ownerType === "character" ? "1.5px solid #d8b4fe" : "1px solid #f0f0f0", textAlign: "left", display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "10px", boxShadow: "0 4px 16px rgba(0,0,0,0.025)" }}
+                        style={{ width: "100%", background: "#fff", borderRadius: "16px", padding: "14px 16px", border: selectedAddress?.ownerType === "character" ? "1.5px solid #1c1c1e" : "1px solid #e8e8eb", textAlign: "left", display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "10px", boxShadow: "0 4px 16px rgba(0,0,0,0.025)" }}
                       >
                         <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: "4px" }}>
                           <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                            <MapPin size={14} color={selectedAddress?.ownerType === "character" ? "#9333ea" : "#ff6b00"} />
-                            <strong style={{ fontSize: "calc(12.5px*var(--app-text-scale,1))", color: "#222" }}>
+                            <MapPin size={14} color="#18181b" />
+                            <strong style={{ fontSize: "calc(12.5px*var(--app-text-scale,1))", color: "#18181b" }}>
                               {selectedAddress ? `${selectedAddress.recipientName}（${selectedAddress.label}）` : "选择收货地址"}
                             </strong>
                             {selectedAddress?.ownerType === "character" && (
-                              <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", background: "#f3e8ff", color: "#7e22ce", padding: "1px 6px", borderRadius: "8px", fontWeight: 700 }}>🎁 支持惊喜送达</span>
+                              <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", background: "#1c1c1e", color: "#fff", padding: "1px 6px", borderRadius: "8px", fontWeight: 600 }}>🎁 支持惊喜送达</span>
                             )}
                           </div>
-                          <span style={{ fontSize: "calc(11.5px*var(--app-text-scale,1))", color: "#666", lineHeight: 1.4 }}>
+                          <span style={{ fontSize: "calc(11.5px*var(--app-text-scale,1))", color: "#71717a", lineHeight: 1.4 }}>
                             {selectedAddress ? `${selectedAddress.regionName} · ${selectedAddress.detail}` : "添加或选择地址，便于精准估算物流时间与惊喜投递"}
                           </span>
                         </div>
-                        <span style={{ flexShrink: 0, fontSize: "calc(11.5px*var(--app-text-scale,1))", color: "#ff6b00", fontWeight: 700 }}>更换 ›</span>
+                        <span style={{ flexShrink: 0, fontSize: "calc(11.5px*var(--app-text-scale,1))", color: "#18181b", fontWeight: 600 }}>更换 ›</span>
                       </button>
 
                       <div style={{ background: "#fff", borderRadius: "16px", padding: "20px", boxShadow: "0 4px 20px rgba(0,0,0,0.03)" }}>
@@ -1809,7 +1809,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                         </div>
                         <div style={{ display: "flex", justifyContent: "space-between", fontSize: "calc(12px*var(--app-text-scale,1))", color: "#666", marginBottom: "10px" }}>
                           <span>预计送达</span>
-                          <span style={{ color: "#c2410c", fontWeight: 600 }}>{cartDeliveryPreview.etaText}</span>
+                          <span style={{ color: "#18181b", fontWeight: 600 }}>{cartDeliveryPreview.etaText}</span>
                         </div>
                         <div style={{ display: "flex", justifyContent: "space-between", fontSize: "calc(12px*var(--app-text-scale,1))", color: "#666", marginBottom: "12px" }}>
                           <span>Order Amount</span>
@@ -1820,11 +1820,11 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                           <span>{formatShoppingAmount(cartTotals.totalPayment, activeRegion.currencySymbol)}</span>
                         </div>
                         <div style={{ display: "grid", gap: "10px" }}>
-                          <button type="button" onClick={() => openCheckoutSheet()} style={{ width: "100%", background: "#ff6b00", color: "#fff", borderRadius: "24px", padding: "14px 0", fontSize: "calc(14px*var(--app-text-scale,1))", fontWeight: "bold", border: "none" }}>Checkout</button>
+                          <button type="button" onClick={() => openCheckoutSheet()} style={{ width: "100%", background: "#1c1c1e", color: "#fff", borderRadius: "24px", padding: "14px 0", fontSize: "calc(14px*var(--app-text-scale,1))", fontWeight: "bold", border: "none" }}>Checkout</button>
                           <button
                             type="button"
                             onClick={() => openPaymentRequestSheet()}
-                            style={{ width: "100%", background: "#fff7ed", color: "#b45309", borderRadius: "24px", padding: "13px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 800, border: "1px solid rgba(255,107,0,0.18)", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px" }}
+                            style={{ width: "100%", background: "#f2f2f4", color: "#18181b", borderRadius: "24px", padding: "13px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 700, border: "1px solid #e4e4e7", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px" }}
                           >
                             <HeartHandshake size={16} strokeWidth={2.4} />
                             请TA代付
@@ -1863,22 +1863,22 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                       >
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", gap: "8px" }}>
                           <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0, flexWrap: "wrap" }}>
-                            <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", padding: "2px 6px", borderRadius: "8px", background: order.mode === "takeout" ? "#fef3c7" : "#f3f4f6", color: order.mode === "takeout" ? "#b45309" : "#555", fontWeight: 700 }}>
+                            <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", padding: "2px 6px", borderRadius: "8px", background: "#f2f2f4", color: "#27272a", fontWeight: 600 }}>
                               {order.mode === "takeout" ? "🛵 外卖" : "📦 网购"}
                             </span>
                             {order.surprise?.enabled && (
-                              <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", padding: "2px 6px", borderRadius: "8px", background: "#f3e8ff", color: "#7e22ce", fontWeight: 700 }}>
+                              <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", padding: "2px 6px", borderRadius: "8px", background: "#1c1c1e", color: "#fff", fontWeight: 600 }}>
                                 🎁 惊喜·{order.surprise.targetCharacterName}
                               </span>
                             )}
                             {order.isCrossBorder && (
-                              <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", padding: "2px 6px", borderRadius: "8px", background: "#eff6ff", color: "#1d4ed8", fontWeight: 700 }}>
+                              <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", padding: "2px 6px", borderRadius: "8px", background: "#f2f2f4", color: "#3f3f46", fontWeight: 600 }}>
                                 跨境
                               </span>
                             )}
-                            <strong style={{ fontSize: "calc(13px*var(--app-text-scale,1))", color: "#222", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{order.merchantLabel}</strong>
+                            <strong style={{ fontSize: "calc(13px*var(--app-text-scale,1))", color: "#18181b", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{order.merchantLabel}</strong>
                           </div>
-                          <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: shipping.delivered ? "#16a34a" : "#ff6b00", fontWeight: 600, flexShrink: 0 }}>{shipping.statusLabel}</span>
+                          <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: shipping.delivered ? "#71717a" : "#18181b", fontWeight: 600, flexShrink: 0 }}>{shipping.statusLabel}</span>
                         </div>
                         <div style={{ display: "flex", gap: "10px", width: "100%", alignItems: "stretch" }}>
                           <div style={{ width: "56px", height: "56px", background: "#f5f5f5", borderRadius: "12px", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "calc(24px*var(--app-text-scale,1))", flexShrink: 0 }}>
@@ -1925,7 +1925,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
               )}
             </div>
 
-            <nav style={{ position: "absolute", bottom: 0, left: 0, right: 0, background: "#fff", display: "flex", justifyContent: "space-around", padding: "12px 0 calc(12px + env(safe-area-inset-bottom, 0px))", borderTop: "1px solid #eaeaea", zIndex: 10 }}>
+            <nav style={{ position: "absolute", bottom: "calc(12px + env(safe-area-inset-bottom, 0px))", left: "18px", right: "18px", background: "rgba(255,255,255,0.92)", backdropFilter: "blur(18px)", WebkitBackdropFilter: "blur(18px)", display: "flex", justifyContent: "space-around", padding: "8px 10px", borderRadius: "999px", border: "1px solid rgba(0,0,0,0.05)", boxShadow: "0 10px 30px rgba(0,0,0,0.08)", zIndex: 10 }}>
               {SHOPPING_TABS.map(tab => {
                 const Icon = tab.icon;
                 const active = selectedTab === tab.id;
@@ -1937,12 +1937,12 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                     onClick={() => {
                       selectShoppingTab(tab.id);
                     }}
-                    style={{ background: "transparent", border: "none", display: "flex", flexDirection: "column", alignItems: "center", gap: "6px", color: active ? "#ff6b00" : "#999" }}
+                    style={{ background: "transparent", border: "none", display: "flex", flexDirection: "column", alignItems: "center", gap: "2px", color: active ? "#18181b" : "#71717a", minWidth: "56px" }}
                   >
-                    <div style={{ background: active ? "#ff6b00" : "transparent", color: active ? "#fff" : "inherit", padding: "8px", borderRadius: "12px" }}>
-                      <Icon size={active ? 20 : 22} strokeWidth={active ? 2.5 : 2} />
+                    <div style={{ background: active ? "#f1f1f3" : "transparent", color: active ? "#18181b" : "inherit", padding: "6px 12px", borderRadius: "999px", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                      <Icon size={20} strokeWidth={active ? 2.2 : 1.9} />
                     </div>
-                    <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", fontWeight: active ? 600 : 500 }}>{tab.label}</span>
+                    <span style={{ fontSize: "calc(10.5px*var(--app-text-scale,1))", fontWeight: active ? 700 : 500 }}>{tab.label}</span>
                   </button>
                 );
               })}
@@ -1957,18 +1957,18 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                 style={{
                   position: "absolute",
                   right: "24px",
-                  bottom: "calc(86px + env(safe-area-inset-bottom, 0px))",
+                  bottom: "calc(96px + env(safe-area-inset-bottom, 0px))",
                   zIndex: 12,
-                  width: "54px",
-                  height: "54px",
+                  width: "50px",
+                  height: "50px",
                   borderRadius: "50%",
-                  border: "none",
-                  background: loading ? "#ffb27a" : "#ff6b00",
-                  color: "#fff",
+                  border: "1px solid rgba(0,0,0,0.06)",
+                  background: loading ? "#f1f1f3" : "#fff",
+                  color: loading ? "#71717a" : "#18181b",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  boxShadow: "0 14px 30px rgba(255,107,0,0.34)",
+                  boxShadow: "0 10px 26px rgba(0,0,0,0.1)",
                   cursor: loading ? "default" : "pointer",
                 }}
               >
@@ -1985,7 +1985,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                 <ChevronLeft size={20} />
               </button>
               <strong style={{ position: "absolute", left: "50%", bottom: "20px", transform: "translateX(-50%)", fontSize: "calc(16px*var(--app-text-scale,1))", color: "#222", fontWeight: 600 }}>Product Details</strong>
-              <button type="button" aria-label={savedIds.has(selectedProduct.id) ? "取消收藏" : "收藏"} onClick={() => toggleSave(selectedProduct)} style={{ background: savedIds.has(selectedProduct.id) ? "#ff6b00" : "#fff", width: "34px", height: "34px", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", color: savedIds.has(selectedProduct.id) ? "#fff" : "#333", border: "1px solid #eee", boxShadow: "0 2px 10px rgba(0,0,0,0.05)" }}>
+              <button type="button" aria-label={savedIds.has(selectedProduct.id) ? "取消收藏" : "收藏"} onClick={() => toggleSave(selectedProduct)} style={{ background: savedIds.has(selectedProduct.id) ? "#1c1c1e" : "#fff", width: "34px", height: "34px", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", color: savedIds.has(selectedProduct.id) ? "#fff" : "#18181b", border: savedIds.has(selectedProduct.id) ? "1px solid #1c1c1e" : "1px solid #e8e8eb", boxShadow: "0 2px 10px rgba(0,0,0,0.05)" }}>
                 <Heart size={17} fill={savedIds.has(selectedProduct.id) ? "white" : "none"} />
               </button>
             </header>
@@ -1995,7 +1995,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
 
             <div style={{ padding: "22px 24px 34px", flex: 1, display: "flex", flexDirection: "column" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "6px" }}>
-                <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#ff6b00", fontWeight: 600 }}>{selectedProduct.tagLabel}</span>
+                <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#52525b", fontWeight: 600 }}>{selectedProduct.tagLabel}</span>
                 <div style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: "calc(12px*var(--app-text-scale,1))", color: "#222", fontWeight: 500 }}>
                   <Star size={12} fill="#ffb800" color="#ffb800" />
                   <span>{getShoppingRating(selectedProduct)}</span>
@@ -2021,7 +2021,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                   type="button"
                   onClick={() => addToCart(selectedProduct)}
                   style={{
-                    background: selectedProductRecentlyAdded ? "#16a34a" : "#222",
+                    background: selectedProductRecentlyAdded ? "#3f3f46" : "#1c1c1e",
                     color: "#fff",
                     border: "none",
                     borderRadius: "24px",
@@ -2059,7 +2059,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
               <div style={{ background: "#fff", borderRadius: "20px", padding: "20px", boxShadow: "0 4px 20px rgba(0,0,0,0.02)" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "14px" }}>
                   <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#999" }}>Order Status</span>
-                  <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: activeOrderShipping?.delivered ? "#16a34a" : "#ff6b00", fontWeight: 600 }}>{activeOrderShipping?.statusLabel ?? activeOrder.statusLabel}</span>
+                  <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: activeOrderShipping?.delivered ? "#71717a" : "#18181b", fontWeight: 600 }}>{activeOrderShipping?.statusLabel ?? activeOrder.statusLabel}</span>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
                   <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#999" }}>频道与地区</span>
@@ -2092,14 +2092,14 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                     <button
                       type="button"
                       onClick={() => openCheckoutSheet(activeOrder)}
-                      style={{ flex: 1, minWidth: "110px", border: "none", background: "#ff6b00", color: "#fff", borderRadius: "14px", padding: "9px 10px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 700 }}
+                      style={{ flex: 1, minWidth: "110px", border: "none", background: "#1c1c1e", color: "#fff", borderRadius: "14px", padding: "9px 10px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 600 }}
                     >
                       改由自己付款
                     </button>
                     <button
                       type="button"
                       onClick={() => openPaymentRequestSheet(activeOrder)}
-                      style={{ flex: 1, minWidth: "110px", border: "1px solid rgba(255,107,0,0.25)", background: "#fff7ed", color: "#c2410c", borderRadius: "14px", padding: "9px 10px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 700 }}
+                      style={{ flex: 1, minWidth: "110px", border: "1px solid #e4e4e7", background: "#f2f2f4", color: "#18181b", borderRadius: "14px", padding: "9px 10px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 600 }}
                     >
                       换人/重新代付
                     </button>
@@ -2122,7 +2122,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
               {activeOrder.address && (
                 <div style={{ background: "#fff", borderRadius: "20px", padding: "16px 20px", boxShadow: "0 4px 20px rgba(0,0,0,0.02)", display: "flex", flexDirection: "column", gap: "6px" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                    <MapPin size={15} color={activeOrder.address.ownerType === "character" ? "#9333ea" : "#ff6b00"} />
+                    <MapPin size={15} color="#18181b" />
                     <strong style={{ fontSize: "calc(13px*var(--app-text-scale,1))", color: "#222" }}>
                       {activeOrder.address.recipientName}（{activeOrder.address.label}）
                     </strong>
@@ -2135,26 +2135,26 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
               )}
 
               {activeOrder.surprise?.enabled && (
-                <div style={{ background: "linear-gradient(135deg, #faf5ff 0%, #fff7ed 100%)", border: "1px solid #e9d5ff", borderRadius: "20px", padding: "16px 20px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                <div style={{ background: "#fff", border: "1px solid #e4e4e7", borderRadius: "20px", padding: "16px 20px", display: "flex", flexDirection: "column", gap: "8px" }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 700, color: "#7e22ce" }}>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 700, color: "#18181b" }}>
                       <Gift size={15} />
                       <span>惊喜送达 · {activeOrder.surprise.targetCharacterName}</span>
                     </span>
-                    <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", padding: "2px 8px", borderRadius: "10px", background: activeOrder.surprise.deliveredNotifiedAt ? "#dcfce7" : "#f3e8ff", color: activeOrder.surprise.deliveredNotifiedAt ? "#15803d" : "#7e22ce", fontWeight: 700 }}>
+                    <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", padding: "2px 8px", borderRadius: "10px", background: activeOrder.surprise.deliveredNotifiedAt ? "#f2f2f4" : "#1c1c1e", color: activeOrder.surprise.deliveredNotifiedAt ? "#3f3f46" : "#fff", fontWeight: 600 }}>
                       {activeOrder.surprise.deliveredNotifiedAt ? "已送达并触发惊喜" : "防剧透隐藏中"}
                     </span>
                   </div>
                   {activeOrder.surprise.anonymous && (
-                    <div style={{ fontSize: "calc(11.5px*var(--app-text-scale,1))", color: "#6b21a8" }}>匿名寄出：送达前与送达卡片均不暴露你的署名</div>
+                    <div style={{ fontSize: "calc(11.5px*var(--app-text-scale,1))", color: "#52525b" }}>匿名寄出：送达前与送达卡片均不暴露你的署名</div>
                   )}
                   {activeOrder.surprise.giftMessage && (
-                    <div style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#581c87", background: "rgba(255,255,255,0.75)", borderRadius: "12px", padding: "8px 10px", lineHeight: 1.45 }}>
+                    <div style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#27272a", background: "#f4f4f5", borderRadius: "12px", padding: "8px 10px", lineHeight: 1.45 }}>
                       附言卡片：「{activeOrder.surprise.giftMessage}」
                     </div>
                   )}
                   {!activeOrderShipping?.delivered ? (
-                    <div style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#7c3aed" }}>
+                    <div style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#71717a" }}>
                       包裹/外卖送达前不会向角色泄露任何信息，到达后自动推送到私聊并写入角色记忆。
                     </div>
                   ) : !activeOrder.surprise.chatMessageId ? (
@@ -2164,7 +2164,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                         notifySurpriseOrderNow(activeOrder.id);
                         setState(loadShoppingState());
                       }}
-                      style={{ alignSelf: "flex-start", border: "none", background: "#9333ea", color: "#fff", borderRadius: "12px", padding: "7px 12px", fontSize: "calc(11.5px*var(--app-text-scale,1))", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "5px" }}
+                      style={{ alignSelf: "flex-start", border: "none", background: "#1c1c1e", color: "#fff", borderRadius: "12px", padding: "7px 12px", fontSize: "calc(11.5px*var(--app-text-scale,1))", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: "5px" }}
                     >
                       <Sparkles size={13} />
                       <span>发送惊喜礼物卡到私聊</span>
@@ -2181,7 +2181,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                         {activeOrder.mode === "takeout" ? "外卖配送进度" : "物流进度"}
                       </h4>
                       {!activeOrderShipping.delivered && activeOrderShipping.remainingMinutes > 0 && (
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "calc(11px*var(--app-text-scale,1))", color: "#c2410c", marginTop: "3px" }}>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "calc(11px*var(--app-text-scale,1))", color: "#52525b", marginTop: "3px" }}>
                           <Clock size={11} />
                           <span>预计 {formatDurationLabel(activeOrderShipping.remainingMinutes)} 后送达</span>
                         </span>
@@ -2195,7 +2195,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                           setNowTick(Date.now());
                           setState(loadShoppingState());
                         }}
-                        style={{ border: "1px solid rgba(255,107,0,0.26)", background: "#fff7ed", color: "#c2410c", borderRadius: "12px", padding: "6px 10px", fontSize: "calc(11px*var(--app-text-scale,1))", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "4px" }}
+                        style={{ border: "1px solid #e4e4e7", background: "#f2f2f4", color: "#18181b", borderRadius: "12px", padding: "6px 10px", fontSize: "calc(11px*var(--app-text-scale,1))", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: "4px" }}
                       >
                         <Zap size={12} />
                         <span>立即模拟送达</span>
@@ -2211,9 +2211,9 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                         <div key={`${event.status}-${event.timestamp}`} style={{ display: "grid", gridTemplateColumns: "18px 1fr", gap: "10px", position: "relative" }}>
                           <div style={{ position: "relative", display: "flex", justifyContent: "center" }}>
                             {index < activeOrderShipping.timeline.length - 1 ? (
-                              <span style={{ position: "absolute", top: "18px", width: "2px", height: "28px", background: completed ? "rgba(255,107,0,0.26)" : "#ececec" }} />
+                              <span style={{ position: "absolute", top: "18px", width: "2px", height: "28px", background: completed ? "rgba(24,24,27,0.24)" : "#e4e4e7" }} />
                             ) : null}
-                            <span style={{ width: "10px", height: "10px", marginTop: "3px", borderRadius: "50%", background: completed ? current ? "#ff6b00" : "#16a34a" : "#d8d8d8", boxShadow: current ? "0 0 0 5px rgba(255,107,0,0.12)" : "none", zIndex: 1 }} />
+                            <span style={{ width: "10px", height: "10px", marginTop: "3px", borderRadius: "50%", background: completed ? current ? "#18181b" : "#52525b" : "#d4d4d8", boxShadow: current ? "0 0 0 5px rgba(24,24,27,0.1)" : "none", zIndex: 1 }} />
                           </div>
                           <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", minWidth: 0 }}>
                             <span style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: completed ? "#222" : "#999", fontWeight: current ? 700 : 500 }}>{event.label}</span>
@@ -2261,7 +2261,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: "calc(16px*var(--app-text-scale,1))", color: "#222", fontWeight: "bold", borderTop: "1px dashed #eee", paddingTop: "16px" }}>
                   <span>Amount Paid</span>
-                  <span style={{ color: "#ff6b00" }}>{activeOrder.totalLabel}</span>
+                  <span style={{ color: "#18181b" }}>{activeOrder.totalLabel}</span>
                 </div>
               </div>
             </div>
@@ -2354,8 +2354,8 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                     type="button"
                     onClick={() => switchRegion(region.id)}
                     style={{
-                      border: active ? "2px solid #ff6b00" : "1px solid #eee",
-                      background: active ? "#fff7ed" : "#fff",
+                      border: active ? "1.5px solid #1c1c1e" : "1px solid #e8e8eb",
+                      background: active ? "#f2f2f4" : "#fff",
                       borderRadius: "14px",
                       padding: "10px 12px",
                       textAlign: "left",
@@ -2364,7 +2364,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                       gap: "2px",
                     }}
                   >
-                    <strong style={{ fontSize: "calc(12.5px*var(--app-text-scale,1))", color: active ? "#c2410c" : "#222" }}>
+                    <strong style={{ fontSize: "calc(12.5px*var(--app-text-scale,1))", color: "#18181b" }}>
                       {region.flag} {displayName}
                     </strong>
                     <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#888" }}>
@@ -2404,20 +2404,20 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
               }}>Close</button>
             </div>
 
-            <div style={{ background: "#fff7ed", border: "1px solid rgba(255,107,0,0.14)", borderRadius: "18px", padding: "14px 16px", marginBottom: "12px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexShrink: 0 }}>
+            <div style={{ background: "#f4f4f5", border: "1px solid #e4e4e7", borderRadius: "18px", padding: "14px 16px", marginBottom: "12px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexShrink: 0 }}>
               <div style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
-                <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#9a5a18", fontWeight: 700 }}>
+                <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#52525b", fontWeight: 600 }}>
                   应付金额 · {!pendingOrderForCheckout ? cartDeliveryPreview.etaText : (pendingOrderForCheckout.mode === "takeout" ? "外卖订单" : "网购订单")}
                 </span>
-                <strong style={{ fontSize: "calc(22px*var(--app-text-scale,1))", color: "#222", lineHeight: 1 }}>{formatShoppingAmount(checkoutPayableAmount, checkoutCurrencySymbol)}</strong>
+                <strong style={{ fontSize: "calc(22px*var(--app-text-scale,1))", color: "#18181b", lineHeight: 1 }}>{formatShoppingAmount(checkoutPayableAmount, checkoutCurrencySymbol)}</strong>
               </div>
-              <CreditCard size={24} color="#ff6b00" />
+              <CreditCard size={24} color="#18181b" />
             </div>
 
             {!pendingOrderForCheckout && selectedAddress?.ownerType === "character" && selectedAddress.characterId && (
-              <div style={{ background: "#faf5ff", border: "1px solid #e9d5ff", borderRadius: "16px", padding: "12px", marginBottom: "12px", display: "flex", flexDirection: "column", gap: "8px", flexShrink: 0 }}>
+              <div style={{ background: "#fff", border: "1px solid #e4e4e7", borderRadius: "16px", padding: "12px", marginBottom: "12px", display: "flex", flexDirection: "column", gap: "8px", flexShrink: 0 }}>
                 <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", cursor: "pointer" }}>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "calc(12.5px*var(--app-text-scale,1))", fontWeight: 700, color: "#7e22ce" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "calc(12.5px*var(--app-text-scale,1))", fontWeight: 700, color: "#18181b" }}>
                     <Gift size={15} />
                     <span>开启「惊喜送达」给 {selectedAddress.recipientName}</span>
                   </span>
@@ -2425,6 +2425,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                     type="checkbox"
                     checked={surpriseEnabled}
                     onChange={e => setSurpriseEnabled(e.target.checked)}
+                    style={{ accentColor: "#18181b" }}
                   />
                 </label>
                 {surpriseEnabled && (
@@ -2433,15 +2434,15 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                       value={surpriseMessage}
                       onChange={e => setSurpriseMessage(e.target.value)}
                       placeholder="写一张随包裹/外卖送达的附言卡片（选填）"
-                      style={{ height: "34px", border: "1px solid #e9d5ff", borderRadius: "10px", padding: "0 10px", fontSize: "calc(12px*var(--app-text-scale,1))", background: "#fff" }}
+                      style={{ height: "34px", border: "1px solid #e4e4e7", borderRadius: "10px", padding: "0 10px", fontSize: "calc(12px*var(--app-text-scale,1))", background: "#fff" }}
                     />
-                    <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", fontSize: "calc(11.5px*var(--app-text-scale,1))", color: "#6b21a8" }}>
+                    <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", fontSize: "calc(11.5px*var(--app-text-scale,1))", color: "#52525b" }}>
                       <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", cursor: "pointer" }}>
-                        <input type="checkbox" checked={surpriseAnonymous} onChange={e => setSurpriseAnonymous(e.target.checked)} />
+                        <input type="checkbox" checked={surpriseAnonymous} onChange={e => setSurpriseAnonymous(e.target.checked)} style={{ accentColor: "#18181b" }} />
                         <span>匿名寄出</span>
                       </label>
                       <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", cursor: "pointer" }}>
-                        <input type="checkbox" checked={surpriseAutoNotify} onChange={e => setSurpriseAutoNotify(e.target.checked)} />
+                        <input type="checkbox" checked={surpriseAutoNotify} onChange={e => setSurpriseAutoNotify(e.target.checked)} style={{ accentColor: "#18181b" }} />
                         <span>送达后自动发私聊礼物卡（防剧透）</span>
                       </label>
                     </div>
@@ -2486,7 +2487,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                     }}
                     style={{
                       width: "100%",
-                      border: active ? "2px solid #ff6b00" : "1px solid #eee",
+                      border: active ? "1.5px solid #1c1c1e" : "1px solid #e8e8eb",
                       background: "#fff",
                       borderRadius: "18px",
                       padding: "14px",
@@ -2494,10 +2495,10 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                       alignItems: "center",
                       gap: "12px",
                       textAlign: "left",
-                      boxShadow: active ? "0 10px 24px rgba(255,107,0,0.12)" : "0 4px 14px rgba(0,0,0,0.025)",
+                      boxShadow: active ? "0 8px 20px rgba(0,0,0,0.08)" : "0 4px 14px rgba(0,0,0,0.025)",
                     }}
                   >
-                    <div style={{ width: "42px", height: "42px", borderRadius: "16px", background: active ? "#ff6b00" : "#f4f4f5", color: active ? "#fff" : "#555", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                    <div style={{ width: "42px", height: "42px", borderRadius: "16px", background: active ? "#1c1c1e" : "#f4f4f5", color: active ? "#fff" : "#52525b", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
                       {source.icon}
                     </div>
                     <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "3px" }}>
@@ -2507,7 +2508,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                     {insufficient ? (
                       <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#ef4444", fontWeight: 700, whiteSpace: "nowrap" }}>余额不足</span>
                     ) : active ? (
-                      <Check size={18} color="#ff6b00" strokeWidth={3} />
+                      <Check size={18} color="#18181b" strokeWidth={2.6} />
                     ) : null}
                   </button>
                 );
@@ -2527,7 +2528,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                 setPendingOrderForCheckout(null);
                 setPaymentError(null);
               }} style={{ flex: 1, border: "1px solid #eee", background: "#fff", color: "#555", borderRadius: "18px", padding: "12px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 700 }}>取消</button>
-              <button type="button" disabled={!selectedPaymentSource || !selectedPaymentSourceCanPay} onClick={handleCheckout} style={{ flex: 1.4, border: "none", background: selectedPaymentSource && selectedPaymentSourceCanPay ? "#ff6b00" : "#eee", color: selectedPaymentSource && selectedPaymentSourceCanPay ? "#fff" : "#aaa", borderRadius: "18px", padding: "12px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 800 }}>确认付款</button>
+              <button type="button" disabled={!selectedPaymentSource || !selectedPaymentSourceCanPay} onClick={handleCheckout} style={{ flex: 1.4, border: "none", background: selectedPaymentSource && selectedPaymentSourceCanPay ? "#1c1c1e" : "#e4e4e7", color: selectedPaymentSource && selectedPaymentSourceCanPay ? "#fff" : "#a1a1aa", borderRadius: "18px", padding: "12px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 700 }}>确认付款</button>
             </div>
           </div>
         </div>
@@ -2556,14 +2557,14 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
               }}>Close</button>
             </div>
 
-            <div style={{ background: "#fff7ed", border: "1px solid rgba(255,107,0,0.14)", borderRadius: "18px", padding: "14px 16px", marginBottom: "12px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexShrink: 0 }}>
+            <div style={{ background: "#f4f4f5", border: "1px solid #e4e4e7", borderRadius: "18px", padding: "14px 16px", marginBottom: "12px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexShrink: 0 }}>
               <div style={{ display: "flex", flexDirection: "column", gap: "3px", minWidth: 0 }}>
-                <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#9a5a18", fontWeight: 700 }}>代付金额</span>
-                <strong style={{ fontSize: "calc(22px*var(--app-text-scale,1))", color: "#222", lineHeight: 1 }}>
+                <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#52525b", fontWeight: 600 }}>代付金额</span>
+                <strong style={{ fontSize: "calc(22px*var(--app-text-scale,1))", color: "#18181b", lineHeight: 1 }}>
                   {pendingOrderForPaymentReq ? pendingOrderForPaymentReq.totalLabel : formatShoppingAmount(cartTotals.totalPayment, activeRegion.currencySymbol)}
                 </strong>
               </div>
-              <HeartHandshake size={24} color="#ff6b00" />
+              <HeartHandshake size={24} color="#18181b" />
             </div>
 
             <input
@@ -2591,7 +2592,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                       }}
                       style={{
                         width: "100%",
-                        border: active ? "2px solid #ff6b00" : "1px solid #eee",
+                        border: active ? "1.5px solid #1c1c1e" : "1px solid #e8e8eb",
                         background: "#fff",
                         borderRadius: "18px",
                         padding: "14px",
@@ -2599,10 +2600,10 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                         alignItems: "center",
                         gap: "12px",
                         textAlign: "left",
-                        boxShadow: active ? "0 10px 24px rgba(255,107,0,0.12)" : "0 4px 14px rgba(0,0,0,0.025)",
+                        boxShadow: active ? "0 8px 20px rgba(0,0,0,0.08)" : "0 4px 14px rgba(0,0,0,0.025)",
                       }}
                     >
-                      <div style={{ width: "42px", height: "42px", borderRadius: "16px", background: active ? "#ff6b00" : "#f4f4f5", color: active ? "#fff" : "#555", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, overflow: "hidden" }}>
+                      <div style={{ width: "42px", height: "42px", borderRadius: "16px", background: active ? "#1c1c1e" : "#f4f4f5", color: active ? "#fff" : "#52525b", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, overflow: "hidden" }}>
                         {target.avatar ? (
                           <img src={target.avatar} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                         ) : (
@@ -2633,7 +2634,7 @@ export function ShoppingApp({ onClose, visible = true, onIdle, onBusyChange }: S
                 setPendingOrderForPaymentReq(null);
                 setPaymentRequestError(null);
               }} style={{ flex: 1, border: "1px solid #eee", background: "#fff", color: "#555", borderRadius: "18px", padding: "12px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 700 }}>取消</button>
-              <button type="button" disabled={!selectedPaymentRequestTargetId} onClick={sendPaymentRequest} style={{ flex: 1.4, border: "none", background: selectedPaymentRequestTargetId ? "#ff6b00" : "#eee", color: selectedPaymentRequestTargetId ? "#fff" : "#aaa", borderRadius: "18px", padding: "12px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 800 }}>发送请求</button>
+              <button type="button" disabled={!selectedPaymentRequestTargetId} onClick={sendPaymentRequest} style={{ flex: 1.4, border: "none", background: selectedPaymentRequestTargetId ? "#1c1c1e" : "#e4e4e7", color: selectedPaymentRequestTargetId ? "#fff" : "#a1a1aa", borderRadius: "18px", padding: "12px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 700 }}>发送请求</button>
             </div>
           </div>
         </div>

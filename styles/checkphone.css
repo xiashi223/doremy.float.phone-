@@ -235,7 +235,7 @@
 
 .cp-bilingual--shopping,
 .cp-bilingual--takeout {
-  --cp-bilingual-accent: #ff5a1f;
+  --cp-bilingual-accent: #18181b;
 }
 
 .cp-bilingual--assets {
@@ -3628,7 +3628,7 @@
 
 .cp-shopping-card-title-translate {
   flex: 0 0 auto;
-  color: #f46200;
+  color: #18181b;
   font-size: calc(11px*var(--app-text-scale,1));
   font-weight: 700;
   line-height: 1;
@@ -3636,7 +3636,7 @@
 }
 
 .cp-shopping-card-title-translate:focus-visible {
-  outline: 2px solid rgba(244, 98, 0, 0.32);
+  outline: 2px solid rgba(24, 24, 27, 0.28);
   outline-offset: 2px;
   border-radius: 6px;
 }
@@ -3749,10 +3749,10 @@
   overflow-y: auto;
   border-radius: 22px;
   background: rgba(255, 255, 255, 0.98);
-  border: 1px solid rgba(60, 43, 28, 0.07);
-  box-shadow: 0 22px 54px rgba(65, 44, 29, 0.18);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.14);
   padding: 16px 16px 18px;
-  color: #211915;
+  color: #18181b;
 }
 
 .cp-shopping-translation-head {
@@ -3766,17 +3766,17 @@
 .cp-shopping-translation-head span {
   font-size: calc(13px*var(--app-text-scale,1));
   font-weight: 700;
-  color: #211915;
+  color: #18181b;
 }
 
 .cp-shopping-translation-head button {
   border: none;
   border-radius: 999px;
-  background: rgba(244, 98, 0, 0.1);
-  color: #f46200;
+  background: #f2f2f4;
+  color: #18181b;
   font-size: calc(11px*var(--app-text-scale,1));
-  font-weight: 700;
-  padding: 7px 10px;
+  font-weight: 600;
+  padding: 7px 12px;
   cursor: pointer;
 }
 
@@ -3789,18 +3789,18 @@
 }
 
 .cp-shopping-translation-original {
-  color: #6b625c;
+  color: #71717a;
 }
 
 .cp-shopping-translation-text {
-  color: #231b17;
+  color: #18181b;
   font-weight: 520;
 }
 
 .cp-shopping-translation-divider {
   height: 1px;
   margin: 12px 0;
-  background: rgba(244, 98, 0, 0.14);
+  background: rgba(0, 0, 0, 0.08);
 }
 
 .cp-shopping-appbar {
@@ -4237,8 +4237,8 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid rgba(63, 45, 31, 0.06);
-  background: rgba(245, 239, 234, 0.92);
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
+  background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(14px);
 }
 
@@ -4251,7 +4251,7 @@
   justify-content: center;
   gap: 4px;
   min-height: 48px;
-  color: #95877c;
+  color: #71717a;
   cursor: pointer;
 }
 
@@ -4261,7 +4261,7 @@
 }
 
 .cp-shopping-tab.is-active {
-  color: #1f1714;
+  color: #18181b;
 }
 
 /* ----------------- ASSETS SUB-APP ----------------- */

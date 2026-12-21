@@ -195,13 +195,13 @@ export function ShoppingSettingsModal({
                 type="button"
                 onClick={() => setTab(item.id)}
                 style={{
-                  border: active ? "none" : "1px solid #eee",
-                  background: active ? "#ff6b00" : "#fff",
-                  color: active ? "#fff" : "#555",
+                  border: active ? "1px solid #1c1c1e" : "1px solid #e8e8eb",
+                  background: active ? "#1c1c1e" : "#fff",
+                  color: active ? "#fff" : "#3f3f46",
                   borderRadius: "14px",
                   padding: "8px 6px",
                   fontSize: "calc(11.5px*var(--app-text-scale,1))",
-                  fontWeight: 700,
+                  fontWeight: active ? 700 : 500,
                 }}
               >
                 {item.label}
@@ -272,13 +272,13 @@ export function ShoppingSettingsModal({
                         setExpandedCatId(null);
                       }}
                       style={{
-                        border: active ? "1px solid #ff6b00" : "1px solid #eee",
-                        background: active ? "#fff7ed" : "#fff",
-                        color: active ? "#c2410c" : "#666",
+                        border: active ? "1px solid #1c1c1e" : "1px solid #e8e8eb",
+                        background: active ? "#f2f2f4" : "#fff",
+                        color: active ? "#18181b" : "#666",
                         borderRadius: "12px",
                         padding: "7px 10px",
                         fontSize: "calc(12px*var(--app-text-scale,1))",
-                        fontWeight: 700,
+                        fontWeight: active ? 700 : 500,
                       }}
                     >
                       {m.label}（{(m.id === "takeout" ? draft.takeoutCategories : draft.mallCategories).length}）
@@ -301,7 +301,7 @@ export function ShoppingSettingsModal({
                           <div style={{ minWidth: 0 }}>
                             <strong style={{ fontSize: "calc(12.5px*var(--app-text-scale,1))", color: "#222" }}>{cat.title}</strong>
                             {cat.customPrompt?.trim() && (
-                              <span style={{ marginLeft: "6px", fontSize: "calc(10px*var(--app-text-scale,1))", background: "#fff7ed", color: "#ea580c", padding: "1px 6px", borderRadius: "8px", fontWeight: 700 }}>已设专属提示词</span>
+                              <span style={{ marginLeft: "6px", fontSize: "calc(10px*var(--app-text-scale,1))", background: "#f2f2f4", color: "#27272a", padding: "1px 6px", borderRadius: "8px", fontWeight: 600 }}>已设专属提示词</span>
                             )}
                             <div style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#888", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{cat.subtitle || "无副标题"}</div>
                           </div>
@@ -349,20 +349,20 @@ export function ShoppingSettingsModal({
                 })}
               </div>
 
-              <div style={{ border: "1px dashed #ffd0ad", borderRadius: "14px", padding: "10px 12px", background: "#fffaf5", display: "flex", flexDirection: "column", gap: "8px" }}>
-                <strong style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#c2410c" }}>新增自定义分类</strong>
+              <div style={{ border: "1px dashed #d4d4d8", borderRadius: "14px", padding: "10px 12px", background: "#fafafa", display: "flex", flexDirection: "column", gap: "8px" }}>
+                <strong style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#18181b" }}>新增自定义分类</strong>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr", gap: "8px" }}>
                   <input
                     value={newCatTitle}
                     onChange={e => setNewCatTitle(e.target.value)}
                     placeholder="分类名称，如：二次元周边"
-                    style={{ height: "32px", border: "1px solid #f0dfd1", borderRadius: "10px", padding: "0 8px", fontSize: "calc(12px*var(--app-text-scale,1))", background: "#fff" }}
+                    style={{ height: "32px", border: "1px solid #e4e4e7", borderRadius: "10px", padding: "0 8px", fontSize: "calc(12px*var(--app-text-scale,1))", background: "#fff" }}
                   />
                   <input
                     value={newCatSubtitle}
                     onChange={e => setNewCatSubtitle(e.target.value)}
                     placeholder="副标题说明（选填）"
-                    style={{ height: "32px", border: "1px solid #f0dfd1", borderRadius: "10px", padding: "0 8px", fontSize: "calc(12px*var(--app-text-scale,1))", background: "#fff" }}
+                    style={{ height: "32px", border: "1px solid #e4e4e7", borderRadius: "10px", padding: "0 8px", fontSize: "calc(12px*var(--app-text-scale,1))", background: "#fff" }}
                   />
                 </div>
                 <textarea
@@ -370,13 +370,13 @@ export function ShoppingSettingsModal({
                   value={newCatPrompt}
                   onChange={e => setNewCatPrompt(e.target.value)}
                   placeholder="专属提示词要求（选填），局部刷新本分类时优先遵循"
-                  style={{ border: "1px solid #f0dfd1", borderRadius: "10px", padding: "8px", fontSize: "calc(11.5px*var(--app-text-scale,1))", background: "#fff", resize: "vertical" }}
+                  style={{ border: "1px solid #e4e4e7", borderRadius: "10px", padding: "8px", fontSize: "calc(11.5px*var(--app-text-scale,1))", background: "#fff", resize: "vertical" }}
                 />
                 <button
                   type="button"
                   disabled={!newCatTitle.trim()}
                   onClick={handleAddCategory}
-                  style={{ alignSelf: "flex-end", border: "none", background: newCatTitle.trim() ? "#ff6b00" : "#e5e5e5", color: newCatTitle.trim() ? "#fff" : "#999", borderRadius: "12px", padding: "6px 12px", fontSize: "calc(11.5px*var(--app-text-scale,1))", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "4px" }}
+                  style={{ alignSelf: "flex-end", border: "none", background: newCatTitle.trim() ? "#1c1c1e" : "#e4e4e7", color: newCatTitle.trim() ? "#fff" : "#a1a1aa", borderRadius: "12px", padding: "6px 12px", fontSize: "calc(11.5px*var(--app-text-scale,1))", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: "4px" }}
                 >
                   <Plus size={13} />
                   <span>添加分类</span>
@@ -389,7 +389,7 @@ export function ShoppingSettingsModal({
             <>
               <div style={{ border: "1px solid #eee", borderRadius: "16px", padding: "12px", background: "#fff", display: "flex", flexDirection: "column", gap: "10px" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                  <Globe size={15} color="#ff6b00" />
+                  <Globe size={15} color="#18181b" />
                   <strong style={{ fontSize: "calc(12.5px*var(--app-text-scale,1))", color: "#222" }}>多地区商城站点</strong>
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "6px" }}>
@@ -401,9 +401,9 @@ export function ShoppingSettingsModal({
                         type="button"
                         onClick={() => setDraft(curr => ({ ...curr, activeRegionId: region.id as ShoppingRegionId }))}
                         style={{
-                          border: active ? "1.5px solid #ff6b00" : "1px solid #eee",
-                          background: active ? "#fff7ed" : "#fff",
-                          color: active ? "#c2410c" : "#444",
+                          border: active ? "1.5px solid #1c1c1e" : "1px solid #e8e8eb",
+                          background: active ? "#f2f2f4" : "#fff",
+                          color: active ? "#18181b" : "#444",
                           borderRadius: "12px",
                           padding: "7px 6px",
                           fontSize: "calc(11.5px*var(--app-text-scale,1))",
@@ -486,6 +486,7 @@ export function ShoppingSettingsModal({
                     type="checkbox"
                     checked={draft.enableSurpriseAutoNotify}
                     onChange={e => setDraft(curr => ({ ...curr, enableSurpriseAutoNotify: e.target.checked }))}
+                    style={{ accentColor: "#18181b" }}
                   />
                   <span>惊喜订单到达后自动向角色私聊发送达礼物卡（未送达前严防剧透）</span>
                 </label>
@@ -500,7 +501,7 @@ export function ShoppingSettingsModal({
                 style={{ border: "1px solid #eee", borderRadius: "16px", padding: "12px 14px", background: "#fff", display: "flex", alignItems: "center", justifyContent: "space-between", color: "#222", fontSize: "calc(12.5px*var(--app-text-scale,1))", fontWeight: 600 }}
               >
                 <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
-                  <MapPin size={16} color="#ff6b00" />
+                  <MapPin size={16} color="#18181b" />
                   <span>管理收货地址簿</span>
                 </span>
                 <span style={{ fontSize: "calc(11.5px*var(--app-text-scale,1))", color: "#888" }}>{addressCount} 条地址 ›</span>
@@ -521,7 +522,7 @@ export function ShoppingSettingsModal({
           <button
             type="button"
             onClick={handleSave}
-            style={{ border: "none", background: "#ff6b00", color: "#fff", borderRadius: "16px", padding: "9px 20px", fontSize: "calc(12.5px*var(--app-text-scale,1))", fontWeight: 700 }}
+            style={{ border: "none", background: "#1c1c1e", color: "#fff", borderRadius: "16px", padding: "9px 20px", fontSize: "calc(12.5px*var(--app-text-scale,1))", fontWeight: 600 }}
           >
             保存设置
           </button>

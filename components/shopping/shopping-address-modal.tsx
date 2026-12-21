@@ -200,13 +200,13 @@ export function ShoppingAddressModal({
                       }));
                     }}
                     style={{
-                      border: active ? "none" : "1px solid #eee",
-                      background: active ? "#ff6b00" : "#fff",
-                      color: active ? "#fff" : "#555",
+                      border: active ? "1px solid #1c1c1e" : "1px solid #e8e8eb",
+                      background: active ? "#1c1c1e" : "#fff",
+                      color: active ? "#fff" : "#3f3f46",
                       borderRadius: "14px",
                       padding: "9px 10px",
                       fontSize: "calc(11.5px*var(--app-text-scale,1))",
-                      fontWeight: 700,
+                      fontWeight: active ? 700 : 500,
                       display: "inline-flex",
                       alignItems: "center",
                       justifyContent: "center",
@@ -310,6 +310,7 @@ export function ShoppingAddressModal({
                 type="checkbox"
                 checked={draft.isDefault}
                 onChange={e => setDraft(curr => ({ ...curr, isDefault: e.target.checked }))}
+                style={{ accentColor: "#18181b" }}
               />
               <span>设为默认收货地址</span>
             </label>
@@ -324,7 +325,7 @@ export function ShoppingAddressModal({
               <button type="button" onClick={() => setEditing(false)} style={{ flex: 1, border: "1px solid #eee", background: "#fff", color: "#555", borderRadius: "16px", padding: "10px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 600 }}>
                 取消
               </button>
-              <button type="button" onClick={handleSaveDraft} style={{ flex: 1.4, border: "none", background: "#ff6b00", color: "#fff", borderRadius: "16px", padding: "10px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 700 }}>
+              <button type="button" onClick={handleSaveDraft} style={{ flex: 1.4, border: "none", background: "#1c1c1e", color: "#fff", borderRadius: "16px", padding: "10px 0", fontSize: "calc(13px*var(--app-text-scale,1))", fontWeight: 600 }}>
                 保存地址
               </button>
             </div>
@@ -335,7 +336,7 @@ export function ShoppingAddressModal({
               <button
                 type="button"
                 onClick={() => openNewForm("user")}
-                style={{ border: "1px solid rgba(255,107,0,0.28)", background: "#fff7ed", color: "#c2410c", borderRadius: "14px", padding: "9px 10px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "6px" }}
+                style={{ border: "1px solid #e4e4e7", background: "#fff", color: "#18181b", borderRadius: "14px", padding: "9px 10px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 600, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "6px" }}
               >
                 <Plus size={14} />
                 <span>新建我的地址</span>
@@ -344,7 +345,7 @@ export function ShoppingAddressModal({
                 type="button"
                 onClick={() => openNewForm("character")}
                 disabled={characters.length === 0}
-                style={{ border: "1px solid rgba(168,85,247,0.25)", background: characters.length === 0 ? "#f5f5f5" : "#faf5ff", color: characters.length === 0 ? "#aaa" : "#7e22ce", borderRadius: "14px", padding: "9px 10px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "6px" }}
+                style={{ border: "1px solid #e4e4e7", background: characters.length === 0 ? "#f4f4f5" : "#1c1c1e", color: characters.length === 0 ? "#a1a1aa" : "#fff", borderRadius: "14px", padding: "9px 10px", fontSize: "calc(12px*var(--app-text-scale,1))", fontWeight: 600, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "6px" }}
               >
                 <Gift size={14} />
                 <span>新建角色地址</span>
@@ -372,7 +373,7 @@ export function ShoppingAddressModal({
                         }
                       }}
                       style={{
-                        border: isSelected ? "2px solid #ff6b00" : "1px solid #eee",
+                        border: isSelected ? "1.5px solid #1c1c1e" : "1px solid #e8e8eb",
                         borderRadius: "16px",
                         padding: "12px 14px",
                         background: "#fff",
@@ -386,16 +387,16 @@ export function ShoppingAddressModal({
                         <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", minWidth: 0 }}>
                           <strong style={{ fontSize: "calc(13px*var(--app-text-scale,1))", color: "#222" }}>{addr.recipientName}</strong>
                           {addr.phone && <span style={{ fontSize: "calc(11px*var(--app-text-scale,1))", color: "#888" }}>{addr.phone}</span>}
-                          <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", padding: "2px 7px", borderRadius: "10px", background: addr.ownerType === "character" ? "#f3e8ff" : "#fff7ed", color: addr.ownerType === "character" ? "#7e22ce" : "#c2410c", fontWeight: 700 }}>
+                          <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", padding: "2px 7px", borderRadius: "10px", background: addr.ownerType === "character" ? "#1c1c1e" : "#f2f2f4", color: addr.ownerType === "character" ? "#fff" : "#3f3f46", fontWeight: 600 }}>
                             {addr.ownerType === "character" ? `🎁 ${addr.label}` : addr.label}
                           </span>
                           {addr.isDefault && (
-                            <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", padding: "2px 7px", borderRadius: "10px", background: "#ecfdf5", color: "#15803d", fontWeight: 700 }}>
+                            <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", padding: "2px 7px", borderRadius: "10px", background: "#f2f2f4", color: "#18181b", fontWeight: 600 }}>
                               默认
                             </span>
                           )}
                         </div>
-                        {isSelected && <Check size={16} color="#ff6b00" strokeWidth={3} />}
+                        {isSelected && <Check size={16} color="#18181b" strokeWidth={2.6} />}
                       </div>
 
                       <div style={{ fontSize: "calc(12px*var(--app-text-scale,1))", color: "#555", lineHeight: 1.45 }}>
@@ -416,7 +417,7 @@ export function ShoppingAddressModal({
                         <button
                           type="button"
                           onClick={e => { e.stopPropagation(); openEditForm(addr); }}
-                          style={{ border: "none", background: "transparent", color: "#ff6b00", fontSize: "calc(11px*var(--app-text-scale,1))", fontWeight: 600, padding: "2px 4px" }}
+                          style={{ border: "none", background: "transparent", color: "#18181b", fontSize: "calc(11px*var(--app-text-scale,1))", fontWeight: 600, padding: "2px 4px" }}
                         >
                           编辑
                         </button>
