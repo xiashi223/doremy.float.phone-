@@ -1795,11 +1795,6 @@ export function StardwellApp({
                               <PenLine size={11} />
                             </button>
                           </div>
-                          <div className="sd-stat-sub">
-                            {hasFirstMet
-                              ? (isFirstMetMode ? "点切首次对话" : "点切首次相遇")
-                              : "点设首次相遇"}
-                          </div>
                         </div>
                       );
                     })()}
