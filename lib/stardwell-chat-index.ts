@@ -25,6 +25,11 @@ export type StardwellFloorItem = {
   createdAt: string;
   charCount: number;
   tokenCount: number;
+  hasMedia?: boolean;
+  mediaCount?: number;
+  fileSize?: number;
+  extraTextChars?: number;
+  extraTextTokens?: number;
 };
 
 export type StardwellChatSummary = {
@@ -77,6 +82,32 @@ const MEDIA_LABELS: Record<string, string> = {
 
 export function getMediaLabel(type: string): string {
   return MEDIA_LABELS[type] || (type ? type : "文字");
+}
+
+function getFloorMediaMeta(msg: ChatMessage): Pick<StardwellFloorItem, "hasMedia" | "mediaCount" | "fileSize" | "extraTextChars" | "extraTextTokens"> {
+  const refs = Array.isArray(msg.mediaData?.imageRefs) ? msg.mediaData.imageRefs.filter(Boolean) : [];
+  const hasPrimary = Boolean(msg.mediaUrl);
+  let mediaCount = 0;
+  if (refs.length > 0) {
+    mediaCount = msg.mediaData?.imageRefsExcludePrimary
+      ? refs.length + (hasPrimary ? 1 : 0)
+      : Math.max(refs.length, hasPrimary ? 1 : 0);
+  } else if (hasPrimary) {
+    mediaCount = 1;
+  }
+  const fileSize = typeof msg.mediaData?.fileSize === "number" && Number.isFinite(msg.mediaData.fileSize) && msg.mediaData.fileSize > 0
+    ? msg.mediaData.fileSize
+    : undefined;
+  const fileText = typeof msg.mediaData?.fileText === "string" ? msg.mediaData.fileText : "";
+  const extraTextChars = fileText.length > 0 ? fileText.length : undefined;
+  const extraTextTokens = fileText.length > 0 ? estimateTokens(fileText) : undefined;
+  return {
+    hasMedia: mediaCount > 0 || Boolean(fileSize),
+    mediaCount: mediaCount > 0 ? mediaCount : undefined,
+    fileSize,
+    extraTextChars,
+    extraTextTokens,
+  };
 }
 
 function isIndexableMessage(msg: ChatMessage): boolean {
@@ -230,6 +261,7 @@ export function buildCharacterChatIndex(character: Character): {
         createdAt: msg.createdAt,
         charCount: text.length,
         tokenCount: estimateTokens(text),
+        ...getFloorMediaMeta(msg),
       });
     }
   }
@@ -260,6 +292,7 @@ export function buildCharacterChatIndex(character: Character): {
         createdAt: msg.createdAt,
         charCount: text.length,
         tokenCount: estimateTokens(text),
+        ...getFloorMediaMeta(msg),
       });
     }
   }
